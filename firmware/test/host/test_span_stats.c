@@ -29,7 +29,16 @@ int main(void)
     CHECK(span_avg_us(&s.span[SPAN_M8]) == 2, "avg rounds to nearest: %lld", (long long)span_avg_us(&s.span[SPAN_M8]));
     span_stats_init(&s, 9000);
     CHECK(s.since_us == 9000 && s.span[SPAN_FADE].n == 0 && s.span[SPAN_FADE].max_us == 0 && s.span[SPAN_RING].total_us == 0, "reset clears all");
-    CHECK(strcmp(span_name(SPAN_COVER_DECODE), "cover_decode") == 0 && strcmp(span_name(SPAN_UPDATE), "update") == 0 && strcmp(span_name(SPAN_RIM), "rim") == 0 && span_name(99)[0] == 0, "names");
+    CHECK(strcmp(span_name(SPAN_COVER_DECODE), "cover_decode") == 0 && strcmp(span_name(SPAN_UPDATE), "update") == 0 && strcmp(span_name(SPAN_RIM), "rim") == 0 && span_name(SPAN_COUNT)[0] == 0, "names");
+    for (int i = 0; i < SPAN_COUNT; i++) {
+        CHECK(span_name(i) && span_name(i)[0], "missing span %d", i);
+        for (int j = 0; j < i; j++) CHECK(strcmp(span_name(i), span_name(j)), "duplicate span %d and %d", i, j);
+    }
+    CHECK(!strcmp(span_name(SPAN_NEXT_IDLE), "next_idle") && !strcmp(span_name(SPAN_NEXT_PREP), "next_prep") &&
+          !strcmp(span_name(SPAN_NEXT_WAIT), "next_wait") && !strcmp(span_name(SPAN_AFTER_GAP), "after_gap"),
+          "post-wipe timing names");
+    CHECK(!strcmp(span_name(SPAN_STRIP_GAP + 1), "gap_02") && !strcmp(span_name(SPAN_STRIP_FRAME + 11), "frame_12"),
+          "strip numbers start at one");
     if (failures) return 1;
     printf("span_stats: ok\n");
     return 0;

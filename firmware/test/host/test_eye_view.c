@@ -12,6 +12,7 @@
 #include "offline_glyph.h"
 #include "moment_view.h"
 #include "tool_marks.h"
+#include "span_stats.h"
 #include <unistd.h>
 
 #define W 472
@@ -28,7 +29,12 @@ static float s_want[W * H];
 static uint8_t s_ref[W * H];
 static uint16_t s_tmp[W * H];
 
-void timing_add(int span, int64_t us) { (void)span; (void)us; }
+static int label_draws;
+void timing_add(int span, int64_t us)
+{
+    (void)us;
+    if (span == SPAN_HOST_LABEL) label_draws++;
+}
 
 int64_t esp_timer_get_time(void)
 {
@@ -44,8 +50,12 @@ static uint32_t tick_ms(void)
     return (uint32_t)(tv.tv_sec * 1000 + tv.tv_usec / 1000);
 }
 
+static int s_flushes, s_flush_px;
+
 static void flush_cb(lv_display_t *d, const lv_area_t *a, uint8_t *px)
 {
+    s_flushes++;
+    s_flush_px += lv_area_get_size(a);
     const uint16_t *src = (const uint16_t *)px;
     int w = lv_area_get_width(a);
     for (int y = a->y1; y <= a->y2; y++) memcpy(&s_fb[y * W + a->x1], &src[(y - a->y1) * w], (size_t)w * 2);
@@ -653,6 +663,16 @@ static void test_orbit(lv_display_t *d)
     ember_host_info_t h = {.color = HOST_RGB, .tool = EMBER_TOOL_CLAUDE};
     ember_host_lead_info("", "m4", 1, "learn-language", 3, 0, &h);
     CHECK(shown_label(d, &h, BOT_WORKING, BOT_EYES_DASH), "orbit: the working outline with its label");
+    int draws = label_draws;
+    strcpy(h.sub, "desk");
+    bot_view_set_host(&h);
+    CHECK(label_draws == draws, "working label ignores an invisible subtitle change");
+    CHECK(shown_label(d, &h, BOT_WAITING, BOT_EYES_ROUND), "waiting label with updated subtitle");
+    draws = label_draws;
+    h.sub[0] = 0;
+    bot_view_set_host(&h);
+    CHECK(label_draws == draws + 1, "visible subtitle change redraws immediately");
+    CHECK(shown_label(d, &h, BOT_WORKING, BOT_EYES_DASH), "working label restored");
     bot_view_set_hint(true);
     bot_pose_t p = {.mood = BOT_WORKING, .face = BOT_WORKING, .eyes = BOT_EYES_DASH, .gaze_y = 0.6, .scale_x = 1, .scale_y = 1};
     const double t0 = 600.02;
@@ -687,13 +707,83 @@ static void test_orbit(lv_display_t *d)
 
     page_shift(4, -4);
     orbit_frame(d, &p, t0);
-    int ghost = 0;
-    for (int i = 1; i <= 12; i++) {
-        orbit_frame(d, &p, t0 + i * (1.0 / 15));
-        n = redraw_diff(d, &x0, &y0);
-        ghost += n;
+    lv_area_t tail = {0, H - 18, W - 1, H - 1};
+    double finish = t0 + 1.0 / 60;
+    p.gaze_x = 0.05;
+    s_flushes = s_flush_px = 0;
+    lv_obj_invalidate_area(lv_screen_active(), &tail);
+    orbit_frame(d, &p, finish);
+    int combined = s_flush_px;
+    memcpy(s_base, s_fb, sizeof s_base);
+    p.gaze_x = 0;
+    orbit_frame(d, &p, t0);
+    s_flushes = s_flush_px = 0;
+    lv_obj_invalidate_area(lv_screen_active(), &tail);
+    bot_view_tick(finish, false);
+    lv_refr_now(d);
+    int last = s_flush_px;
+    CHECK(!redraw_diff(d, &x0, &y0), "last strip with held eyes matches full redraw");
+    p.gaze_x = 0.05;
+    s_flushes = s_flush_px = 0;
+    orbit_frame(d, &p, finish);
+    printf("wipe finish: %d px combined, %d px held, %d px resumed\n", combined, last, s_flush_px);
+    CHECK(last < combined && s_flush_px < combined, "split the peak redraw over two frames");
+    CHECK(last > 0 && last <= 18000, "final strip and glint exceeded 18000 px: %d", last);
+    CHECK(s_flushes == 1 && s_flush_px > 0 && s_flush_px <= 12000,
+          "resumed gaze needs one flush of at most 12000 px: %d flushes, %d px", s_flushes, s_flush_px);
+    CHECK(!memcmp(s_base, s_fb, sizeof s_base), "resumed pose matches combined frame");
+    p.gaze_x = 0;
+    orbit_frame(d, &p, t0);
+    p.gaze_x = 0.05;
+    s_flushes = s_flush_px = 0;
+    orbit_frame(d, &p, t0);
+    CHECK(s_flushes == 1 && s_flush_px > 0 && s_flush_px <= 12000, "working eye refresh: %d flushes, %d px", s_flushes, s_flush_px);
+    CHECK(!redraw_diff(d, &x0, &y0), "working eye shift left stale pixels");
+    p.gaze_x = 0;
+    orbit_frame(d, &p, t0);
+    p.hop_dy = 0.12;
+    s_flushes = s_flush_px = 0;
+    orbit_frame(d, &p, t0);
+    printf("hop shift: %d flushes, %d px\n", s_flushes, s_flush_px);
+    CHECK(s_flush_px < 180000 && s_flush_px > 140000, "hop shift bounds: %d px", s_flush_px);
+    CHECK(!redraw_diff(d, &x0, &y0), "hop left stale pixels");
+    p.hop_dy = 0;
+    orbit_frame(d, &p, t0);
+    CHECK(!redraw_diff(d, &x0, &y0), "landing left stale pixels");
+    double sample = t0;
+    int missed = 0;
+    for (int i = 0; i < 3600; i++) {
+        float before, after;
+        bot_view_glint_deg(sample, &before);
+        sample += bot_view_glint_delay_ms(sample) / 1000.0;
+        bot_view_glint_deg(sample, &after);
+        if (fabsf(after - before - 2) > 0.01f && fabsf(after - before + 358) > 0.01f) missed++;
     }
-    CHECK(!ghost, "orbit +4,-4: 12 glint steps leave no ghost (%d px)", ghost);
+    CHECK(!missed, "working glint repeated or skipped %d steps", missed);
+    int ghost = 0;
+    bot_view_take_glint_draw();
+    for (int i = 1; i <= 360; i++) {
+        double t = t0 + i / 60.0;
+        float deg;
+        CHECK(bot_view_glint_deg(t, &deg) && fabsf(deg - ((i + 1) % 180 * 2 - 90)) < 0.01f,
+              "60 fps glint step %d", i);
+        memcpy(s_base, s_fb, sizeof s_fb);
+        orbit_frame(d, &p, t);
+        CHECK(memcmp(s_base, s_fb, sizeof s_fb), "glint moved at step %d", i);
+        CHECK(bot_view_take_glint_draw(), "glint draw recorded at step %d", i);
+        ghost += redraw_diff(d, &x0, &y0);
+        CHECK(!bot_view_take_glint_draw(), "full redraw did not double count step %d", i);
+    }
+    CHECK(!ghost, "orbit +4,-4: two glint laps leave no ghost (%d px)", ghost);
+    orbit_frame(d, &p, 899.984);
+    bot_view_take_glint_draw();
+    bot_view_tick(899.997, true);
+    lv_refr_now(d);
+    CHECK(bot_view_take_glint_draw(), "short wipe frame advances across the glint wrap");
+    memcpy(s_base, s_fb, sizeof s_fb);
+    bot_view_tick(900.001, false);
+    lv_refr_now(d);
+    CHECK(!memcmp(s_base, s_fb, sizeof s_fb), "wall clock catches the wipe glint without reversing");
     bot_view_set_hint(false);
     orbit_frame(d, &p, t0 + 1);
     n = redraw_diff(d, &x0, &y0);
@@ -882,7 +972,9 @@ int main(int argc, char **argv)
         bot_pose_t p = {.mood = BOT_IDLE, .face = BOT_IDLE, .eyes = f[k].eyes, .gaze_x = f[k].gx, .gaze_y = f[k].gy,
                         .lid_l = f[k].lid, .lid_r = f[k].lid, .blink_l = f[k].blink, .blink_r = f[k].blink, .hide = f[k].hide,
                         .scale_x = 1, .scale_y = 1};
-        bot_view_update(&p, (double)k);
+        CHECK(!bot_view_update_rows(&p, (double)k, 0, 23), "%s: eyes still covered at the top", f[k].name);
+        if (!bot_view_update_rows(&p, (double)k, H - 24, H - 1))
+            CHECK(bot_view_update_rows(&p, (double)k, 1, H - 2), "%s: draw on reveal", f[k].name);
         lv_refr_now(d);
         expect(&p);
         int stale, off, lit;
@@ -896,6 +988,27 @@ int main(int argc, char **argv)
                 break;
             }
     }
+    bot_pose_t look = {.mood = BOT_IDLE, .face = BOT_IDLE, .eyes = BOT_EYES_DASH, .scale_x = 1, .scale_y = 1, .gaze_y = -0.7};
+    bool ready = false;
+    for (int retry = 0; retry < 100 && !ready; retry++) {
+        ready = bot_view_update_rows(&look, 79, 0, 23);
+        if (!ready) usleep(5000);
+    }
+    CHECK(ready, "worker finished both eyes before reveal");
+    lv_refr_now(d);
+    expect(&look);
+    int stale, off, lit;
+    compare("prepared under cover", &stale, &off, &lit);
+    CHECK(!stale && !off && lit > 100, "prepared eyes match the requested pose");
+    CHECK(bot_view_update_rows(&look, 80, 300, 380), "eyes enter the visible rows");
+    lv_refr_now(d);
+    CHECK(!bot_view_update_rows(&look, 80.5, 0, 23), "prepare the previous gaze under cover");
+    look.gaze_y = 0.7;
+    CHECK(bot_view_update_rows(&look, 81, 300, 380), "the previous eyes still need clearing");
+    lv_refr_now(d);
+    expect(&look);
+    compare("visible eyes moved away", &stale, &off, &lit);
+    CHECK(!stale && !off && lit > 100, "cleared the old eyes and drew the current gaze");
     test_offline(d, eye_bottom);
     test_rim_hue(d);
     test_label(d);

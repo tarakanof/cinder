@@ -18,6 +18,10 @@ void lw_clear(label_wipe_t *w);
 bool lw_has(const label_wipe_t *w, int bin);
 /* dx, dy: screen px from the centre, y down; bins are degrees, 0 = 3 o'clock, clockwise. */
 int lw_bin(double dx, double dy);
+typedef struct { float slope[90]; } lw_angles_t;
+void lw_angles_init(lw_angles_t *angles);
+/* Pixel centre at (x + 0.5, y + 0.5) relative to the dial centre, y >= 0. */
+int lw_label_bin(const lw_angles_t *angles, int x, int y);
 
 /* Angular span and outer radius of round-capped polylines (n points each, half width hw,
  * screen px around cx, cy): from_deg <= to_deg, to_deg - from_deg < 360. False when a point

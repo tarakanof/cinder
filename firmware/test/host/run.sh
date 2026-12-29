@@ -246,7 +246,7 @@ body "$TFC" bake_task | awk '/s_yield_at = t0;/ {y = NR} /wx_bake\(/ {p = NR} EN
     WYUS=$(grep -o '^#define BAKE_YIELD_US [0-9]*' "$TFC" | awk '{print $3}') && [ "${WYUS:-0}" -ge 20000 ] && [ "$WYUS" -le 50000 ] ||
     WIRING="$WIRING wxbake-yields-a-tick-every-20-50-ms"
 WXP="$W/wx_paint.c"
-YROWS=$(awk '/^[a-z].*\(/ {sig = $0} /^[ ]+for \(int y = / {want = (sig ~ /wx_img_t \*im[,)]/) ? "row(im);" : (sig ~ /^static void annulus\(/) ? "row(&face);" : (sig ~ /^static void paint_(sock|sun_rays)\(/) ? "if (yield) yield();" : ""; if (want != "") {n++; getline nx; gsub(/^ +/, "", nx); if (nx != want) bad++}} END {print n + 0; exit !(n == 23 && !bad)}' "$WXP") ||
+YROWS=$(awk '/^[a-z].*\(/ {sig = $0} /^[ ]+for \(int y = / {want = (sig ~ /wx_img_t \*im[,)]/) ? "row(im);" : (sig ~ /^static void annulus\(/) ? "row(&face);" : (sig ~ /^static void paint_(sock|sun_rays)\(/) ? "if (yield) yield();" : ""; if (want != "") {n++; getline nx; gsub(/^ +/, "", nx); if (nx != want) bad++}} END {print n + 0; exit !(n == 24 && !bad)}' "$WXP") ||
     WIRING="$WIRING every-image-ring-sock-and-ray-row-loop-starts-with-the-yield-hook-23-loops"
 YIMGS=$(awk '/^(static )?(void|wx_box_t) (bake_[a-z]+|wx_bake|layer)\(/ && !/;$/ {on = 1} on && /^}/ {on = 0} on && /wx_img_t [a-z]+ = \{/ {s = $0; while (s !~ /\};/) {getline l; s = s l} n++; if (s !~ /\.yield = (b->)?yield[,}]/) bad++} END {print n + 0; exit !(n == 14 && !bad)}' "$WXP") ||
     WIRING="$WIRING every-bake-image-carries-the-yield-hook-14-images"
@@ -483,7 +483,7 @@ body "$TFC" set_sprites | grep -qxF '    int i = drift ? wx_drift_step(&s_cd) : 
     [ "$(grep -cE 'lv_obj_set_(pos|x|y)\(s_cl\[' "$TFC")" -eq 1 ] && [ "$(grep -c 'wx_drift_step(' "$TFC")" -eq 1 ] &&
     body "$TFC" paint | grep -qxF '    set_sprites(sprite_opa, temp && s_t >= WX_ARRIVE_S);' ||
     WIRING="$WIRING drift-moves-only-the-stepped-cloud-and-only-on-the-temperature-face-after-the-arrival"
-body "$TFC" temp_face_update | awk '/^    s_t \+= dt;$/ {t = NR} /^    if \(s_t >= WX_ARRIVE_S\) wx_drift_tick\(&s_cd, dt\);$/ {if (t == NR - 1) k = 1} END {exit !k}' &&
+body "$TFC" temp_face_update | awk '/^    if \(!page_fx_wipe_start\(\)\) s_t \+= dt;$/ {t = NR} /^    if \(s_t >= WX_ARRIVE_S\) wx_drift_tick\(&s_cd, dt\);$/ {if (t == NR - 1) k = 1} END {exit !k}' &&
     [ "$(grep -c 'wx_drift_tick(' "$TFC")" -eq 1 ] &&
     ! grep -qE '(^|[^A-Za-z_0-9])s_cd(\.[a-z_]+(\[[^]]*\])?)? *(([-+*/%&|^]|<<|>>)?=[^=]|\+\+|--)|(\+\+|--) *s_cd([^A-Za-z_0-9]|$)' "$TFC" && ! body "$TFC" set_sprites | grep -q 's_t' ||
     WIRING="$WIRING the-drift-runs-on-its-own-clock-so-a-show-that-rewinds-s_t-never-freezes-it"
@@ -533,8 +533,8 @@ if [ -n "$WIRING" ]; then
     exit 1
 fi
 echo "rim wiring: rim_task skips a held take and stops a dead job"
-body "$BVC" bot_view_update | grep -qF 'int dy = bot_rim_dy(p, s_r, HOP_SCALE);' &&
-    ! body "$BVC" bot_view_update | grep -q 'offset_y \* HOP_SCALE)) & ~1' || WIRING="$WIRING outline-dy-from-bot_rim_dy"
+body "$BVC" bot_view_update_rows | grep -qF 'int dy = bot_rim_dy(p, s_r, HOP_SCALE);' &&
+    ! body "$BVC" bot_view_update_rows | grep -q 'offset_y \* HOP_SCALE)) & ~1' || WIRING="$WIRING outline-dy-from-bot_rim_dy"
 body "$BVC" label_draw | grep -qF 'bool marked = bot_label_mark(s_rim_mood);' &&
     body "$BVC" label_draw | grep -qF 'const uint8_t *mark = marked ? tool_mark(' &&
     body "$BVC" label_draw | grep -qF 'bool icon = marked && (' || WIRING="$WIRING label-icon-from-bot_label_mark"
@@ -546,8 +546,8 @@ body "$BVC" bot_view_create | awk '/s_badge_gap = circle_create\(/ {g = NR} /s_b
 body "$BVC" bot_view_rim_pose | grep -qxF '    s_rim_want = bot_rim_key(p->mood, p->asleep);' &&
     body "$BVC" bot_view_rim_pose | grep -qxF '    s_rim_face = bot_rim_key(p->face, p->asleep);' &&
     body "$BVC" bot_view_rim_pose | grep -qxF '    rim_sync(t);' &&
-    body "$BVC" bot_view_update | grep -qxF '    rim_sync(t);' || WIRING="$WIRING outline-job-from-the-mood-and-swap-from-the-face"
-! body "$BVC" bot_view_update | grep -q 'rim_raster(' || WIRING="$WIRING no-outline-render-on-the-lvgl-task"
+    body "$BVC" bot_view_update_rows | grep -qxF '    rim_sync(t);' || WIRING="$WIRING outline-job-from-the-mood-and-swap-from-the-face"
+! body "$BVC" bot_view_update_rows | grep -q 'rim_raster(' || WIRING="$WIRING no-outline-render-on-the-lvgl-task"
 body "$RSC" rim_slots_run | awk '/if \(!atomic_load\(&s->own\) && atomic_load\(&s->base_gen\) != gen\) \{/ {o = NR} /raster\(ctx, s->buf\[RIM_SLOT_SPARE\], shape, tone, 1\.0f, 1\.0f\);/ {r = NR}
     /atomic_store\(&s->base_gen, gen\);/ {g = NR} /\(v == RIM_SLOT_SPARE && !atomic_load\(&s->own\)\)\) continue;/ {s = NR} END {exit !(o && r == o + 1 && g > r && s > g)}' ||
     WIRING="$WIRING rim_task-base-first-into-the-spare-slot"
@@ -559,11 +559,11 @@ grep -qxF '    int v = rim_slots_sync(&s_slots, s_rim_want, s_rim_face, s_rim_ra
 body "$BVC" bot_view_tick | sed -n 3p | grep -qxF '    rim_sync(t);' || WIRING="$WIRING bot_view_tick-syncs-the-outline-first"
 grep -qxF '    d.recolor = lv_color_hex(ring_glint_color(mood_rgb(s_rim_mood), GLINT_MIX));' "$BVC" || WIRING="$WIRING glint-in-the-outline-colour"
 body "$BVC" lap_step | grep -qxF '    return bot_lap_step(s_lap_at, t, GLINT_STEP_S, GLINT_STEPS);' &&
-    body "$BVC" bot_view_update | grep -qxF '    s_lap_at = p->lap_at;' || WIRING="$WIRING lap-from-the-pose-start"
+    body "$BVC" bot_view_update_rows | grep -qxF '    s_lap_at = p->lap_at;' || WIRING="$WIRING lap-from-the-pose-start"
 body "$BVC" rim_raster | grep -qF 'mood_rgb(bot_rim_mood(tone)), bot_rim_alpha(tone));' || WIRING="$WIRING outline-alpha-from-bot_rim_alpha"
 body "$BVC" eye_raster | grep -qxF '    float lid_y = (float)bot_lid_line_y(j->ys, j->n, j->width, j->lid, j->keep);' &&
     body "$BVC" eye_raster | grep -qxF '    bot_raster_lid_box(lid_y, &j->oy, &j->h);' &&
-    body "$BVC" eye_raster | grep -qF 'bot_raster_stroke_below(scratch, NULL, (uint8_t *)(eye->buf + w * h), lid_y, w, h,' &&
+    body "$BVC" eye_raster | grep -qF 'bot_raster_stroke_below(scratch, NULL, eye->buf, lid_y, w, h,' &&
     ! body "$BVC" eye_raster | grep -q 'bot_raster_stroke(' &&
     body "$BVC" eyes_draw | grep -qF '.width = width[e], .lid = st[e].lid, .keep = st[e].keep};' || WIRING="$WIRING eyes-clipped-at-the-lid-line"
 if [ -n "$WIRING" ]; then
@@ -647,7 +647,8 @@ fbody "$MAINC" page_tick | awk '/moments_tick\(t, have_wx \? &wx : NULL, calm, b
 fbody "$MAINC" page_tick | awk '/^    else if \(real\) moments_tick\(/ {m = NR} /^    bot_read_moment\(&s_bot, moment_view_busy\(\), t\);$/ {r = NR} /f\.pose = bot_pose\(&s_bot, t\);/ {p = NR} END {exit !(m && r == m + 1 && r < p)}' ||
     WIRING="$WIRING page_tick-reads-around-a-moment-before-the-pose"
 body "$MVC" moment_view_start | grep -qF 's_retry_at = t + MV_RETRY_S;' || WIRING="$WIRING start-retries-a-failed-allocation-later"
-body "$MAINC" page_bot_frame | tail -2 | grep -qF 'moment_view_frame(t);' || WIRING="$WIRING page_bot_frame-draws-the-moment-last"
+bot_draws() { body "$MAINC" page_bot_frame | grep -vF "timing_add(SPAN_MID_FX,"; }
+bot_draws | tail -2 | grep -qF 'moment_view_frame(t);' || WIRING="$WIRING page_bot_frame-draws-the-moment-last"
 body "$MAINC" page_bot_frame | grep -qF 'bot_view_chase(chase->chasing || moment_view_busy() || music_view_busy(), chase->chasing && chase->label_opa > 0);' ||
     WIRING="$WIRING page_bot_frame-merges-the-eyes-into-one-area-during-a-moment"
 body "$MAINC" page_bot_frame | grep -qxF '    bot_view_set_offline(join_glyph_shown(f->offline, s_join_shown));' &&
@@ -721,7 +722,7 @@ fbody "$MAINC" page_tick | awk '/^    bot_view_rim_pose\(&f\.pose, t\);$/ {s = N
 for L in 'music_view_hold(true);' 'music_unact(now_s());' 'music_view_hold(false);'; do
     body "$MAINC" ota_frame | grep -qxF "            $L" || body "$MAINC" ota_frame | grep -qxF "        $L" || WIRING="$WIRING ota_frame:$L"
 done
-[ "$(body "$MAINC" page_bot_frame | tail -3 | head -2 | tr -d ' \n')" = 'music_view_frame(t);moment_view_frame(t);' ] ||
+[ "$(bot_draws | tail -3 | head -2 | tr -d ' \n')" = 'music_view_frame(t);moment_view_frame(t);' ] ||
     WIRING="$WIRING page_bot_frame-draws-the-music-moment-before-the-weather-moment"
 NPC="$D/../../main/nowplaying_client.c"
 body "$NPC" np_client_feed | awk '/xSemaphoreGive\(s_lock\);/ {g = NR} /ESP_LOG[A-Z]\(/ {n++; if (!g) bad = 1} END {exit !(g && n && !bad)}' ||
@@ -758,7 +759,8 @@ fbody "$MAINC" page_tick | grep -qxF '    if (scene_gate(t, in.detents || in.pus
     WIRING="$WIRING page_tick-gates-its-input"
 fbody "$MAINC" page_tick | awk '/^    if \(scene_gate\(t, in\./ {s = NR} /^    pages_dispatch\(&s_nav, in, t\);$/ {d = NR} /^    bool real = scene_real\(ds\.view_on\);$/ {r = NR}
     /^    if \(print_jump_ctl_frame\(t, real && !offline\)\) pg = pages_current\(&s_nav\);$/ {j = NR} /^    bool bot_page = / {p = NR}
-    END {exit !(s && d == s + 1 && r == d + 1 && j == r + 1 && p == j + 1)}' &&
+    /SPAN_DISPATCH : SPAN_MID_INPUT,/ {timing = NR}
+    END {exit !(s && d == s + 1 && r == d + 1 && j == r + 1 && timing == j + 3 && p == j + 6)}' &&
     fbody "$MAINC" page_tick | grep -qxF '    if (held >= 0 || in.detents || in.pushes || in.longs || in.touches || in.wakes || in.hswipes) print_jump_ctl_input(t);' &&
     body "$MAINC" frame_cb | grep -qxF '    if (steps || swipes) print_jump_ctl_input(t);' ||
     WIRING="$WIRING page_tick-print-jump-after-the-input-before-bot_page-with-every-input-stamped"
@@ -830,7 +832,8 @@ if [ -n "$WIRING" ]; then
     exit 1
 fi
 body "$MAINC" page_bot_frame | grep -qF 'if (pose && s_drawn && chase->chasing && p->face == s_last_pose.face && t - s_pose_drawn_at < ' &&
-    body "$MAINC" page_bot_frame | grep -qxF '        bot_view_update(p, t);' || WIRING="$WIRING beat-frame-drawn-through-the-chase-throttle"
+    body "$MAINC" page_bot_frame | grep -qxF '            bot_view_update(p, t);' &&
+    body "$MAINC" page_bot_frame | grep -qF 's_drawn = bot_view_update_rows(p, t, y1, y2);' || WIRING="$WIRING beat-frame-drawn-through-the-chase-throttle"
 if [ -n "$WIRING" ]; then
     echo "run.sh: FAIL mood beat wiring:$WIRING" >&2
     exit 1
@@ -841,11 +844,21 @@ CFLAGS="-std=c11 -D_DEFAULT_SOURCE -DCJSON_NESTING_LIMIT=32 -Wall -Wextra -Werro
 FPC="-ffp-contract=off"
 for CM in components/weather/CMakeLists.txt components/room/CMakeLists.txt main/CMakeLists.txt; do grep -qF -- "-ffp-contract=off" "$D/../../$CM" || { echo "run.sh: FAIL $CM lost -ffp-contract=off" >&2; exit 1; }; done
 grep -qE '^set_source_files_properties\((.* )?"?room_page\.c"? .*-ffp-contract=off\)$' "$D/../../main/CMakeLists.txt" || { echo "run.sh: FAIL main/room_page.c lost -ffp-contract=off" >&2; exit 1; }
-"$CC" $CFLAGS "-DRJ_RACE_POINT(j,at)=rj_race_point(j,at)" "-DRS_RACE_POINT(s,at)=rs_race_point(s,at)" -I"$C/include" "$C/bot_behavior.c" "$C/bot_shape.c" "$C/bot_raster.c" "$C/ring_glint.c" "$C/arc_text.c" "$C/glint_chase.c" "$C/tool_marks.c" "$C/label_wipe.c" "$C/orbit_table.c" "$C/rim_job.c" "$C/rim_beat.c" "$C/rim_slots.c" "$C/offline_glyph.c" "$D/test_bot.c" -lm -lpthread -o "${OUT}_bot"
+HOST_CC="$CC" sh "$C/gen_glint.sh" "$OUT_DIR"
+"$CC" $CFLAGS $FPC -I"$OUT_DIR" "-DRJ_RACE_POINT(j,at)=rj_race_point(j,at)" "-DRS_RACE_POINT(s,at)=rs_race_point(s,at)" -I"$C/include" "$C/bot_behavior.c" "$C/bot_shape.c" "$C/bot_raster.c" "$C/ring_glint.c" "$C/arc_text.c" "$C/glint_chase.c" "$C/tool_marks.c" "$C/label_wipe.c" "$C/orbit_table.c" "$C/rim_job.c" "$C/rim_beat.c" "$C/rim_slots.c" "$C/offline_glyph.c" "$D/test_bot.c" -lm -lpthread -o "${OUT}_bot"
 "$CC" $CFLAGS -I"$C/include" "$C/bot_behavior.c" "$C/bot_shape.c" "$C/music_moment.c" "$D/test_music_moment.c" -lm -o "${OUT}_music"
 "$CC" $CFLAGS -I"$C/include" -I"$P/include" -I"$LS/include" "$C/bot_raster.c" "$P/pomo.c" "$LS/link_state.c" "$P/pomo_ring.c" "$D/test_pomo.c" -lm -o "${OUT}_pomo"
 "$CC" $CFLAGS $FPC -I"$C/include" -I"$W/include" -I"$LS/include" "$LS/link_state.c" "$W/weather_face.c" "$W/weather_scene.c" "$C/bot_raster.c" \
     "$D/test_weather.c" -lm -o "${OUT}_weather"
+HOST_CC="$CC" sh "$W/gen_art.sh" "$OUT_DIR"
+for mode in reference packed; do
+    art_flags=""
+    if [ "$mode" = packed ]; then art_flags="-DWX_ART"; fi
+    "$CC" $CFLAGS $FPC $art_flags -I"$OUT_DIR" -I"$W/include" "$W/weather_face.c" "$W/wx_temp.c" "$W/wx_shift.c" "$W/wx_rain.c" "$W/wx_paint.c" "$W/wx_faces.c" "$W/wx_cast.c" "$W/wx_wind.c" "$W/wx_days.c" "$W/wx_sun.c" "$W/wx_clock.c" "$W/wx_air.c" "$D/test_weather_art.c" -lm -o "${OUT}_art"
+    "${OUT}_art" > "$OUT_DIR/$mode.raw"
+done
+cmp "$OUT_DIR/reference.raw" "$OUT_DIR/packed.raw"
+echo "weather art: packed gauge, backgrounds, sun, cloud sprites and rain layers match the reference"
 "$CC" $CFLAGS $FPC -I"$W/include" "$W/weather_face.c" "$W/wx_temp.c" "$W/wx_shift.c" "$W/wx_rain.c" "$W/wx_paint.c" "$W/wx_faces.c" "$W/wx_cast.c" "$W/wx_wind.c" "$W/wx_days.c" "$W/wx_sun.c" "$W/wx_clock.c" "$W/wx_air.c" "$D/test_temp.c" -lm -o "${OUT}_temp"
 "$CC" $CFLAGS $FPC -I"$W/include" "$W/weather_face.c" "$W/wx_temp.c" "$W/wx_shift.c" "$W/wx_rain.c" "$W/wx_paint.c" "$W/wx_faces.c" "$W/wx_cast.c" "$W/wx_wind.c" "$W/wx_days.c" "$W/wx_sun.c" "$W/wx_clock.c" "$W/wx_air.c" "$D/test_cast.c" -lm -o "${OUT}_cast"
 "$CC" $CFLAGS $FPC -I"$W/include" "$W/weather_face.c" "$W/wx_temp.c" "$W/wx_shift.c" "$W/wx_rain.c" "$W/wx_paint.c" "$W/wx_faces.c" "$W/wx_cast.c" "$W/wx_wind.c" "$W/wx_days.c" "$W/wx_sun.c" "$W/wx_clock.c" "$W/wx_air.c" "$D/test_rain.c" -lm -o "${OUT}_rain"
@@ -964,7 +977,7 @@ if [ -d "$LV" ]; then
     mkdir -p "$OUT_DIR/lv"
     find "$LV/src" -name '*.c' -print0 | CC="$CC" LVDEF="$LVDEF" LV="$LV" LVO="$OUT_DIR/lv" xargs -0 -P 8 -n 1 \
         sh -c '"$CC" -std=c11 -O1 -w $LVDEF -I"$LV" -c "$1" -o "$LVO/$(printf "%s" "$1" | tr / _).o"' sh
-    "$CC" $CFLAGS $FPC $LVDEF -I"$D/view_stubs" -I"$LV" -I"$D/../../main" -I"$C/include" -I"$H/include" -I"$U/include" -I"$W/include" -I"$LS/include" -I"$SS/include" -I"$D/idf_stubs" "$D/../../main/bot_view.c" "$D/../../main/moment_view.c" "$U/usage_draw.c" "$W/wx_clock.c" \
+    "$CC" $CFLAGS $FPC $LVDEF -I"$OUT_DIR" -I"$D/view_stubs" -I"$LV" -I"$D/../../main" -I"$C/include" -I"$H/include" -I"$U/include" -I"$W/include" -I"$LS/include" -I"$SS/include" -I"$D/idf_stubs" "$D/../../main/bot_view.c" "$D/../../main/moment_view.c" "$U/usage_draw.c" "$W/wx_clock.c" \
         "$W/wx_moment.c" "$W/wx_moment_paint.c" "$W/wx_moment_print.c" "$W/wx_moment_poly.c" "$W/wx_moment_room.c" "$W/weather_face.c" "$W/wx_temp.c" "$W/wx_shift.c" "$W/wx_rain.c" "$W/wx_paint.c" "$W/wx_faces.c" \
         "$W/wx_cast.c" "$W/wx_wind.c" "$W/wx_days.c" "$W/wx_sun.c" "$W/wx_air.c" \
         "$C/bot_behavior.c" "$C/bot_shape.c" "$C/bot_raster.c" "$C/ring_glint.c" "$C/arc_text.c" "$C/tool_marks.c" "$C/label_wipe.c" \
@@ -1109,7 +1122,7 @@ body "$ECL" view_poll > "${OUT}_view_poll.inc"
 "$CC" $CFLAGS -I"$SH/include" -I"$DM/include" -I"$N/include" -I"$J" -DVIEW_POLL_SRC="\"${OUT}_view_poll.inc\"" "$SH/shown.c" "$DM/demo.c" "$N/view_wait.c" "$J/cJSON.c" "$D/test_view_poll.c" -lm -o "${OUT}_view_poll"
 "${OUT}_view_poll"
 TFC="$D/../../main/temp_face.c"
-awk '/^static __attribute__\(\(noinline\)\) void page_tick\(/ {on=1} on {print} on && /^}/ {exit}' "$MAINC" |
+fbody "$MAINC" page_tick |
     grep -qxF '    ember_client_shown(shown_page(pg->id, usage_view_open()), temp_face_resolved());' || WIRING="$WIRING page_tick-reports-the-shown-page-and-face"
 grep -qxF 'int temp_face_resolved(void) { return s_root && s_job.visible ? s_face : -1; }' "$TFC" || WIRING="$WIRING temp_face_resolved-is-the-resolved-face"
 body "$ECL" longpoll_idle | grep -qxF '    bool settled = shown_idle(&s_shown, now, next_slice_ms);' && body "$ECL" longpoll_idle | grep -qxF '    if (settled) return true;' ||

@@ -154,6 +154,48 @@ static void annulus(wx_ring_t *r, ring_px_fn fn, const void *ctx)
     }
 }
 
+#ifdef WX_ART
+#include "wx_art.h"
+
+static const uint8_t *unpack(wx_img_t *im, const uint8_t *p)
+{
+    uint16_t *px = im->px;
+    uint8_t *a = im->a;
+    for (int y = 0; y < im->h; y++) {
+        row(im);
+        for (int x = 0; x < im->w;) {
+            int n = p[0];
+            uint16_t color = p[1] | (p[2] << 8);
+            p += 3;
+            if (a) {
+                memset(a, *p++, n);
+                a += n;
+            }
+            if (!color) memset(px, 0, n * sizeof *px);
+            else for (int i = 0; i < n; i++) px[i] = color;
+            px += n;
+            x += n;
+        }
+    }
+    return p;
+}
+
+static void ring_raster(wx_ring_t *r, const uint16_t lut[WX_RING_LUT])
+{
+    memcpy(r->run, gauge_runs, sizeof gauge_runs);
+    r->nrun = sizeof gauge_runs / sizeof gauge_runs[0];
+    int at = 0, edge = 0;
+    for (int i = 0; i < r->nrun; i++) {
+        if (r->yield) r->yield();
+        for (int j = 0; j < gauge_runs[i].n; j++, at++) {
+            unsigned idx = gauge_indices[at];
+            if (idx & 0x8000) r->px[at] = mix(0, lut[idx & 0x7fff], gauge_edges[edge++]);
+            else r->px[at] = idx == WX_RING_LUT ? 0 : lut[idx];
+        }
+    }
+    r->npx = at;
+}
+#else
 typedef struct {
     const uint16_t *lut;
     float sx, sy, ex, ey;
@@ -186,6 +228,7 @@ static void ring_raster(wx_ring_t *r, const uint16_t lut[WX_RING_LUT])
     wx_gauge_xy(1, &g.ex, &g.ey);
     annulus(r, gauge_px, &g);
 }
+#endif
 
 #define CELL_GREY 0x262626
 
@@ -421,6 +464,12 @@ wx_box_t wx_paint_hero(wx_img_t *im, wx_hero_t hero, int moon_phase, int moon_il
     }
     im->x0 = (int)lroundf(cx) - WX_HERO_BOX / 2;
     im->y0 = (int)lroundf(cy) - WX_HERO_BOX / 2;
+#ifdef WX_ART
+    if (hero == WX_HERO_SUN && im->w == WX_HERO_BOX && im->h == WX_HERO_BOX && im->a) {
+        unpack(im, sun_data);
+        return (wx_box_t){im->x0, im->y0, im->x0 + im->w, im->y0 + im->h};
+    }
+#endif
     wx_paint_clear(im);
     if (hero == WX_HERO_SUN) sun(im);
     else if (hero == WX_HERO_MOON) moon(im, cx, cy, 50, 0.2f, moon_phase, moon_illum);
@@ -690,13 +739,18 @@ int wx_scene_px(void)
     return m;
 }
 
-static wx_box_t layer(uint8_t *buf, const wx_clouds_t *c, void (*yield)(void))
+static wx_box_t layer(uint8_t *buf, const wx_clouds_t *c, void (*yield)(void), const uint8_t **src)
 {
     wx_box_t b = wx_clouds_box(c);
     if (!c->n || b.x1 <= b.x0) return (wx_box_t){0, 0, 0, 0};
     int w = b.x1 - b.x0, h = b.y1 - b.y0;
     wx_img_t im = {.px = (uint16_t *)buf, .a = buf + (size_t)w * h * 2, .w = w, .h = h, .x0 = b.x0, .y0 = b.y0, .yield = yield};
+#ifdef WX_ART
+    *src = unpack(&im, *src);
+#else
+    (void)src;
     wx_paint_clouds(&im, c);
+#endif
     return b;
 }
 
@@ -713,8 +767,13 @@ static void bake_rain(const wx_temp_t *t, int kind, const wx_bake_buf_t *b, wx_b
     if (kind & WX_BAKE_HERO) out->hero = (wx_box_t){0, 0, 0, 0};
     if (!(kind & WX_BAKE_SCENE)) return;
     wx_img_t bg = {.px = b->bg, .w = WX_FACE, .h = WX_FACE, .yield = b->yield};
+#ifdef WX_ART
+    unpack(&bg, rain_bg);
+    const uint8_t *covers = rain_covers;
+#else
     wx_paint_clear(&bg);
     wx_paint_umbrella(&bg);
+#endif
     wx_paint_temp_dots(&bg, t);
     wx_ring_blit(b->ring, b->bg);
     clouds_none(out);
@@ -729,8 +788,12 @@ static void bake_rain(const wx_temp_t *t, int kind, const wx_bake_buf_t *b, wx_b
         int w = c.x1 - c.x0, h = c.y1 - c.y0;
         wx_img_t cv = {.px = (uint16_t *)(m + l.cover[s]), .a = m + l.cover[s] + (size_t)w * h * 2, .w = w, .h = h,
                        .x0 = c.x0, .y0 = c.y0, .yield = b->yield};
+#ifdef WX_ART
+        covers = unpack(&cv, covers);
+#else
         wx_paint_clear(&cv);
         wx_paint_umbrella(&cv);
+#endif
     }
     for (int p = 0; p < WX_DRIP_POSES; p++) wx_paint_drip(m + l.drip[p], p);
     for (int n = 0; n < WX_SPLASHES; n++) wx_paint_splash(m + l.splash[n], n);
@@ -820,18 +883,26 @@ void wx_bake(const wx_temp_t *t, int kind, const wx_bake_buf_t *b, wx_bake_out_t
     if (kind & WX_BAKE_RING) wx_paint_ring(b->ring, t->lo, t->hi, !t->have, b->lut);
     if (kind & WX_BAKE_SCENE) {
         wx_img_t bg = {.px = b->bg, .w = WX_FACE, .h = WX_FACE, .yield = b->yield};
+#ifdef WX_ART
+        unpack(&bg, temp_bg[t->hero == WX_HERO_SUN][t->stars]);
+#else
         wx_paint_clear(&bg);
         if (t->hero == WX_HERO_SUN) wx_paint_rays(&bg);
         if (t->stars) wx_paint_stars(&bg);
         wx_paint_thermo(&bg);
+#endif
         wx_paint_temp_dots(&bg, t);
         wx_ring_blit(b->ring, b->bg);
         wx_clouds_t all, one;
         wx_clouds_for(t->cloud_band, t->night, &all);
         clouds_none(out);
+        const uint8_t *src = NULL;
+#ifdef WX_ART
+        if (all.n) src = cloud_data + cloud_offset[t->night][t->cloud_band - 1];
+#endif
         for (int i = 0, at = 0; i < all.n && out->nclouds < WX_CLOUDS_MAX; i++) {
             wx_cloud_one(&all, i, &one);
-            wx_box_t bx = layer(b->scene + at, &one, b->yield);
+            wx_box_t bx = layer(b->scene + at, &one, b->yield, &src);
             if (bx.x1 <= bx.x0) continue;
             out->cloud[out->nclouds] = bx;
             out->cloud_back[out->nclouds] = one.cl[0].back;

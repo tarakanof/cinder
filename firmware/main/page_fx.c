@@ -5,12 +5,16 @@
 #include "touch_swipe.h"
 
 #define SCREEN_W 472
+#define FIRST_ROWS 24
+#define STEP_ROWS (60 - TS_WIPE_BAND_PX)
 #define DOT_PX 8
 #define DOT_PITCH 16
 #define DOTS_X 442
 static lv_obj_t *s_wipe, *s_dots;
+static int s_active_dot;
 static int s_wipe_dir, s_wipe_edge = -TS_WIPE_BAND_PX;
 static EXT_RAM_BSS_ATTR double s_wipe_t0, s_dots_until;
+static EXT_RAM_BSS_ATTR double s_reveal_t0, s_step_at;
 
 static void wipe_rect(lv_layer_t *layer, const lv_draw_rect_dsc_t *d, int a, int b)
 {
@@ -54,14 +58,19 @@ void page_fx_create(void)
 void wipe_start(int dir, double t)
 {
     s_wipe_dir = dir;
-    s_wipe_t0 = t;
-    s_wipe_edge = TS_H;
+    s_step_at = s_reveal_t0 = s_wipe_t0 = t;
+    s_wipe_edge = TS_H - FIRST_ROWS;
     lv_obj_invalidate(s_wipe);
 }
 
 static void dots_show(const pages_nav_t *nav, double until)
 {
+    if (s_dots && (int)lv_obj_get_child_count(s_dots) != nav->n) {
+        lv_obj_delete(s_dots);
+        s_dots = NULL;
+    }
     if (!s_dots) {
+        s_active_dot = -1;
         int h = nav->n * DOT_PITCH - (DOT_PITCH - DOT_PX);
         s_dots = plain_obj(lv_layer_top());
         lv_obj_set_size(s_dots, DOT_PX, h);
@@ -72,10 +81,15 @@ static void dots_show(const pages_nav_t *nav, double until)
             lv_obj_set_pos(d, 0, i * DOT_PITCH);
             lv_obj_set_style_radius(d, LV_RADIUS_CIRCLE, 0);
             lv_obj_set_style_bg_opa(d, LV_OPA_COVER, 0);
+            lv_obj_set_style_bg_color(d, lv_color_hex(0x4A4A4A), 0);
         }
     }
-    for (int i = 0; i < (int)lv_obj_get_child_count(s_dots); i++)
-        lv_obj_set_style_bg_color(lv_obj_get_child(s_dots, i), lv_color_hex(i == nav->pos ? 0xFFFFFF : 0x4A4A4A), 0);
+    if (s_active_dot != nav->pos) {
+        if (s_active_dot >= 0) lv_obj_set_style_bg_color(lv_obj_get_child(s_dots, s_active_dot), lv_color_hex(0x4A4A4A), 0);
+        lv_obj_set_style_bg_color(lv_obj_get_child(s_dots, nav->pos), lv_color_hex(0xFFFFFF), 0);
+        s_active_dot = nav->pos;
+    }
+    lv_obj_remove_flag(s_dots, LV_OBJ_FLAG_HIDDEN);
     s_dots_until = until;
 }
 
@@ -84,23 +98,66 @@ void dots_refresh(const pages_nav_t *nav)
     if (!s_dots) return;
     lv_obj_delete(s_dots);
     s_dots = NULL;
-    if (nav->n > 1) dots_show(nav, s_dots_until);
+    if (nav->n > 1 && s_dots_until > 0) dots_show(nav, s_dots_until);
 }
 
-void page_fx_frame(double t)
+double page_fx_wipe_start(void) { return s_wipe_dir ? s_wipe_t0 : 0; }
+
+bool page_fx_finishing(double t)
 {
-    if (s_dots && t >= s_dots_until) {
-        lv_obj_delete(s_dots);
-        s_dots = NULL;
+    return !s_wipe_dir && s_wipe_edge <= -TS_WIPE_BAND_PX && s_step_at == t && s_wipe_t0 > 0;
+}
+
+int page_fx_resume_budget_ms(double t)
+{
+    double left = (s_step_at - t) * 1000 + 14;
+    if (left <= 0 || s_wipe_dir) return 0;
+    return left >= 9 ? 9 : (int)(left + 0.5);
+}
+
+int page_fx_bot_period_ms(int normal)
+{
+    int rows = TS_H - s_wipe_edge - FIRST_ROWS;
+    if (rows <= STEP_ROWS || normal <= 3) return normal;
+    if (rows <= 3 * STEP_ROWS) return normal - 1;
+    if (rows <= 4 * STEP_ROWS) return normal - 3;
+    if (rows <= 5 * STEP_ROWS) return normal - 2;
+    if (rows > 7 * STEP_ROWS && rows <= 8 * STEP_ROWS) return normal - 2;
+    if (rows > 8 * STEP_ROWS && rows <= 9 * STEP_ROWS) return normal - 1;
+    return normal;
+}
+
+bool page_fx_clip_rows(int32_t *y1, int32_t *y2)
+{
+    int edge = s_wipe_edge & ~1;
+    if (s_wipe_dir > 0 && *y1 < edge) *y1 = edge;
+    if (s_wipe_dir < 0 && *y2 >= TS_H - edge) *y2 = TS_H - edge - 1;
+    return *y1 <= *y2;
+}
+
+void page_fx_frame(double t, bool loading)
+{
+    if (s_dots && s_dots_until > 0 && t >= s_dots_until) {
+        lv_obj_add_flag(s_dots, LV_OBJ_FLAG_HIDDEN);
+        s_dots_until = 0;
     }
     if (!s_wipe_dir) return;
-    int e = ts_wipe_edge(t - s_wipe_t0);
+    if (loading && s_wipe_edge == TS_H - FIRST_ROWS && t - s_wipe_t0 < 0.6) {
+        s_reveal_t0 = t;
+        return;
+    }
+    int e = ts_wipe_edge(t - s_reveal_t0);
+    e -= (e + TS_WIPE_BAND_PX) * FIRST_ROWS / (TS_H + TS_WIPE_BAND_PX);
+    e &= ~1;
+    if (t <= s_step_at) return;
+    if (t - s_reveal_t0 < 2 * TS_WIPE_S && e < s_wipe_edge - STEP_ROWS) e = s_wipe_edge - STEP_ROWS;
     if (e == s_wipe_edge) return;
     int y1, y2;
     if (ts_wipe_rows(s_wipe_edge, e, s_wipe_dir, &y1, &y2)) {
         lv_area_t a = {0, y1, SCREEN_W - 1, y2};
         lv_obj_invalidate_area(s_wipe, &a);
     }
+    s_step_at = t;
     s_wipe_edge = e;
     if (e <= -TS_WIPE_BAND_PX) s_wipe_dir = 0;
 }

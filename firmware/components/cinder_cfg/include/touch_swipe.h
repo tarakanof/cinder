@@ -19,7 +19,7 @@ extern "C" {
 #define TS_JUMP_PX_PER_MS 8
 #define TS_MISS_S 0.008
 #define TS_WIPE_S 0.18
-#define TS_WIPE_BAND_PX 32
+#define TS_WIPE_BAND_PX 16
 #define TS_DOTS_S 1.0
 #define TS_CTL_PX 88
 #define TS_CTL_GAP 40

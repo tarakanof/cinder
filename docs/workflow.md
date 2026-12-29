@@ -71,6 +71,11 @@ idf.py build
 python3 tools/secret_scan.py build/cinder.bin build/cinder.elf
 ```
 
+- The weather component runs `gen_art.sh` during the firmware build. It uses a native C11
+  compiler (`cc`, or set `HOST_CC` to a host compiler) to generate `wx_art.h` in the build
+  directory from the weather renderer. The same compiler runs `components/bot/gen_glint.sh`
+  to generate `glint_art.h` in the main build directory. The host tests compare both sets
+  of packed pixels with the procedural renderers.
 - CI builds the host tests with GCC (the `espressif/idf` image); macOS's `cc` is clang, which misses some of GCC's
   `-Werror` warnings (`-Wformat-truncation`). `run.sh` takes `CC`: with Homebrew GCC, run
   `IDF_PATH=<esp-idf> CC=gcc-16 test/host/run.sh` without the IDF activate script (its PATH puts another `as` first,
@@ -200,7 +205,7 @@ The port tools open it with raw termios and leave DTR/RTS alone; their effects a
 |---|---|
 | `snapshot.py --out x.png` | Screen as PNG (show the user, PR evidence) |
 | `chase.py --style full\|half [--fps N] [--laps N]` | Start a glint chase now (needs working mood); `--fps` sets the chase eye rate until a reboot |
-| `timing.py [--reset]` | Music-face span timings (fade, label, `np_v15_render`, curved text, ring, M8 swap, cover fetch and decode): n, avg and max µs since boot or the last reset |
+| `timing.py [--reset]` | Wipe finish and two following refreshes (`last_*`, `next_*`, `after_gap`), wipe preparation stages (`mid_*`, `host_label`), per-strip intervals and work (`frame_NN`, `prep_NN`, `draw_NN`, `gap_NN`), display timings (`switch`, `first_draw`, `wipe`, `wipe_prep`, `wipe_wait`, `wipe_gap`, `wipe_one`, `wipe_multi`, `wipe_io`, `wipe_cpu`, `wipe_last`, `reveal`, `large`, `full`), bot opening (`bot_setup`, `bot_pose`, `bot_tick`), setup stages (`pre_nav`, `nav`, `fx`, `poll`, `dispatch`, `moments`, `pose_calc`, `bot_bind`), weather cleanup (`wx_hide`, `wx_detach`, `wx_free`), weather (`wx_bake`, `wx_ready`), bot rim and music-face spans. Reports counts, average and maximum µs since boot or the last reset. See `features.md`, “Page wipes and bot hops” |
 | `input.py push\|long\|turn\|touch\|page\|swipe_up\|swipe_down` | Simulate knob input (needs `CONFIG_CINDER_DEV_INPUT`, default on) |
 | `measure_view_latency.py` | Mood latency and idle traffic against Ember |
 | `gen_tool_marks.py` | Regenerate `components/bot/tool_marks.c` (venv; no port) |
@@ -214,3 +219,32 @@ and re-post every 10 s (Ember `docs/WORKFLOW.md` step 7).
 ## Human docs
 
 `docs/enclosure.html` is generated from a separate source; do not edit it by hand.
+
+## Display regression checks
+
+Run `firmware/test/host/run.sh` with LVGL present as described under Build and test. CI runs this suite. The eye test compares incremental frames to full redraws, follows two glint laps, and checks the display area submitted for a fixed 18-row wipe finish and a small gaze shift. The limits are 18,000 pixels for the last strip with glint and 12,000 pixels in one transfer for the resumed gaze. The measured reference is 17,736 and 11,524 pixels. These limits allow small alignment changes. A host test cannot establish panel frame rate or detect physical tearing.
+
+For the paired knob, follow the live-device rules before testing. The following optional measurement switches pages over USB. It uses the current app and resets only timing counters. Start on the working bot with weather one step forward, set `port` to the verified knob port, and run from the repo root. Use the same weather scene, bot mood and dwell sequence when comparing builds. Stop if the visible page order or mood changes. Do not replay an unacknowledged input until a snapshot confirms the current page.
+
+```sh
+(
+    set -e
+    : "${port:?Set port to the knob USB device}"
+    log=$(mktemp)
+    echo "Timings in $log"
+    python3 firmware/tools/timing.py --port "$port" --reset >/dev/null
+    for pass in 1 2 3; do
+        for delay in 1.15 1.4 0.54 0.62 1.03 0.71 0.48 1.16 0.9 0.53; do
+            python3 firmware/tools/input.py --port "$port" page -n 1
+            sleep 1.05
+            python3 firmware/tools/timing.py --port "$port" --reset >>"$log"
+            python3 firmware/tools/input.py --port "$port" page -n -1
+            sleep "$delay"
+            python3 firmware/tools/timing.py --port "$port" --reset >>"$log"
+        done
+    done
+    python3 firmware/tools/check_display.py "$log"
+)
+```
+
+The checker reads saved text offline. It ignores weather-only windows and rejects incomplete or mixed returns. Check for exactly one weather hide, bot setup, switch, final redraw and each of the next two pixel gaps. Each gap has a 1/60 s budget. Default warning thresholds are 75% on time for the first gap and 40% for both together, based on the earlier 45/60 and 27/60 results in [the post-wipe measurements](features.md#first-animation-frame-after-the-wipe-2026-12-29). These are regression thresholds, not the target frame rate. Exit 1 means a threshold was missed. Exit 2 means insufficient data or invalid arguments. Override with `--min-returns`, `--min-first-pct` and `--min-both-pct`. Repeat an unexpected result and inspect `wx_ready`, `next_idle`, `next_prep`, `next_wait`, `next_draw` and `after_gap` before attributing it to a code change.

@@ -24,6 +24,7 @@ void temp_face_pick(int face);
 
 /* The face the page resolved last frame (WXF_AUTO as what it chose), -1 while hidden or before the first frame. */
 int temp_face_resolved(void);
+bool temp_face_loading(void);
 
 /* OTA face: call with true on every OTA frame (parks a queued bake, frees the hidden face once a running one ends). */
 void temp_face_hold(bool hold);

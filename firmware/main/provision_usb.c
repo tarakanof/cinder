@@ -31,6 +31,7 @@ static const char *TAG = "prov";
 
 #define RX_RING 512
 #define TX_RING 512
+#define OUT_CAP (8 * CL_LINE_MAX)
 #define OUT_CHUNK 256
 #define OUT_TIMEOUT_MS 50
 #define QUIET_US (30 * 1000000LL)
@@ -335,13 +336,13 @@ static void op_status(const cl_req_t *r)
 static void op_timing(const cl_req_t *r)
 {
     static span_stats_t st;
-    cl_timing_span_t rows[SPAN_COUNT];
+    static EXT_RAM_BSS_ATTR cl_timing_span_t rows[SPAN_COUNT];
     timing_read(&st, r->timing_reset);
     for (int i = 0; i < SPAN_COUNT; i++)
         rows[i] = (cl_timing_span_t){.name = span_name(i), .n = st.span[i].n, .avg_us = span_avg_us(&st.span[i]),
                                      .max_us = st.span[i].max_us};
     int64_t since_ms = (esp_timer_get_time() - st.since_us) / 1000;
-    out_write(s_out, cl_reply_timing(r->id, since_ms, rows, SPAN_COUNT, s_out, CL_LINE_MAX));
+    out_write(s_out, cl_reply_timing(r->id, since_ms, rows, SPAN_COUNT, s_out, OUT_CAP));
 }
 
 static void op_diag_override(const cl_req_t *r)
@@ -548,7 +549,7 @@ void provision_usb_start(void)
     s_pending = s_improv_pending == IMPROV_PENDING_MAGIC;
     s_improv_pending = 0;
     uint8_t *rxbuf = heap_caps_malloc(CL_LINE_MAX, MALLOC_CAP_SPIRAM);
-    s_out = heap_caps_malloc(CL_LINE_MAX, MALLOC_CAP_SPIRAM);
+    s_out = heap_caps_malloc(OUT_CAP, MALLOC_CAP_SPIRAM);
     s_cfg = heap_caps_calloc(1, sizeof *s_cfg, MALLOC_CAP_SPIRAM);
     s_req = heap_caps_calloc(1, sizeof *s_req, MALLOC_CAP_SPIRAM);
     if (!rxbuf || !s_out || !s_cfg || !s_req) {
