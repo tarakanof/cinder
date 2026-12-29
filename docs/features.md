@@ -2501,3 +2501,5 @@ Each batch attempted 30 weather → working bot returns at 80 MHz. Only include 
 | Straight sides `0fee156d` | 1.05 s | 24 / 30 | 6.43 | 8.67 | 15.84 / 31.23 | 13 | 7 |
 
 Restored `d8533b9b`. With a 1.05 s weather dwell, both gaps fit 16.67 ms on 17/30 returns versus 15/30 for straight sides. The second gap alone did better with straight sides. The last two builds used the temporary working mood for five returns at a time while Ember's live activity varied. Exclude a separate waiting-face batch. Do not infer a controlled before/after speedup from the earlier `b97fd99d` batches. Their weather artwork averaged about 29 ms versus about 300 ms during this test. The LVGL refresh spans do not measure physical panel scanout.
+
+[Working bot on the paired knob after restoring `d8533b9b`](images/working-bot-d8533b9b.png). This framebuffer snapshot shows the eye masks and glint. It cannot show scanout tearing.
