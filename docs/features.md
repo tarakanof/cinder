@@ -2506,6 +2506,22 @@ Restored `d8533b9b`. With a 1.05 s weather dwell, both gaps fit 16.67 ms on 17/3
 
 [Working bot on the paired knob after restoring `d8533b9b`](images/working-bot-d8533b9b.png). This framebuffer snapshot shows the eye masks and glint. It cannot show scanout tearing.
 
+### Final display benchmark (2026-12-29)
+
+The paired knob ran firmware 0.9.114, build `3baf1500` from commit `81fc466` in [PR #333](https://github.com/tarakanof/cinder/pull/333). Ember confirmed a valid image in slot 0 and an 80 MHz display link. This run measured the vertical wipe with A8 eyes, with no Soft iris animation.
+
+Two batches of 30 weather-to-working-bot returns used a 1.05 s weather dwell. All 60 samples were isolated. The first gap runs from the final wipe refresh to the next refresh with pixels. The second runs to the following refresh with pixels. Each gap has a 16.67 ms budget at 60 Hz.
+
+| Batch | First gap mean / max (ms) | First on time | Second gap mean / max (ms) | Second on time | Both on time |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 14.05 / 19.72 | 24/30 | 16.66 / 26.44 | 19/30 | 16/30 |
+| 2 | 14.49 / 20.93 | 26/30 | 16.62 / 25.53 | 22/30 | 19/30 |
+| Combined | 14.27 / 20.93 | 50/60 | 16.64 / 26.44 | 41/60 | 35/60 |
+
+Both batches passed the regression thresholds of 75% for the first gap and 40% for both gaps together. The second gap missed its deadline on 19 returns, compared with 10 for the first. These LVGL refresh completion times cannot establish sustained 60 fps or rule out physical panel tearing.
+
+See the [display regression procedure](workflow.md#display-regression-checks) for the USB sequence and offline checker.
+
 ## Soft iris (#334, 2026-12-29)
 
 Every page change that used the wipe (swipe, push and turn, page commands, the print jump, demo scenes) now follows [the motion contract](page-motion.md): the new page opens from the centre in 420 ms over a 42 px blend, the same in both directions. On a normal bot arrival the lids open with it.
