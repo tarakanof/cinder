@@ -42,6 +42,11 @@ void bot_view_glint_force(bool on);
 bool bot_view_glint_deg(double t, float *deg);
 /* Opacity 0..1, offset in px; LVGL task only. */
 void bot_view_label_fx(float opa, int shift_x, int shift_y);
+/* Draws the eyes of a pose expected next on the other core; an update with exactly those eyes then takes them. */
+void bot_view_prepare(const bot_pose_t *p);
+/* While frame (472 x 466 RGB565, the page as LVGL draws it) is set, ordinary eye and glint changes go straight into it, each reported to painted, not to LVGL; nothing outside the bot page may lie over them. Beyond radius px from the centre nothing shows yet: the glint waits. NULL ends it. */
+typedef void (*bot_view_painted_t)(const lv_area_t *a);
+void bot_view_direct(uint16_t *frame, int radius, bot_view_painted_t painted);
 /* Before bot_view_update each frame; both false restores a wiped label. LVGL task only. */
 void bot_view_chase(bool merge, bool wipe);
 /* LVGL task only: the tool icon of the host label steps aside (off) or returns. a: its screen box, even-aligned; false

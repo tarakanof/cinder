@@ -1,11 +1,14 @@
 #include "page_fx.h"
 
 #include "esp_attr.h"
+#include "iris.h"
+#include "iris_fx.h"
 #include "lvgl.h"
 #include "touch_swipe.h"
 
 #define SCREEN_W 472
 #define FIRST_ROWS 24
+#define OPENING_S 0.06
 #define STEP_ROWS (60 - TS_WIPE_BAND_PX)
 #define DOT_PX 8
 #define DOT_PITCH 16
@@ -15,6 +18,8 @@ static int s_active_dot, s_dirty_dots;
 static int s_wipe_dir, s_wipe_edge = -TS_WIPE_BAND_PX;
 static EXT_RAM_BSS_ATTR double s_wipe_t0, s_dots_until;
 static EXT_RAM_BSS_ATTR double s_reveal_t0, s_step_at;
+static bool s_kept, s_iris, s_held, s_opened;
+static int s_radius;
 
 static void wipe_rect(lv_layer_t *layer, const lv_draw_rect_dsc_t *d, int a, int b)
 {
@@ -27,7 +32,7 @@ static void wipe_rect(lv_layer_t *layer, const lv_draw_rect_dsc_t *d, int a, int
 static void wipe_draw_cb(lv_event_t *e)
 {
     int edge = s_wipe_edge;
-    if (!s_wipe_dir || edge <= -TS_WIPE_BAND_PX) return;
+    if (!s_wipe_dir || s_iris || edge <= -TS_WIPE_BAND_PX) return;
     lv_layer_t *layer = lv_event_get_layer(e);
     lv_draw_rect_dsc_t d;
     lv_draw_rect_dsc_init(&d);
@@ -55,10 +60,25 @@ void page_fx_create(void)
     lv_obj_add_event_cb(s_wipe, wipe_draw_cb, LV_EVENT_DRAW_MAIN, NULL);
 }
 
+void page_fx_leave(void)
+{
+    bool strip = s_wipe_dir && !s_iris;
+    s_kept = !strip && iris_fx_capture();
+}
+
 void wipe_start(int dir, double t)
 {
     s_wipe_dir = dir;
     s_step_at = s_reveal_t0 = s_wipe_t0 = t;
+    s_iris = s_kept;
+    s_kept = s_held = s_opened = false;
+    s_radius = 0;
+    if (s_iris) {
+        s_wipe_edge = TS_H;
+        iris_fx_start();
+        return;
+    }
+    iris_fx_cancel();
     s_wipe_edge = TS_H - FIRST_ROWS;
     lv_obj_invalidate(s_wipe);
 }
@@ -119,6 +139,11 @@ void dots_refresh(const pages_nav_t *nav)
 
 double page_fx_wipe_start(void) { return s_wipe_dir ? s_wipe_t0 : 0; }
 
+double page_fx_lid(double t)
+{
+    return s_iris && (s_wipe_dir || page_fx_finishing(t)) ? iris_lid(t - s_reveal_t0) : 0;
+}
+
 bool page_fx_finishing(double t)
 {
     return !s_wipe_dir && s_wipe_edge <= -TS_WIPE_BAND_PX && s_step_at == t && s_wipe_t0 > 0;
@@ -126,15 +151,16 @@ bool page_fx_finishing(double t)
 
 int page_fx_resume_budget_ms(double t)
 {
-    double left = (s_step_at - t) * 1000 + 14;
+    double left = (s_step_at - t) * 1000 + (s_iris ? 22 : 14);
+    int most = s_iris ? 12 : 9;
     if (left <= 0 || s_wipe_dir) return 0;
-    return left >= 9 ? 9 : (int)(left + 0.5);
+    return left >= most ? most : (int)(left + 0.5);
 }
 
 int page_fx_bot_period_ms(int normal)
 {
     int rows = TS_H - s_wipe_edge - FIRST_ROWS;
-    if (rows <= STEP_ROWS || normal <= 3) return normal;
+    if (s_iris || rows <= STEP_ROWS || normal <= 3) return normal;
     if (rows <= 3 * STEP_ROWS) return normal - 1;
     if (rows <= 4 * STEP_ROWS) return normal - 3;
     if (rows <= 5 * STEP_ROWS) return normal - 2;
@@ -145,6 +171,11 @@ int page_fx_bot_period_ms(int normal)
 
 bool page_fx_clip_rows(int32_t *y1, int32_t *y2)
 {
+    if (s_wipe_dir && s_iris) {
+        if (*y1 < IRIS_CY - s_radius) *y1 = IRIS_CY - s_radius;
+        if (*y2 >= IRIS_CY + s_radius) *y2 = IRIS_CY + s_radius - 1;
+        return *y1 <= *y2;
+    }
     int edge = s_wipe_edge & ~1;
     if (s_wipe_dir > 0 && *y1 < edge) *y1 = edge;
     if (s_wipe_dir < 0 && *y2 >= TS_H - edge) *y2 = TS_H - edge - 1;
@@ -155,7 +186,7 @@ uint32_t page_fx_clip_areas(lv_area_t *areas, uint8_t *joined, uint32_t count, u
 {
     int dots = s_dirty_dots;
     s_dirty_dots = 0;
-    if (!s_wipe_dir || (dots && count >= capacity)) return count;
+    if (!s_wipe_dir || s_iris || (dots && count >= capacity)) return count;
     for (uint32_t i = 0; i < count; i++) {
         if (!joined[i] && !page_fx_clip_rows(&areas[i].y1, &areas[i].y2)) joined[i] = 1;
     }
@@ -166,6 +197,33 @@ uint32_t page_fx_clip_areas(lv_area_t *areas, uint8_t *joined, uint32_t count, u
     return count;
 }
 
+static void iris_frame(double t, bool loading)
+{
+    if (loading && !s_radius && t - s_wipe_t0 < 0.6) {
+        s_reveal_t0 = t;
+        s_held = true;
+        return;
+    }
+    if (s_held) {
+        s_held = false;
+        s_reveal_t0 = t;
+        if (s_dots_until > 0) s_dots_until += t - s_wipe_t0;
+    } else if (!s_opened && t - s_reveal_t0 > OPENING_S) {
+        s_reveal_t0 = t - OPENING_S;
+    }
+    if (t > s_wipe_t0) s_opened = true;
+    if (t <= s_step_at) {
+        iris_fx_set(0);
+        return;
+    }
+    s_step_at = t;
+    s_radius = iris_radius(t - s_reveal_t0);
+    iris_fx_set(s_radius);
+    if (s_radius < IRIS_END) return;
+    s_wipe_dir = 0;
+    s_wipe_edge = -TS_WIPE_BAND_PX;
+}
+
 void page_fx_frame(double t, bool loading)
 {
     if (s_dots && s_dots_until > 0 && t >= s_dots_until) {
@@ -174,6 +232,10 @@ void page_fx_frame(double t, bool loading)
         s_dots_until = 0;
     }
     if (!s_wipe_dir) return;
+    if (s_iris) {
+        iris_frame(t, loading);
+        return;
+    }
     if (loading && s_wipe_edge == TS_H - FIRST_ROWS && t - s_wipe_t0 < 0.6) {
         s_reveal_t0 = t;
         return;
@@ -196,6 +258,8 @@ void page_fx_frame(double t, bool loading)
 
 void page_go(pages_nav_t *nav, int steps, double t)
 {
+    if (ts_page_step(nav->pos, nav->n, steps) == nav->pos) return;
+    page_fx_leave();
     if (!pages_step(nav, steps)) return;
     wipe_start(steps > 0 ? 1 : -1, t);
     dots_show(nav, t + TS_DOTS_S);
@@ -205,6 +269,8 @@ void page_jump(pages_nav_t *nav, int pos, double t)
 {
     int ahead = nav->n > 0 ? (pos - nav->pos + nav->n) % nav->n : 0;
     int dir = ahead <= nav->n - ahead ? 1 : -1;
+    if (pos < 0 || pos >= nav->n || pos == nav->pos) return;
+    page_fx_leave();
     if (!pages_goto(nav, pos)) return;
     wipe_start(dir, t);
     dots_show(nav, t + TS_DOTS_S);
@@ -213,6 +279,8 @@ void page_jump(pages_nav_t *nav, int pos, double t)
 void page_fx_pause(void)
 {
     s_dirty_dots = 0;
+    s_kept = false;
+    iris_fx_cancel();
     if (s_wipe) s_wipe_dir = 0;
     if (s_dots) {
         lv_obj_delete(s_dots);

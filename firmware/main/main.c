@@ -31,6 +31,8 @@
 #include "ember_host.h"
 #include "http_conn.h"
 #include "input_route.h"
+#include "iris.h"
+#include "iris_fx.h"
 #include "join_view.h"
 #include "link_task.h"
 #include "claim_client.h"
@@ -75,6 +77,7 @@
 static const char *TAG = "cinder";
 
 #define DEGREES_PER_DETENT 15.0
+#define LIDS_OFF_S 0.012
 
 static bool s_setup;
 static join_label_t s_join_shown;
@@ -97,6 +100,8 @@ static double s_demo_until;
 static double s_demo_hold_s = 20.0;
 
 static bool s_bot_shown;
+static bool s_lids_opening;
+static EXT_RAM_BSS_ATTR double s_lids_at;
 static ember_host_info_t s_wait_host;
 static double s_pose_drawn_at;
 static atomic_int s_frames;
@@ -306,7 +311,8 @@ void page_bot_frame(const page_frame_t *f)
     bot_under_usage(usage_view_frame(t));
     if (s_usage_on) return;
     if (wx_shift_tick(&s_bot_shift, &WX_SHIFT_ORBIT, f->dt)) bot_shift_root();
-    const bot_pose_t *p = &f->pose;
+    bot_pose_t shown = f->pose;
+    const bot_pose_t *p = &shown;
     const gc_out_t *chase = &f->chase;
     ember_host_info_t host;
     ember_client_host(&host);
@@ -322,15 +328,21 @@ void page_bot_frame(const page_frame_t *f)
     char age[24] = "";
     if (join_glyph_shown(f->offline, s_join_shown) && s_join_shown == JOIN_NONE) ember_client_age_text(age, sizeof age);
     bot_view_set_age(age);
-    bool pose = !s_drawn || !bot_pose_same(p, &s_last_pose, bot_view_radius_px());
-    if (pose && revealing && p->face == s_last_pose.face && p->mood == s_last_pose.mood &&
-        p->eyes == s_last_pose.eyes && p->asleep == s_last_pose.asleep && p->lap == s_last_pose.lap &&
-        !p->hide && !s_last_pose.hide && !p->hop_dy && !s_last_pose.hop_dy && !chase->chasing) {
-        if (s_drawn) pose = false;
-        else p = &s_last_pose;
+    bool caught_up = s_lids_opening && page_fx_lid(t) <= 0;
+    bool still = revealing && !caught_up && p->face == s_last_pose.face && p->mood == s_last_pose.mood &&
+                 p->eyes == s_last_pose.eyes && p->asleep == s_last_pose.asleep && p->lap == s_last_pose.lap &&
+                 !p->hide && !s_last_pose.hide && !p->hop_dy && !s_last_pose.hop_dy && !chase->chasing;
+    if (still) shown = s_last_pose;
+    if (s_lids_opening) {
+        double at = fabs(t - s_lids_at) < LIDS_OFF_S ? s_lids_at : t;
+        bot_arrive_lids(&shown, &f->pose, page_fx_lid(t) > 0 ? page_fx_lid(at) : 0);
     }
+    bool pose = !s_drawn || !bot_pose_same(p, &s_last_pose, bot_view_radius_px());
     if (pose && s_drawn && chase->chasing && p->face == s_last_pose.face && t - s_pose_drawn_at < 0.75 / chase_ctl_fps())
         pose = false;
+    int open;
+    uint16_t *frame = iris_fx_frame(&open);
+    bot_view_direct(s_join_shown == JOIN_NONE ? frame : NULL, open, iris_fx_painted);
     bot_view_chase(chase->chasing || moment_view_busy() || music_view_busy(), chase->chasing && chase->label_opa > 0);
     bool opening = !s_drawn && page_fx_wipe_start() == t;
     int64_t start = bind ? timing_now() : 0;
@@ -339,7 +351,8 @@ void page_bot_frame(const page_frame_t *f)
     if (pose) s_pose_drawn_at = t;
     if (pose) {
         int32_t y1 = 0, y2 = TS_H - 1;
-        if (!s_drawn && page_fx_wipe_start() && page_fx_clip_rows(&y1, &y2))
+        if (!page_fx_clip_rows(&y1, &y2)) y1 = 0, y2 = -1;
+        if (!s_drawn && page_fx_wipe_start())
             s_drawn = bot_view_update_rows(p, t, y1, y2);
         else {
             bot_view_update(p, t);
@@ -348,6 +361,12 @@ void page_bot_frame(const page_frame_t *f)
         s_last_pose = *p;
         atomic_fetch_add(&s_frames, 1);
         stats_note_frame_kind(1);
+    }
+    if (s_lids_opening && still && s_drawn && page_fx_wipe_start()) {
+        bot_pose_t next = shown;
+        s_lids_at = t + fmin(f->dt, 0.03);
+        bot_arrive_lids(&next, &f->pose, page_fx_lid(s_lids_at));
+        if (!bot_pose_same(&next, p, bot_view_radius_px())) bot_view_prepare(&next);
     }
     bot_view_set_hint(usage_view_hint());
     int64_t tick = bind ? timing_now() : 0;
@@ -386,7 +405,7 @@ static __attribute__((noinline)) int page_tick(double t, double dt)
     wx_obs_t wx;
     bool have_wx = weather_client_get(&wx);
     temp_face_update(have_wx ? &wx : NULL, offline, dt);
-    ember_client_shown(shown_page(pg->id, usage_view_open()), temp_face_resolved());
+    if (!page_fx_wipe_start()) ember_client_shown(shown_page(pg->id, usage_view_open()), temp_face_resolved());
 
     if (stage) {
         int64_t now = timing_now();
@@ -432,6 +451,10 @@ static __attribute__((noinline)) int page_tick(double t, double dt)
     f.chase = chase_ctl_frame(&s_bot, &ci);
     const gc_out_t *chase = &f.chase;
 
+    if (bot_page && page_fx_wipe_start() == t)
+        s_lids_at = 0, s_lids_opening = page_fx_lid(t) > 0 && !scene_on() && !chase->chasing && bot_arrive(&s_bot, t, t + IRIS_S);
+    else if (s_bot.acting || chase->chasing || !(page_fx_wipe_start() || page_fx_finishing(t)))
+        s_lids_opening = false;
     bot_rim_ready(&s_bot, bot_view_rim_feed(s_bot.mood, s_bot.asleep, bot_page));
     f.pose = bot_pose(&s_bot, t);
     bot_view_rim_pose(&f.pose, t);
@@ -659,6 +682,7 @@ void app_main(void)
     scene_init(&(scene_ctx_t){.bot = &s_bot, .nav = &s_nav});
     print_jump_ctl_init(&(print_jump_ctx_t){.nav = &s_nav, .nav_gen = &s_settings_gen});
     lv_timer_create(frame_cb, 16, handles.disp);
+    if (!s_setup) iris_fx_init(handles.disp);
     lv_display_add_event_cb(handles.disp, clip_wipe, LV_EVENT_RENDER_START, NULL);
     lv_display_add_event_cb(handles.disp, restore_refresh_period, LV_EVENT_REFR_START, NULL);
     lv_display_add_event_cb(handles.disp, stats_refr_cb, LV_EVENT_REFR_START, NULL);

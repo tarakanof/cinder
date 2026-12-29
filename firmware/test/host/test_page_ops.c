@@ -1,3 +1,4 @@
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -12,6 +13,8 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "input_route.h"
+#include "iris.h"
+#include "iris_fx.h"
 #include "lvgl.h"
 #include "nowplaying_view.h"
 #include "overlays.h"
@@ -182,6 +185,86 @@ static int drawn(lv_obj_t *o)
     return layer.rects;
 }
 
+static bool s_keep;
+static int s_kept_at_step, s_irises, s_cancels, s_radius, s_sets;
+bool iris_fx_capture(void)
+{
+    s_kept_at_step = s_steps;
+    return s_keep;
+}
+void iris_fx_start(void) { s_irises++, s_radius = 0; }
+void iris_fx_set(int radius) { s_radius = radius, s_sets++; }
+void iris_fx_cancel(void) { s_cancels++; }
+
+static void test_iris(lv_obj_t *wipe)
+{
+    pages_nav_t nav = {.n = 3, .pos = 1};
+    s_step_ok = s_keep = true;
+    s_steps = 0;
+    for (int dir = -1; dir <= 1; dir += 2) {
+        double t0 = 1000 + dir * 10;
+        int before = s_steps, irises = s_irises, inv = wipe->invalid;
+        page_go(&nav, dir, t0);
+        CHECK(s_kept_at_step == before && s_steps == before + dir, "the old page is kept before the switch");
+        CHECK(s_irises == irises + 1 && page_fx_wipe_start() == t0 && wipe->invalid == inv && !drawn(wipe), "an iris, no strip");
+        CHECK(fabs(page_fx_lid(t0) - 0.78) < 1e-9, "the lids start 78%% closed");
+        int32_t lo = 0, hi = 465;
+        CHECK(!page_fx_clip_rows(&lo, &hi), "nothing of the new page shows at first");
+        page_fx_frame(t0 + 0.05, false);
+        CHECK(s_radius == 4, "the opening counts: radius %d", s_radius);
+        page_fx_frame(t0 + 0.21, false);
+        lo = 0, hi = 465;
+        CHECK(s_radius == 138 && page_fx_clip_rows(&lo, &hi) && lo == 95 && hi == 370, "half way: radius %d, rows %d..%d", s_radius, lo, hi);
+        CHECK(page_fx_bot_period_ms(16) == 16, "the iris has no strip pacing");
+        page_fx_frame(t0 + 0.42, false);
+        CHECK(s_radius == IRIS_END && !page_fx_wipe_start() && page_fx_finishing(t0 + 0.42) && page_fx_lid(t0 + 0.42) == 0, "it ends open");
+        CHECK(!page_fx_finishing(t0 + 0.44), "for one frame");
+        page_fx_frame(t0 + 5, false);
+    }
+    double t0 = 1100;
+    page_go(&nav, 1, t0);
+    s_sets = 0;
+    for (int i = 1; i <= 30; i++) page_fx_frame(t0 + i * 0.01, true);
+    CHECK(!s_sets && page_fx_lid(t0 + 0.3) == 0.78, "loading holds the old page and the lids");
+    page_fx_frame(t0 + 0.5, false);
+    CHECK(s_sets == 1 && !s_radius, "a late ready frame takes nothing from the reveal");
+    page_fx_frame(t0 + 0.71, false);
+    CHECK(s_radius == 138, "its clock starts there: %d", s_radius);
+    page_fx_frame(t0 + 0.75, true);
+    CHECK(s_radius > 138, "a page that loads again does not stop a running reveal");
+    page_fx_frame(t0 + 1.49, false);
+    CHECK(top_with(3, 3) && !top_with(3, 3)->hidden, "the dots count from the reveal");
+    page_fx_frame(t0 + 1.51, false);
+    CHECK(top_with(3, 3) && top_with(3, 3)->hidden, "and hide after TS_DOTS_S");
+
+    page_go(&nav, 1, 1150);
+    page_fx_frame(1150.3, false);
+    CHECK(s_radius == iris_radius(0.06), "a slow opening counts as 60 ms: radius %d", s_radius);
+    page_fx_frame(1150.45, false);
+    CHECK(s_radius == 138, "the rest of the curve follows: %d", s_radius);
+    page_fx_frame(1155, false);
+
+    t0 = 1200;
+    page_go(&nav, 1, t0);
+    for (int i = 1; i < 60; i++) page_fx_frame(t0 + i * 0.01, true);
+    CHECK(!s_radius, "held up to 0.6 s");
+    page_fx_frame(t0 + 0.61, true);
+    page_fx_frame(t0 + 0.8, true);
+    CHECK(s_radius == iris_radius(0.19), "then revealed anyway: %d", s_radius);
+
+    page_go(&nav, -1, t0 + 0.81);
+    CHECK(page_fx_wipe_start() == t0 + 0.81 && page_fx_lid(t0 + 0.81) == 0.78 && !s_radius, "a reversal starts over");
+    page_fx_frame(t0 + 0.95, false);
+    int cancels = s_cancels;
+    page_fx_pause();
+    CHECK(s_cancels == cancels + 1 && !page_fx_wipe_start() && page_fx_lid(t0 + 0.95) == 0, "the OTA face cancels it at once");
+    int at = s_radius;
+    page_fx_frame(t0 + 1, false);
+    CHECK(s_radius == at, "and it stays cancelled");
+    s_keep = false;
+    s_steps = 0;
+}
+
 static void test_page_go(lv_obj_t *wipe)
 {
     pages_nav_t nav = {.n = 3, .pos = 1};
@@ -274,7 +357,7 @@ static void test_page_jump(lv_obj_t *wipe)
     s_goto_ok = false;
     int inv = wipe->invalid;
     page_jump(&nav, 1, 200);
-    CHECK(s_goto_pos == 1 && wipe->invalid == inv && !top_with(4, 3), "a jump to the user's page: no wipe, no dots");
+    CHECK(s_goto_pos == -1 && wipe->invalid == inv && !top_with(4, 3), "a jump to the user's page: no wipe, no dots");
 
     s_goto_ok = true;
     page_jump(&nav, 3, 210);
@@ -496,6 +579,7 @@ int main(void)
     overlays_create();
     CHECK(s_top.n == 3, "wipe, reset, hold on the top layer, in that order");
     lv_obj_t *reset = s_top.kids[1], *hold = s_top.kids[2];
+    test_iris(wipe);
     test_page_go(wipe);
     test_page_jump(wipe);
     test_fx_pause(wipe);

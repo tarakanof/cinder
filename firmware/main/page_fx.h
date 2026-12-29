@@ -3,11 +3,13 @@
 #include "lvgl.h"
 #include "pages.h"
 
-/* The page wipe and the page dots on the top layer (docs/features.md, main.c split). LVGL task only. */
+/* The page reveal (the iris, or the strip wipe when the old page could not be kept) and the page dots on the top layer (docs/features.md, main.c split). LVGL task only. */
 
 /* Once in app_main, after the pages. The setup face never creates them. */
 void page_fx_create(void);
-/* dir: 1 towards the next page, -1 back. */
+/* Before a page switch that ends in wipe_start: keeps the page on screen, which the iris reveals the next one over. */
+void page_fx_leave(void);
+/* After the switch. dir: 1 towards the next page, -1 back (the iris looks the same both ways). */
 void wipe_start(int dir, double t);
 /* Steps the page; no wipe and no dots when it stays. */
 void page_go(pages_nav_t *nav, int steps, double t);
@@ -17,6 +19,8 @@ void page_jump(pages_nav_t *nav, int pos, double t);
 /* Every frame: ends the dots and moves the wipe. */
 void page_fx_frame(double t, bool loading);
 double page_fx_wipe_start(void);
+/* How far the arriving bot's lids are closed at t, 0 outside an iris. */
+double page_fx_lid(double t);
 bool page_fx_finishing(double t);
 int page_fx_bot_period_ms(int normal);
 int page_fx_resume_budget_ms(double t);

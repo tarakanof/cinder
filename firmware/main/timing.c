@@ -1,9 +1,10 @@
 #include "timing.h"
 
+#include "esp_attr.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
-static span_stats_t s_stats;
+static EXT_RAM_BSS_ATTR span_stats_t s_stats;
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 
 void timing_add(int span, int64_t us)

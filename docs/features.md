@@ -2,6 +2,8 @@
 
 Design, measurements and user decisions per feature, in build order. Hardware facts and toolchain: [`llm.md`](llm.md). How to build and flash: [`workflow.md`](workflow.md).
 
+For page transitions and bot arrival, follow [Soft iris + eyes](page-motion.md). The wipe measurements below provide the historical baseline.
+
 Issue numbers written as #N or cinder#N refer to the original private repository; Ember#N refers to the public [Ember](https://github.com/tarakanof/Ember) repository.
 
 ## Bot face (step 2) and rendering performance (measured 2026-10-03)
@@ -649,7 +651,7 @@ Measured on the live knob (Ember v0.40.0, long-poll, bot page, home AP on channe
   - With `swipe_pages` off, the press counts at once again, as before 0.9.15. The wipe and dots stay on for push and turn (intended).
   - On Now Playing the dimmed face wakes on press again (a counter bumped on `PRESSED`, read only on that page), so a drag, a diagonal or a long hold wakes it at once. A wake never pushes.
   - On Now Playing the touch is always classified on release, even with `swipe_pages` off (since #185: a tap there carries a zone, and a horizontal swipe skips tracks); a vertical swipe then still changes no page.
-- **Transition**: a 180 ms soft wipe on the top layer for every page change (swipe, push and turn, dev tool). The redraw rows and the mirror for "previous" are pure (`ts_wipe_span`, `ts_wipe_rows`), host-tested in both directions with clipping.
+- **Transition**: since #334 the [Soft iris](#soft-iris-334-2026-12-29); this wipe remains for when the old page cannot be kept. A 180 ms soft wipe on the top layer for every page change (swipe, push and turn, dev tool). The redraw rows and the mirror for "previous" are pure (`ts_wipe_span`, `ts_wipe_rows`), host-tested in both directions with clipping.
   - The panel retains the outgoing page. The first refresh reveals 24 rows of the new page, including a 16 px fade in 2 px rows. The edge moves up for next and down for previous. Weather can hold this opening strip for up to 600 ms while artwork loads.
   - A top-layer draw callback clips updates to the revealed rows. Each step advances at most 44 rows plus the fade to fit one 60-row buffer. After 360 ms of reveal time the wipe can catch up in a larger step. See [transition measurements](#transition-pacing-after-artwork-caching-2026-12-29).
   - Rejected: sliding the page roots (`translate_y` invalidates all 472x466 every frame, ~25 ms of DMA each at 80 MHz, so ~5 fps for 200 ms); an opacity fade (a full-screen LVGL layer each frame); a panel brightness fade (the link check reads 0x51 back and the dimmer owns it).
@@ -2519,3 +2521,57 @@ Two batches of 30 weather-to-working-bot returns used a 1.05 s weather dwell. Al
 Both batches passed the regression thresholds of 75% for the first gap and 40% for both gaps together. The second gap missed its deadline on 19 returns, compared with 10 for the first. These LVGL refresh completion times cannot establish sustained 60 fps or rule out physical panel tearing.
 
 See the [display regression procedure](workflow.md#display-regression-checks) for the USB sequence and offline checker.
+
+## Soft iris (#334, 2026-12-29)
+
+Every page change that used the wipe (swipe, push and turn, page commands, the print jump, demo scenes) now follows [the motion contract](page-motion.md): the new page opens from the centre in 420 ms over a 42 px blend, the same in both directions. On a normal bot arrival the lids open with it.
+
+**Two pages in memory.** The panel cannot be read back, and drawing through LVGL in small tiles proved too slow (below). `iris_fx.c` holds two private 472 × 466 RGB565 frames in PSRAM for life:
+
+- **The old page.** `page_fx_leave` redraws it just before the switch, in one LVGL refresh whose flush copies instead of sending. An update still due goes to the panel first, so the copy is what the glass shows. During a running reveal the current mix becomes the old page, so a reversal starts from the glass too. Neither frame is lent out: weather, music and Pomodoro can release or repaint the shared canvas at once.
+- **The new page.** While a reveal runs, LVGL's flush copies into it. It is drawn in bands from the centre, 60 rows per refresh, while the circle is still small. Later changes are drawn when the circle reaches them.
+
+**Sending.** After LVGL's part of each refresh, `send_mix` sends the ring that moved (at most 20 even-aligned rectangles of up to 48 rows) and whatever changed inside the open part. `iris_mix` copies old or new pixels outside the feather and mixes in 32 steps inside it. A quarter-frame distance map (55 KB of PSRAM) gives each pixel's step. Both cores mix one half of each stripe (`iris` task, core 1, stack in PSRAM) while the previous stripe is being sent. The frame's corners, more than 236 px from the centre, lie outside the round glass and are not sent. Nothing is allocated per page change or per frame.
+
+**The bot.** Its lids and glint change on every frame. During a reveal `bot_view.c` paints both straight into the new page with LVGL's own colour mix, pixel for pixel what LVGL draws. It falls back to LVGL when something may overlap: moments, chases, the offline glyph, done's badge, the connection label, eyes near the host label. The next frame's eyes are drawn ahead on core 1. The glint waits while its ring is still covered.
+
+**Timing.** The clock is the frame time, so late frames skip ahead and the curve keeps its length. Weather artwork holds the reveal closed for up to 0.6 s, as before. The clock and the page dots' second start when the wait ends. A slow page switch counts as at most 60 ms, about 6 px of radius. The dots belong to the new page and appear with it, as in the simulator. The shown page is reported to Ember after the reveal: the answer used to arrive about 330 ms after the switch and cost a 36 ms frame.
+
+**Eyes.** `bot_arrive` settles the gaze where it was heading, moves the next looks back by the length of the reveal and ends an ordinary blink. The view keeps the opening pose and closes each lid to at least `iris_lid`. It never opens a lid, so an asleep or sleepy face keeps its own. Demo scenes, moments, chases and an asleep bot skip the cue. A blink that swaps the eyes for a new mood runs on under it. The live pose returns as soon as the lids are open, before the reveal ends.
+
+**Without memory** for the frames at boot, or when nothing could be captured, `wipe_start` uses the strip wipe described above, without the lid cue. The OTA face cancels an iris at once and redraws the screen whole.
+
+This relies on LVGL's private invalidation arrays, draw buffers and event order. Recheck them when updating LVGL. The display adapter packs rows by the draw buffer's stride, so `send` must reshape the buffer to each stripe. Without that, narrow stripes reach the panel scrambled, and neither a snapshot nor a plain host flush shows it. The host test checks the stride.
+
+**Checks.** `test_iris.c`: the radius against the simulator's 60 fps sequence, the lids, the rectangles (cover every changed pixel, none twice) at 60, 50, 45 and 40 fps, the mix against a floating-point reference. `test_iris_view.c` runs the real `page_fx`, `iris_fx` and `bot_view` in LVGL with one and two draw buffers and compares every frame inside the glass with the reference mix: both directions, pages that share a canvas, the glint and dots, reversals, waiting, late frames, an update still due, a sleeping bot, done's lap under its badge, OTA. The finished page must equal a full redraw. `test_page_ops.c` covers the clock, the timeout and cancellation. Its strip assertions stay, now for the fallback. `test_bot.c` covers the arrival. Set `IRIS_VIEW_SHOTS` to a directory to write the 60 fps frames as PPM.
+
+![Leaving and returning at 60 fps, from the host test](images/soft-iris-host.png)
+
+**On the paired knob** (0.9.114, build `c4a4f2ca`, 80 MHz, working bot and weather, 1.05 s on weather, the workflow doc's dwell times). Intervals are between LVGL refresh completions that sent pixels, in ms. They do not show panel scanout.
+
+| Page change | Reveals | Mean | p95 | Worst | Over 16.7 | Over 20 | Over 22.2 | Over 33.3 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Bot to weather | 30 | 16.10 | 18.15 | 23.01 | 315 of 690 | 4 | 1 | 0 |
+| Weather to bot | 30 | 17.89 | 24.40 | 27.14 | 318 of 587 | 155 | 95 | 0 |
+| Weather to the next page | 3 | 15.96 | 17.65 | 20.84 | 26 of 63 | 1 | 0 | 0 |
+
+- Leaving the bot and changing between other pages hold 60 fps. Returns hold it except for about four frames of 21 to 27 ms, 230 to 330 ms in, when the widest ring, the opening lids and the glint coincide.
+- First visible change: 66 ms after the switch on a return, of which 41 ms keep the old page. The strip wipe took 11 to 17 ms. Entering weather it is 410 ms here, of which about 320 ms are the artwork. Live weather sets that: another scene needed 62 ms.
+- Work per refresh: mean 48,110 px in 9 transfers leaving, 54,046 px in 10 returning. At most 128,896 px and 21 transfers.
+- The first two refreshes after a return, against the [60-return baseline](#final-display-benchmark-2026-12-29): first gap 13.64 ms mean, 16.55 worst, 30 of 30 on time (50 of 60). Second gap 16.17 mean, 23.09 worst, 20 of 30 (41 of 60). Both on time 20 of 30 (35 of 60). `check_display.py` passes.
+- The third row comes from the preceding build `78a5e908`, whose changes since then touch the bot only. That page took 204 ms to open.
+- Not measured: panel scanout and tearing, how it looks on the glass, music and Pomodoro pages, a run straight after a reboot.
+
+What the versions showed, worst interval leaving and returning:
+
+| Version | Leaving | Returning |
+| --- | ---: | ---: |
+| LVGL draws each ring tile, mixed before sending | 60.4 | 82.8 |
+| Both pages in memory | 37.7 | 58.5 |
+| Distance map, correct stride | 19.4 | 47.0 |
+| Eyes and glint painted directly | 25.0 | 36.5 |
+| Page reported after the reveal | 19.1 | 28.0 |
+
+A stripe costs about 150 µs to send whatever its size, so fewer, larger rectangles beat a tighter ring.
+
+**Memory against `d50464d`**: PSRAM about 935 KB for life (two frames of 439,904 B and the map), 1,273 KB free afterwards on the bot. Internal static RAM -2,600 B, because the timing table moved to PSRAM. Image +9,248 B. The LVGL task's lowest free stack was 4,820 B of 10,496 (5,580 before). `stack_walk.py` did not finish on this build within 12 minutes, so there is no worst-case estimate.
