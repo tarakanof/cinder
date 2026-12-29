@@ -2503,3 +2503,19 @@ Each batch attempted 30 weather → working bot returns at 80 MHz. Only include 
 Restored `d8533b9b`. With a 1.05 s weather dwell, both gaps fit 16.67 ms on 17/30 returns versus 15/30 for straight sides. The second gap alone did better with straight sides. The last two builds used the temporary working mood for five returns at a time while Ember's live activity varied. Exclude a separate waiting-face batch. Do not infer a controlled before/after speedup from the earlier `b97fd99d` batches. Their weather artwork averaged about 29 ms versus about 300 ms during this test. The LVGL refresh spans do not measure physical panel scanout.
 
 [Working bot on the paired knob after restoring `d8533b9b`](images/working-bot-d8533b9b.png). This framebuffer snapshot shows the eye masks and glint. It cannot show scanout tearing.
+
+### Final display benchmark (2026-12-29)
+
+The paired knob ran firmware 0.9.114, build `3baf1500` from commit `81fc466` in [PR #333](https://github.com/tarakanof/cinder/pull/333). Ember confirmed a valid image in slot 0 and an 80 MHz display link. This run measured the vertical wipe with A8 eyes, with no Soft iris animation.
+
+Two batches of 30 weather-to-working-bot returns used a 1.05 s weather dwell. All 60 samples were isolated. The first gap runs from the final wipe refresh to the next refresh with pixels. The second runs to the following refresh with pixels. Each gap has a 16.67 ms budget at 60 Hz.
+
+| Batch | First gap mean / max (ms) | First on time | Second gap mean / max (ms) | Second on time | Both on time |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 14.05 / 19.72 | 24/30 | 16.66 / 26.44 | 19/30 | 16/30 |
+| 2 | 14.49 / 20.93 | 26/30 | 16.62 / 25.53 | 22/30 | 19/30 |
+| Combined | 14.27 / 20.93 | 50/60 | 16.64 / 26.44 | 41/60 | 35/60 |
+
+Both batches passed the regression thresholds of 75% for the first gap and 40% for both gaps together. The second gap missed its deadline on 19 returns, compared with 10 for the first. These LVGL refresh completion times cannot establish sustained 60 fps or rule out physical panel tearing.
+
+See the [display regression procedure](workflow.md#display-regression-checks) for the USB sequence and offline checker.
