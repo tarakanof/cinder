@@ -667,6 +667,14 @@ void bot_view_direct(uint16_t *frame, int radius, bot_view_painted_t painted)
 
 static bool on_frame(const lv_area_t *a) { return a->x1 >= 0 && a->y1 >= 0 && a->x2 < SCREEN_W && a->y2 < SCREEN_H; }
 
+static bool under_badge(const lv_area_t *a)
+{
+    if (lv_obj_has_flag(s_badge_gap, LV_OBJ_FLAG_HIDDEN)) return false;
+    lv_area_t b;
+    lv_obj_get_coords(s_badge_gap, &b);
+    return a->x1 <= b.x2 && a->x2 >= b.x1 && a->y1 <= b.y2 && a->y2 >= b.y1;
+}
+
 static void glint_row(const lv_area_t *a, int y, int py, int px1, int px2, int ox, uint16_t color)
 {
     const rim_image_t *rim = s_rim_image;
@@ -686,7 +694,7 @@ static void glint_row(const lv_area_t *a, int y, int py, int px1, int px2, int o
 
 static bool glint_paint(const lv_area_t *a, lv_point_t o)
 {
-    if (!s_frame || s_glint_idx < 0 || s_hint.on || s_tint.on || s_rim_dy || !s_rim_image || !on_frame(a)) return false;
+    if (!s_frame || s_glint_idx < 0 || s_hint.on || s_tint.on || s_rim_dy || !s_rim_image || !on_frame(a) || under_badge(a)) return false;
     const uint16_t color = lv_color_to_u16(lv_color_hex(ring_glint_color(mood_rgb(s_rim_mood), GLINT_MIX)));
     const float in = (float)s_r - GLINT_REACH, out = (float)s_r + GLINT_REACH;
     for (int y = a->y1; y <= a->y2; y++) {
@@ -1018,7 +1026,7 @@ static lv_area_t s_eye_at[2];
 
 static bool eye_paint(const eye_job_t *j, const lv_area_t *was, const lv_area_t *now)
 {
-    if (!s_frame || s_merge || s_wipe_on || s_offline_on || !on_frame(was) || !on_frame(now)) return false;
+    if (!s_frame || s_merge || s_wipe_on || s_offline_on || !on_frame(was) || !on_frame(now) || under_badge(was) || under_badge(now)) return false;
     double far_x = fmax(fabs(now->x1 - CX), fabs(now->x2 + 1 - CX)), far_y = fmax(fabs(now->y1 - CY), fabs(now->y2 + 1 - CY));
     double far = hypot(far_x, far_y);
     if (far > EYE_RIM_R || (far > EYE_LABEL_R && now->y2 > CY + EYE_LABEL_Y)) return false;

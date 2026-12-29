@@ -108,7 +108,8 @@ static void clip_cb(lv_event_t *e)
     CHECK(page_fx_clip_areas(NULL, NULL, 0, 0) == 0, "the strip clip stays out of an iris");
 }
 
-static bool s_drawn, s_asleep;
+static bool s_drawn, s_asleep, s_done;
+static double s_lap_at;
 
 static void bot_frame(double t, double lid)
 {
@@ -117,6 +118,14 @@ static void bot_frame(double t, double lid)
         live.mood = live.face = BOT_SLEEPY;
         live.asleep = true;
         live.lid_l = live.lid_r = 1;
+    }
+    if (s_done) {
+        live.mood = live.face = BOT_DONE;
+        live.eyes = BOT_EYES_HAPPY;
+        live.gaze_x = 0.5, live.gaze_y = 0.5;
+        live.badge = 1;
+        live.lap = true;
+        live.lap_at = s_lap_at;
     }
     p = live;
     bot_arrive_lids(&p, &live, lid);
@@ -422,6 +431,14 @@ int main(int argc, char **argv)
         start_on(BOT);
         run(WEATHER, -1, 60, "weather to the sleeping bot");
         s_asleep = false;
+        s_done = true;
+        for (int i = 0; i < 3; i++) {
+            start_on(BOT);
+            s_lap_at = s_t + 10 - 0.2 * i;
+            run(WEATHER, -1, 60, "weather to the done bot's lap");
+        }
+        s_done = false;
+        start_on(BOT);
         test_cancel();
         run(WEATHER, -1, 60, "weather to bot");
         CHECK(s_nav.page == BOT, "back on the bot");

@@ -342,7 +342,7 @@ void page_bot_frame(const page_frame_t *f)
         pose = false;
     int open;
     uint16_t *frame = iris_fx_frame(&open);
-    bot_view_direct(frame, open, iris_fx_painted);
+    bot_view_direct(s_join_shown == JOIN_NONE ? frame : NULL, open, iris_fx_painted);
     bot_view_chase(chase->chasing || moment_view_busy() || music_view_busy(), chase->chasing && chase->label_opa > 0);
     bool opening = !s_drawn && page_fx_wipe_start() == t;
     int64_t start = bind ? timing_now() : 0;
