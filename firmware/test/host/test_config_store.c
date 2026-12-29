@@ -200,8 +200,36 @@ static void test_edit(void)
     CHECK(strcmp(c.name, "Desk") == 0 && strcmp(c.dev_tok, "ekd_TEST") == 0, "settings writes keep the config fields");
 }
 
+static void test_bot_style(void)
+{
+    int w = writes;
+    CHECK(config_store_bot_style() == 0, "no stored face is Classic");
+    config_store_flush_bot_style();
+    CHECK(writes == w, "nothing wanted, nothing written");
+    for (int i = 0; i < 9; i++) config_store_want_bot_style(i % 3);
+    CHECK(writes == w, "wanting a face writes nothing by itself");
+    config_store_flush_bot_style();
+    CHECK(writes == w + 1 && config_store_bot_style() == 2, "one write, of the last face (%d writes, face %d)", writes - w, config_store_bot_style());
+    config_store_flush_bot_style();
+    config_store_want_bot_style(2);
+    config_store_flush_bot_style();
+    CHECK(writes == w + 1, "the stored face is not written again");
+    config_store_init();
+    CHECK(config_store_bot_style() == 2, "the face survives a reboot");
+    CHECK(config_store_apply_settings(SETTINGS, 9) == ESP_OK && config_store_clear_settings() == ESP_OK && config_store_bot_style() == 2,
+          "Ember's settings leave it alone");
+    CHECK(config_store_apply_settings(SETTINGS, 9) == ESP_OK, "settings applied again");
+    uint8_t odd = 200;
+    nvs_set_u8(0, "bot_style", odd);
+    CHECK(config_store_bot_style() == odd, "an unknown value is handed out as stored: bot_style_from makes it Classic");
+    find("bot_style")->type = T_STR;
+    CHECK(config_store_bot_style() == 0, "a value of another type is Classic");
+    find("bot_style")->type = T_U8;
+}
+
 static void test_erase(void)
 {
+    config_store_want_bot_style(1);
     CHECK(config_store_erase() == ESP_OK, "erase");
     cfg_t c;
     config_store_get(&c);
@@ -221,6 +249,8 @@ static void test_erase(void)
     CHECK(config_store_settings_version() != 10, "the refused settings are not published (v%u)", (unsigned)config_store_settings_version());
     config_store_set_wifi_channel(11);
     CHECK(config_store_wifi_channel() == 0, "set_wifi_channel writes nothing after the erase (%d)", config_store_wifi_channel());
+    config_store_flush_bot_style();
+    CHECK(config_store_bot_style() == 0, "a face wanted before the erase is not written after it");
     CHECK(config_store_clear_settings() == ESP_ERR_INVALID_STATE, "clear_settings is refused after the erase");
     CHECK(writes == w && commits == cm && entries() == 0, "no NVS write or commit after the erase (%d writes, %d commits, %d entries)",
           writes - w, commits - cm, entries());
@@ -232,6 +262,7 @@ int main(void)
 {
     config_store_init();
     test_edit();
+    test_bot_style();
     test_erase();
     if (failures) {
         printf("config_store: %d failure(s)\n", failures);

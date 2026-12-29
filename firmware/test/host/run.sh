@@ -20,6 +20,9 @@ DM="$D/../../components/demo"
 RS="$D/../../components/refr_stats"
 SS="$D/../../components/span_stats"
 U="$D/../../components/usage"
+BSTY="$D/../../components/bot_style"
+BSOL="$D/../../components/bot_sol"
+BCOM="$D/../../components/bot_comet"
 IDF="${IDF_PATH:?source the ESP-IDF export script first (IDF_PATH)}"
 J="$IDF/components/json/cJSON"
 OUT_DIR="$(mktemp -d "${TMPDIR:-/tmp}/cinder_test.XXXXXX")"
@@ -593,7 +596,7 @@ PVC="$D/../../main/pomo_view.c"
 UVC="$D/../../main/usage_view.c"
 NCV="$D/../../main/np_cover_view.c"
 NVC="$D/../../main/nowplaying_view.c"
-echo "$APP" | awk '/^        page_canvas_init\(page_canvas, PAGE_CANVAS_BYTES\);$/ {i = NR} /^        bot_view_create\(s_bot_page\);$/ {b = NR} END {exit !(i && b > i)}' &&
+echo "$APP" | awk '/^        page_canvas_init\(page_canvas, PAGE_CANVAS_BYTES\);$/ {i = NR} /^        bot_view_create\(bot_face_create\(s_bot_page\)\);$/ {b = NR} END {exit !(i && b > i)}' &&
     [ "$(grep -c 'page_canvas_init(' "$MAINC")" -eq 1 ] || CNV="$CNV app_main-lends-the-canvas-before-the-views"
 body "$TFC" release | awk '/^    detach\(\);$/ {d = NR} /^    page_canvas_give\(PAGE_CANVAS_WEATHER\);$/ {g = NR} /^    wx_job_released\(&s_job\);$/ {r = NR} END {exit !(d && g > d && r > g)}' &&
     [ "$(grep -c 'page_canvas_give(' "$TFC")" -eq 1 ] || CNV="$CNV weather-gives-only-in-release-after-the-detach"
@@ -630,7 +633,7 @@ body "$MAINC" bot_shift_root | grep -qxF '    join_view_shift(dx, dy);' && [ "$(
 fbody "$MAINC" page_tick | grep -qxF '    page_frame_t f = {.t = t, .dt = dt, .offline = offline};' || ORB="$ORB page_tick-passes-the-frame-dt"
 grep -qxF 'static EXT_RAM_BSS_ATTR wx_shift_t s_bot_shift;' "$MAINC" || ORB="$ORB s_bot_shift-in-PSRAM"
 body "$MAINC" app_main | grep -qxF '    lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);' || ORB="$ORB the-screen-is-not-scrollable-so-the-shifted-page-shows-no-scrollbars"
-body "$MVC" sprite | grep -qxF '    lv_area_t box = on_screen(WXM_BOX_X, WXM_BOX_Y, WXM_BOX_W, WXM_BOX_H);' &&
+body "$MVC" sprite | grep -qxF '    lv_area_t box = on_screen(WXM_BOX_X, WXM_BOX_Y + s_dy, WXM_BOX_W, WXM_BOX_H);' &&
     body "$MVC" text | grep -qF 'u = on_screen(WXM_TEXT_X, WXM_TEXT_Y, WXM_TEXT_W, WXM_TEXT_H);' &&
     body "$MVC" on_screen | grep -qxF '    lv_obj_get_coords(s_parent, &c);' || ORB="$ORB moment-areas-follow-the-shifted-page"
 if [ -n "$ORB" ]; then
@@ -779,7 +782,7 @@ fbody "$MAINC" page_tick | grep -qxF '    if (scene_on() && scene_act_kind() == 
 body "$CHC" chase_ctl_frame | grep -qxF '    int req = in->scene ? in->scene_req : atomic_exchange(&s_chase_req, -1);' &&
     [ "$(grep -c 'atomic_store(&s_chase_req, ' "$CHC")" -eq 1 ] &&
     fbody "$MAINC" page_tick | grep -qxF '    chase_ctl_in_t ci = {.t = t, .glint = glint, .calm = calm, .scene = scene_on(), .scene_req = scene_chase_take(), .eyes = s_last_pose.eyes};' &&
-    fbody "$MAINC" page_tick | grep -qxF '    bool glint = (pg->flags & PAGE_GLINT) && !usage_view_open() && bot_view_glint_deg(t, &gdeg);' || WIRING="$WIRING server-chase-deferred-during-a-scene"
+    fbody "$MAINC" page_tick | grep -qxF '    bool glint = (pg->flags & PAGE_GLINT) && !usage_view_open() && !bot_face_styled() && bot_view_glint_deg(t, &gdeg);' || WIRING="$WIRING server-chase-deferred-during-a-scene"
 body "$CHC" chase_ctl_frame | grep -qxF '    atomic_store(&s_chase_status, in->scene ? 1 : !glint ? 2 : s_chase.phase != GC_IDLE ? 1 : 0);' &&
     body "$SCC" scene_start | sed -n 3,4p | tr -d '\n' | grep -qxF '    s_scene_on = true;    chase_ctl_status_busy();' &&
     [ "$(grep -c 'atomic_store(&s_chase_status, ' "$CHC")" -eq 2 ] || WIRING="$WIRING chase-request-busy-during-a-scene"
@@ -825,7 +828,7 @@ fi
 echo "waiting restart wiring: page shown, new lead or a higher count, demo scene number before the mood"
 grep -A1 -F '    bot_view_set_options(s_ks_lv->source_label, s_ks_lv->working_ring);' "$MAINC" | grep -qxF '    bot_set_ring(&s_bot, s_ks_lv->working_ring);' ||
     WIRING="$WIRING bot-told-the-working-ring-setting"
-fbody "$MAINC" page_tick | awk '/^    bot_rim_ready\(&s_bot, bot_view_rim_feed\(s_bot\.mood, s_bot\.asleep, bot_page\)\);$/ {r = NR} /^    f\.pose = bot_pose\(&s_bot, t\);$/ {p = NR}
+fbody "$MAINC" page_tick | awk '/^    bot_rim_ready\(&s_bot, bot_view_rim_feed\(s_bot\.mood, s_bot\.asleep, bot_page && !bot_face_styled\(\)\) \|\| bot_face_styled\(\)\);$/ {r = NR} /^    f\.pose = bot_pose\(&s_bot, t\);$/ {p = NR}
     /^    bot_view_rim_pose\(&f\.pose, t\);$/ {s = NR} END {exit !(r && p == r + 1 && s == p + 1)}' ||
     WIRING="$WIRING page_tick-feeds-the-outline-before-the-pose"
 if [ -n "$WIRING" ]; then
@@ -840,6 +843,29 @@ if [ -n "$WIRING" ]; then
     exit 1
 fi
 echo "mood beat wiring: page_tick feeds the outline job right before the pose and syncs it right after, on every page; the beat frame draws through the chase throttle, with the frame time"
+FACE=""
+BFC="$D/../../main/bot_face.c"
+body "$MAINC" page_bot_input | awk '/^    if \(usage_view_input\(&u, t\)\) return;$/ {u = NR} /^        bot_face_swipe\(in->hswipes, t\);$/ {s = NR} /^        s_drawn = false;$/ {d = NR} END {exit !(u && s > u && d == s + 1)}' &&
+    [ "$(grep -c 'bot_face_swipe(' "$MAINC")" -eq 1 ] || FACE="$FACE the-usage-screens-take-a-sideways-swipe-before-the-face-does"
+body "$MAINC" page_bot_input | grep -qxF '    if (in->pushes + in->touches > 0 && !s_bot.acting) bot_face_push(t);' || FACE="$FACE a-push-the-bot-ignores-moves-no-face"
+body "$MAINC" page_bot_frame | awk '/^    if \(s_usage_on\) return;$/ {u = NR} /bot_shift_root\(\);$/ {o = NR} /^    s_wait_host = host;$/ {w = NR} /^    if \(bot_face_styled\(\)\) \{$/ {f = NR} /^        styled_frame\(f, &host\);$/ {s = NR} /^        return;$/ && s && !r {r = NR} /bot_view_/ && !b {b = NR} END {exit !(u && o > u && w > o && f == w + 1 && s == f + 1 && r > s && b > r)}' ||
+    FACE="$FACE page_bot_frame-draws-one-face-after-the-usage-return-and-the-drift"
+SF="$(body "$MAINC" styled_frame)"
+[ -n "$SF" ] && ! echo "$SF" | grep -q 'bot_view_' || FACE="$FACE no-Classic-drawing-under-another-face"
+body "$MAINC" page_bot_show | grep -qxF '        bot_face_leave();' || FACE="$FACE leaving-the-page-drops-the-name"
+body "$MAINC" ota_frame | awk '/^            overlays_pause\(\);$/ {h = NR} /^            bot_face_tick\(now_s\(\), true\);$/ {s = NR} END {exit !(h && s == h + 1)}' || FACE="$FACE the-OTA-face-saves-the-choice-at-once"
+fbody "$MAINC" page_tick | awk '/^    pages_frame\(&s_nav, &f\);$/ {p = NR} /^    bot_face_tick\(t, false\);$/ {s = NR} END {exit !(p && s == p + 1)}' || FACE="$FACE page_tick-ends-the-name-and-saves-on-any-page"
+echo "$APP" | awk '/^        moment_view_create\(s_bot_page\);$/ {m = NR} /^    join_view_create\(\);$/ {j = NR} /^    if \(!s_setup\) bot_face_start\(config_store_bot_style\(\), now_s\(\)\);$/ {s = NR} END {exit !(m && j > m && s > j)}' ||
+    FACE="$FACE app_main-starts-the-stored-face-after-the-views-it-moves"
+body "$D/../../main/provision_usb.c" listener_task | grep -qxF '        config_store_flush_bot_style();' && [ "$(grep -l 'config_store_flush_bot_style();' "$D"/../../main/*.c | wc -l | tr -d ' ')" -eq 1 ] &&
+    grep -qF 'xTaskCreatePinnedToCore(listener_task, "prov", ' "$D/../../main/provision_usb.c" || FACE="$FACE the-face-is-written-by-a-task-with-an-internal-stack"
+! grep -qE 'xTaskCreate|lv_timer_create|lv_anim|nvs_|esp_timer_create' "$BFC" || FACE="$FACE a-face-starts-no-task-or-timer-and-writes-no-flash"
+! grep -qE '\.level *=' "$BFC" || FACE="$FACE Sol-stays-silent-without-a-playback-source"
+if [ -n "$FACE" ]; then
+    echo "run.sh: FAIL bot face wiring:$FACE" >&2
+    exit 1
+fi
+echo "bot face wiring: usage before swipes, one face per frame, no Classic drawing under another face, the name and the save on every page, the OTA face saves at once, flash writes on the USB task"
 CC="${CC:-cc}"
 CFLAGS="-std=c11 -D_DEFAULT_SOURCE -DCJSON_NESTING_LIMIT=32 -Wall -Wextra -Werror -O1"
 FPC="-ffp-contract=off"
@@ -988,6 +1014,13 @@ if [ -d "$LV" ]; then
         "$D/../../main/iris_fx.c" "$D/../../main/page_fx.c" "$D/../../main/bot_view.c" "$G/iris.c" "$G/touch_swipe.c" "$PCV/page_canvas.c" "$U/usage_draw.c" "$W/wx_clock.c" \
         "$C/bot_behavior.c" "$C/bot_shape.c" "$C/bot_raster.c" "$C/ring_glint.c" "$C/arc_text.c" "$C/tool_marks.c" "$C/label_wipe.c" "$C/rim_job.c" "$C/rim_beat.c" "$C/rim_slots.c" \
         "$C/offline_glyph.c" "$H/ember_host.c" "$D/test_iris_view.c" "$OUT_DIR"/lv/*.o -lm -lpthread -o "${OUT}_iris_view"
+    "$CC" $CFLAGS $FPC -O2 $LVDEF -DHOST_HEAP_FAIL -DHOST_HEAP_ALLOCED -DHOST_HEAP_FREED -I"$OUT_DIR" -I"$D/view_stubs" -I"$LV" -I"$LV/src" -I"$D/../../main" -I"$C/include" -I"$BSTY/include" -I"$BSOL/include" -I"$BCOM/include" \
+        -I"$H/include" -I"$U/include" -I"$LS/include" -I"$SS/include" -I"$G/include" -I"$PG/include" -I"$V/include" -I"$PCV/include" -I"$RT/include" -I"$W/include" -I"$D/idf_stubs" \
+        "$D/../../main/bot_face.c" "$D/../../main/bot_view.c" "$D/../../main/moment_view.c" "$D/../../main/music_view.c" "$D/../../main/join_view.c" "$D/../../main/iris_fx.c" "$D/../../main/page_fx.c" \
+        "$BSTY/bot_style.c" "$BSOL/bot_sol.c" "$BSOL/bot_sol_draw.c" "$BCOM/comet.c" "$BCOM/comet_paint.c" "$G/iris.c" "$G/touch_swipe.c" "$U/usage_draw.c" "$LS/join_label.c" "$H/ember_host.c" \
+        "$W/wx_moment.c" "$W/wx_moment_paint.c" "$W/wx_moment_print.c" "$W/wx_moment_poly.c" "$W/wx_moment_room.c" "$W/weather_face.c" "$W/wx_temp.c" "$W/wx_shift.c" "$W/wx_rain.c" "$W/wx_paint.c" "$W/wx_faces.c" \
+        "$W/wx_cast.c" "$W/wx_wind.c" "$W/wx_days.c" "$W/wx_sun.c" "$W/wx_air.c" "$W/wx_clock.c" "$C/bot_behavior.c" "$C/bot_shape.c" "$C/bot_raster.c" "$C/ring_glint.c" "$C/arc_text.c" "$C/tool_marks.c" "$C/label_wipe.c" \
+        "$C/rim_job.c" "$C/rim_beat.c" "$C/rim_slots.c" "$C/offline_glyph.c" "$C/music_moment.c" "$D/test_bot_face.c" "$OUT_DIR"/lv/*.o -lm -lpthread -o "${OUT}_bot_face"
     "$CC" $CFLAGS $LVDEF -DHOST_HEAP_FREED -DHOST_HEAP_ALLOCED -I"$D/view_stubs" -I"$D/idf_stubs" -I"$LV" -I"$D/../../main" -I"$NP/include" -I"$N/include" -I"$C/include" -I"$G/include" -I"$SS/include" -I"$PCV/include" -I"$J" \
         "$PCV/page_canvas.c" "$C/arc_text.c" "$D/../../main/np_cover_view.c" "$D/../../main/nowplaying_view.c" "$D/../../main/font_digits_96.c" "$NP/np.c" "$NP/np_draw.c" "$NP/np_ctl.c" "$NP/np_cover.c" "$NP/np_vinyl.c" \
         "$G/touch_swipe.c" "$J/cJSON.c" "$D/test_np_view.c" "$OUT_DIR"/lv/*.o -lm -lpthread -o "${OUT}_np_view"
@@ -1012,6 +1045,14 @@ if [ -d "$LV" ]; then
     "$CC" $CFLAGS $LVDEF -I"$D/view_stubs" -I"$D/idf_stubs" -I"$LV" -I"$D/../../main" -I"$C/include" "$D/../../main/music_view.c" "$C/music_moment.c" \
         "$D/test_music_view.c" $(ls "$OUT_DIR"/lv/*.o | grep -v 'lv_mem_core_clib\.c\.o$') -lm -lpthread -o "${OUT}_music_view"
 fi
+"$CC" $CFLAGS -I"$C/include" -I"$H/include" -I"$BSTY/include" "$BSTY/bot_style.c" "$H/ember_host.c" "$D/test_bot_style.c" -lm -o "${OUT}_bot_style"
+"${OUT}_bot_style"
+LVO=""
+if [ "$TITLE_FONT" = 1 ]; then LVO="$OUT_DIR/lv"; fi
+CC="$CC" LV_OBJS="$LVO" "$D/sol/run.sh" >"$OUT_DIR/sol.log" 2>&1 &
+SOL_JOB=$!
+CC="$CC" LV_OBJS="$LVO" "$D/comet/run.sh" >"$OUT_DIR/comet.log" 2>&1 &
+COMET_JOB=$!
 "${OUT}_bot"
 "${OUT}_pomo"
 "${OUT}_weather"
@@ -1083,6 +1124,24 @@ if [ "$TITLE_FONT" = 1 ]; then
     "${OUT}_moment_label"
     "${OUT}_eye_view" ${USAGE_VIEW_SHOTS:+"$USAGE_VIEW_SHOTS"}
     "${OUT}_iris_view" ${IRIS_VIEW_SHOTS:+"$IRIS_VIEW_SHOTS"}
+    "${OUT}_bot_face" reference "$OUT_DIR/classic.565"
+    FACE_JOBS=()
+    "${OUT}_bot_face" classic "$OUT_DIR/classic.565" >"$OUT_DIR/face-1-classic.log" 2>&1 &
+    FACE_JOBS+=($!)
+    "${OUT}_bot_face" load >"$OUT_DIR/face-2-load.log" 2>&1 &
+    FACE_JOBS+=($!)
+    for FACE in sol comet; do
+        "${OUT}_bot_face" "$FACE" ${BOT_FACE_SHOTS:+"$BOT_FACE_SHOTS"} >"$OUT_DIR/face-3-$FACE.log" 2>&1 &
+        FACE_JOBS+=($!)
+        for FPS in 50 45 40; do
+            "${OUT}_bot_face" "$FACE" "" "$FPS" >"$OUT_DIR/face-4-$FACE-$FPS.log" 2>&1 &
+            FACE_JOBS+=($!)
+        done
+    done
+    FACES=0
+    for JOB in "${FACE_JOBS[@]}"; do wait "$JOB" || FACES=1; done
+    cat "$OUT_DIR"/face-*.log
+    [ "$FACES" = 0 ] || { echo "run.sh: FAIL test_bot_face" >&2; exit 1; }
     "${OUT}_np_view" ${NP_VIEW_SHOTS:+"$NP_VIEW_SHOTS"}
     "${OUT}_music_view" ${MUSIC_VIEW_SHOTS:+"$MUSIC_VIEW_SHOTS"}
     "${OUT}_usage_view" ${USAGE_VIEW_SHOTS:+"$USAGE_VIEW_SHOTS"}
@@ -1093,6 +1152,11 @@ if [ "$TITLE_FONT" = 1 ]; then
 else
     echo "run.sh: SKIPPED title and face font, forecast, wind, days, sun, air and moment label tests and the LVGL eye, now-playing, music moment, usage and room view tests: $LV missing; run idf.py reconfigure once" >&2
 fi
+RENDERERS=0
+wait "$SOL_JOB" || RENDERERS=1
+wait "$COMET_JOB" || RENDERERS=1
+cat "$OUT_DIR/sol.log" "$OUT_DIR/comet.log"
+[ "$RENDERERS" = 0 ] || { echo "run.sh: FAIL a renderer suite (sol/run.sh or comet/run.sh)" >&2; exit 1; }
 python3 -m unittest discover -q -s "$D/../tools"
 "$CC" $CFLAGS -I"$O/include" -I"$J" "$O/ota_policy.c" "$J/cJSON.c" "$D/test_ota_rec.c" -lm -o "${OUT}_ota_rec"
 "${OUT}_ota_rec"

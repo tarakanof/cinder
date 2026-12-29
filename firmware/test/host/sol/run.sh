@@ -21,10 +21,14 @@ join() {
 JOBS+=($!)
 if [ -d "$LV" ]; then
     LVDEF="-DLV_CONF_SKIP -DLV_FONT_MONTSERRAT_30=1 -DLV_FONT_MONTSERRAT_48=1 -DLV_USE_STDLIB_MALLOC=LV_STDLIB_CLIB"
-    mkdir "$OUT/lv"
-    find "$LV/src" -name '*.c' -print0 | CC="$CC" LVDEF="$LVDEF" LV="$LV" LVO="$OUT/lv" xargs -0 -P 6 -n 12 \
-        sh -c 'for f; do "$CC" -std=c11 -O1 -w $LVDEF -I"$LV" -c "$f" -o "$LVO/$(printf "%s" "$f" | tr / _).o" || exit 1; done' sh &
-    JOBS+=($!)
+    LVO="${LV_OBJS:-}"
+    if [ -z "$LVO" ]; then
+        LVO="$OUT/lv"
+        mkdir "$LVO"
+        find "$LV/src" -name '*.c' -print0 | CC="$CC" LVDEF="$LVDEF" LV="$LV" LVO="$LVO" xargs -0 -P 6 -n 12 \
+            sh -c 'for f; do "$CC" -std=c11 -O1 -w $LVDEF -I"$LV" -c "$f" -o "$LVO/$(printf "%s" "$f" | tr / _).o" || exit 1; done' sh &
+        JOBS+=($!)
+    fi
 fi
 "$CC" $CFLAGS -O2 "${SRC[@]}" "$D/test_sol.c" -lm -o "$OUT/sol"
 join
@@ -32,7 +36,7 @@ join
 "$OUT/sol_san" >"$OUT/san.log" 2>&1 &
 JOBS+=($!)
 if [ -d "$LV" ]; then
-    "$CC" $CFLAGS -O2 $LVDEF -isystem "$LV" "${SRC[@]}" "$D/test_sol_lvgl.c" "$OUT"/lv/*.o -lm -lpthread -o "$OUT/sol_lvgl"
+    "$CC" $CFLAGS -O2 $LVDEF -isystem "$LV" "${SRC[@]}" "$D/test_sol_lvgl.c" "$LVO"/*.o -lm -lpthread -o "$OUT/sol_lvgl"
     for fps in 60 50 45 40; do
         "$OUT/sol_lvgl" "$fps" &
         JOBS+=($!)

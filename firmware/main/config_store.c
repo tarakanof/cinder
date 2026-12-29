@@ -23,6 +23,7 @@ static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 static atomic_bool s_has_device, s_has_url;
 static atomic_uint s_token_gen, s_ks_gen;
 static atomic_int s_poll_ms = 2000;
+static atomic_int s_bot_style = -1;
 static SemaphoreHandle_t s_save_mu;
 static bool s_erased;
 
@@ -88,6 +89,7 @@ static void load(cfg_t *c)
 }
 
 #define KEY_WIFI_CH "wifi_ch"
+#define KEY_BOT_STYLE "bot_style"
 
 static cfg_read_t dev_id_read(void)
 {
@@ -403,6 +405,33 @@ void config_store_set_wifi_channel(int channel)
     if (!s_erased && channel != config_store_wifi_channel() && nvs_open(CFG_NAMESPACE, NVS_READWRITE, &h) == ESP_OK) {
         if (nvs_set_u8(h, KEY_WIFI_CH, (uint8_t)channel) == ESP_OK && nvs_commit(h) == ESP_OK)
             ESP_LOGI(TAG, "Wi-Fi channel hint -> %d", channel);
+        nvs_close(h);
+    }
+    xSemaphoreGive(s_save_mu);
+}
+
+int config_store_bot_style(void)
+{
+    nvs_handle_t h;
+    uint8_t v = 0;
+    if (nvs_open(CFG_NAMESPACE, NVS_READONLY, &h) != ESP_OK) return 0;
+    if (nvs_get_u8(h, KEY_BOT_STYLE, &v) != ESP_OK) v = 0;
+    nvs_close(h);
+    return v;
+}
+
+void config_store_want_bot_style(int style) { atomic_store(&s_bot_style, style); }
+
+void config_store_flush_bot_style(void)
+{
+    if (atomic_load(&s_bot_style) < 0) return;
+    xSemaphoreTake(s_save_mu, portMAX_DELAY);
+    int style = atomic_exchange(&s_bot_style, -1);
+    nvs_handle_t h;
+    if (!s_erased && style >= 0 && style != config_store_bot_style() && nvs_open(CFG_NAMESPACE, NVS_READWRITE, &h) == ESP_OK) {
+        esp_err_t err = nvs_set_u8(h, KEY_BOT_STYLE, (uint8_t)style);
+        if (err == ESP_OK) err = nvs_commit(h);
+        if (err != ESP_OK) ESP_LOGW(TAG, "bot face not saved: %s", esp_err_to_name(err));
         nvs_close(h);
     }
     xSemaphoreGive(s_save_mu);

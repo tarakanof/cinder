@@ -5,7 +5,7 @@
 #define SPAN_GAPS 30
 #define SPAN_STRIPS 12
 
-/* Microseconds, except SPAN_WIPE_PX and SPAN_IRIS_NEW_PX (pixels) and SPAN_WIPE_SENDS (transfers), per refresh. */
+/* Microseconds, except SPAN_WIPE_PX, SPAN_IRIS_NEW_PX and SPAN_FACE_PX (pixels) and SPAN_WIPE_SENDS (transfers), per refresh. */
 typedef enum {
     SPAN_UPDATE,
     SPAN_FADE,
@@ -80,6 +80,9 @@ typedef enum {
     SPAN_IRIS_NEW_PX,
     SPAN_WIPE_PX,
     SPAN_WIPE_SENDS,
+    SPAN_FACE_STEP,
+    SPAN_FACE_DRAW,
+    SPAN_FACE_PX,
     SPAN_STRIP_GAP,
     SPAN_STRIP_PREP = SPAN_STRIP_GAP + SPAN_GAPS,
     SPAN_STRIP_DRAW = SPAN_STRIP_PREP + SPAN_STRIPS,

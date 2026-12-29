@@ -541,6 +541,7 @@ static void listener_task(void *arg)
         memset(in, 0, sizeof in);
         report(&last_link);
         session_tick();
+        config_store_flush_bot_style();
     }
 }
 

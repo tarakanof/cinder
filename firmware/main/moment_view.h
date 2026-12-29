@@ -25,6 +25,11 @@ void moment_view_hold(bool hold);
 /* Moments off: frees the arena once nothing bakes or plays (the bake task stays, idle). The first start allocates it
    and the task. */
 void moment_view_release(void);
+/* Another face is on the page: the sprite plays dy px lower and, with own_line, the face shows the text itself
+   (moment_view_line). A playing moment follows on its next frame. */
+void moment_view_look(int dy, bool own_line);
+/* The playing moment's text and opacity 0..255, NULL while none plays; attention: the printer needs a hand. */
+const char *moment_view_line(int *opa, bool *attention);
 /* For the stats log: moments shown since boot, the last bake's ms, starts that found no arena or task (retried after
    5 s; the trigger offers the moment again), clouds the bakes left blank (wxm_paint's count). */
 void moment_view_stats(int *shown, int *bake_ms, int *failed, int *refused);

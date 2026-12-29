@@ -1,0 +1,710 @@
+#include <math.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/time.h>
+#include <unistd.h>
+
+#include "bot_face.h"
+#include "bot_sol.h"
+#include "bot_view.h"
+#include "comet.h"
+#include "config_store.h"
+#include "display/lv_display_private.h"
+#include "esp_log.h"
+#include "iris.h"
+#include "iris_fx.h"
+#include "join_view.h"
+#include "lvgl.h"
+#include "moment_view.h"
+#include "music_view.h"
+#include "page_fx.h"
+#include "span_stats.h"
+
+#define W IRIS_W
+#define H IRIS_H
+#define LIMIT 4096
+
+static int failures;
+#define CHECK(cond, ...) do { if (!(cond)) { failures++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
+
+static uint16_t s_fb[W * H], s_inc[W * H], s_keep[W * H];
+static lv_display_t *s_disp;
+static lv_obj_t *s_page, *s_other;
+static bot_t s_bot;
+static ember_host_info_t s_host = {.color = -1};
+static bool s_offline, s_drawn, s_bot_shown = true, s_lids;
+static int s_wants, s_want = -1, s_live, s_fail_from = -1, s_sends, s_px, s_steps;
+static pthread_mutex_t s_heap = PTHREAD_MUTEX_INITIALIZER;
+static pages_nav_t s_nav = {.order = {0, 1}, .n = 2};
+static double s_t = 100, s_turn;
+
+void esp_log_host(esp_log_level_t level, const char *tag, const char *fmt, ...) { (void)level, (void)tag, (void)fmt; }
+void timing_add(int span, int64_t us)
+{
+    (void)us;
+    s_steps += span == SPAN_FACE_STEP;
+}
+void config_store_want_bot_style(int style) { s_wants++, s_want = style; }
+
+int host_heap_fail(size_t n) { return s_fail_from >= 0 && (int)n >= s_fail_from; }
+static void count(int d)
+{
+    pthread_mutex_lock(&s_heap);
+    s_live += d;
+    pthread_mutex_unlock(&s_heap);
+}
+void *host_heap_alloced(void *p)
+{
+    count(p != NULL);
+    return p;
+}
+void host_heap_freed(void *p) { count(-(p != NULL)); }
+
+int64_t esp_timer_get_time(void)
+{
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    return (int64_t)tv.tv_sec * 1000000 + tv.tv_usec;
+}
+
+static uint32_t tick_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
+
+static void flush_cb(lv_display_t *d, const lv_area_t *a, uint8_t *px)
+{
+    int w = lv_area_get_width(a);
+    s_sends++;
+    s_px += (int)lv_area_get_size(a);
+    for (int y = a->y1; y <= a->y2; y++) memcpy(&s_fb[y * W + a->x1], (uint16_t *)px + (y - a->y1) * w, (size_t)w * 2);
+    lv_display_flush_ready(d);
+}
+
+static void round_cb(lv_event_t *e)
+{
+    lv_area_t *a = lv_event_get_param(e);
+    a->x1 &= ~1, a->y1 &= ~1, a->x2 |= 1, a->y2 |= 1;
+}
+
+static void show_page(int page)
+{
+    s_nav.page = page;
+    if (page) bot_face_leave();
+    if (!page && lv_obj_has_flag(s_page, LV_OBJ_FLAG_HIDDEN)) lv_obj_remove_flag(s_page, LV_OBJ_FLAG_HIDDEN);
+    if (page) lv_obj_add_flag(s_page, LV_OBJ_FLAG_HIDDEN);
+    if (page) lv_obj_remove_flag(s_other, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(s_other, LV_OBJ_FLAG_HIDDEN);
+    s_bot_shown = !page;
+    s_drawn = false;
+}
+
+bool pages_step(pages_nav_t *nav, int steps)
+{
+    nav->pos = (nav->pos + steps + nav->n) % nav->n;
+    show_page(nav->order[nav->pos]);
+    return true;
+}
+
+bool pages_goto(pages_nav_t *nav, int pos)
+{
+    nav->pos = pos;
+    show_page(nav->order[pos]);
+    return true;
+}
+
+static void classic_frame(const bot_pose_t *p, double t)
+{
+    int open;
+    bot_view_set_host(&s_host);
+    bot_view_set_offline(s_offline);
+    bot_view_direct(iris_fx_frame(&open), open, iris_fx_painted);
+    bot_view_chase(moment_view_busy(), false);
+    bot_view_update(p, t);
+    bot_view_tick(t, false);
+}
+
+static void step(double t)
+{
+    page_fx_frame(t, false);
+    if (s_bot_shown && page_fx_wipe_start() == t) s_lids = page_fx_lid(t) > 0 && bot_arrive(&s_bot, t, t + IRIS_S);
+    else if (!page_fx_wipe_start() && !page_fx_finishing(t)) s_lids = false;
+    bool styled = bot_face_styled();
+    bot_rim_ready(&s_bot, bot_view_rim_feed(s_bot.mood, s_bot.asleep, s_bot_shown && !styled) || styled);
+    bot_pose_t p = bot_pose(&s_bot, t);
+    bot_view_rim_pose(&p, t);
+    if (s_bot_shown && styled) {
+        bot_face_in_t in = {.t = t, .pose = &p, .lid = s_lids ? page_fx_lid(t) : 0, .revealing = page_fx_wipe_start() > 0, .turn = s_turn,
+                            .gaze = s_bot.acting || s_bot.gaze_hold > t, .act_eyes = s_bot.acting ? s_bot.act_eyes : -1, .offline = s_offline,
+                            .age = "5 min ago", .host = &s_host, .show_host = true, .music = music_view_busy()};
+        bot_face_frame(&in);
+    } else if (s_bot_shown) {
+        classic_frame(&p, t);
+    }
+    if (s_bot_shown) {
+        music_view_poll(t);
+        music_view_frame(t);
+        moment_view_poll(t);
+        moment_view_frame(t);
+    }
+    bot_face_tick(t, false);
+    s_sends = s_px = 0;
+    lv_refr_now(s_disp);
+}
+
+static int whole_diff(int *at)
+{
+    memcpy(s_inc, s_fb, sizeof s_fb);
+    int px = s_px, sends = s_sends;
+    lv_obj_invalidate(lv_screen_active());
+    lv_refr_now(s_disp);
+    s_px = px, s_sends = sends;
+    int n = 0;
+    *at = -1;
+    for (int i = 0; i < W * H; i++)
+        if (s_inc[i] != s_fb[i] && !n++) *at = i;
+    return n;
+}
+
+static void same(const char *what, double t)
+{
+    int at, n = whole_diff(&at);
+    CHECK(!n, "%s, %s at %.3f: %d px differ from a full redraw, first %d,%d", bot_style_name(bot_face_style()), what, t, n, at % W, at / W);
+}
+
+static void to_style(bot_style_t s)
+{
+    while (bot_face_style() != s) bot_face_swipe(1, s_t);
+    bot_face_leave();
+}
+
+static lv_obj_t *line(int i) { return lv_obj_get_child(lv_obj_get_child(s_page, 1), 1 + i); }
+
+static bool line_shown(int i) { return !lv_obj_has_flag(line(i), LV_OBJ_FLAG_HIDDEN); }
+
+static void save(const char *dir, const char *name)
+{
+    if (!dir) return;
+    char path[600];
+    snprintf(path, sizeof path, "%s/%s-%s.ppm", dir, bot_style_name(bot_face_style()), name);
+    FILE *f = fopen(path, "wb");
+    if (!f) return;
+    fprintf(f, "P6\n%d %d\n255\n", W, H);
+    for (int i = 0; i < W * H; i++) {
+        uint16_t c = hypot(i % W + 0.5 - 236, i / W + 0.5 - 233) < 233 ? s_fb[i] : 0;
+        uint8_t rgb[3] = {(uint8_t)((c >> 11) * 255 / 31), (uint8_t)((c >> 5 & 63) * 255 / 63), (uint8_t)((c & 31) * 255 / 31)};
+        fwrite(rgb, 1, 3, f);
+    }
+    fclose(f);
+}
+
+static int by_int(const void *a, const void *b) { return *(const int *)a - *(const int *)b; }
+
+typedef struct {
+    int px[4000], sends, n, drawn;
+} load_t;
+
+static void load_add(load_t *l)
+{
+    if (l->n < 4000) l->px[l->n++] = s_px;
+    l->sends += s_sends;
+    l->drawn += s_px > 0;
+}
+
+static void load_print(const char *what, double fps, load_t *l)
+{
+    long sum = 0;
+    qsort(l->px, (size_t)l->n, sizeof l->px[0], by_int);
+    for (int i = 0; i < l->n; i++) sum += l->px[i];
+    printf("load %-8s %-8s %2.0f fps: %3d%% of frames draw, %6ld px mean, %6d p95, %6d max, %.1f transfers\n", bot_style_name(bot_face_style()), what,
+           fps, 100 * l->drawn / l->n, sum / l->n, l->px[l->n * 95 / 100], l->px[l->n - 1], (double)l->sends / l->n);
+    memset(l, 0, sizeof *l);
+}
+
+static const struct { bot_mood_t mood; const char *name; } MOODS[] = {{BOT_IDLE, "idle"}, {BOT_WORKING, "working"}, {BOT_WAITING, "waiting"},
+                                                                       {BOT_DONE, "done"}, {BOT_ERROR, "error"}, {BOT_SLEEPY, "sleepy"}};
+
+static void test_moods(double fps, const char *dir)
+{
+    static load_t l;
+    for (int k = 0; k < 6; k++) {
+        if (MOODS[k].mood == BOT_SLEEPY) bot_sleep(&s_bot, s_t);
+        else bot_set_mood(&s_bot, MOODS[k].mood, s_t);
+        double from = s_t;
+        for (int i = 0; s_t < from + 3; i++) {
+            s_t = from + i / fps;
+            if (i == (int)(1.5 * fps)) {
+                bot_push(&s_bot, s_t);
+                bot_face_push(s_t);
+            }
+            if (i == (int)(2 * fps)) {
+                s_turn += 0.5;
+                bot_look(&s_bot, 0.8, 0.3, s_t);
+            }
+            step(s_t);
+            if (s_t > from + 1 && s_t < from + 1.5) load_add(&l);
+            if (bot_face_styled()) same(MOODS[k].name, s_t);
+            if (i == (int)fps && fps == 60) save(dir, MOODS[k].name);
+        }
+        load_print(MOODS[k].name, fps, &l);
+        if (MOODS[k].mood == BOT_SLEEPY) bot_wake(&s_bot, s_t);
+    }
+    CHECK(!bot_face_styled() || !line_shown(0), "a resting face has no text");
+}
+
+static void run_for(double s, const char *what)
+{
+    double from = s_t;
+    for (int i = 1; i <= (int)(s * 60); i++) {
+        s_t = from + i / 60.0;
+        step(s_t);
+        same(what, s_t);
+    }
+}
+
+static void test_offline(const char *dir)
+{
+    bot_set_mood(&s_bot, BOT_IDLE, s_t);
+    run_for(1, "online");
+    s_offline = true;
+    run_for(1, "offline");
+    CHECK(line_shown(0) && !strcmp(lv_label_get_text(line(0)), "Offline") && !strcmp(lv_label_get_text(line(1)), "5 min ago"), "offline in words");
+    save(dir, "offline");
+    join_view_show(JOIN_NOT_PAIRED, "123456");
+    run_for(0.1, "join label");
+    join_view_show(JOIN_NONE, "");
+    s_offline = false;
+    run_for(1, "online again");
+    CHECK(!line_shown(0), "the text goes with the link's return");
+}
+
+static void test_drift(void)
+{
+    static const int OFF[][2] = {{2, 0}, {4, 4}, {-4, 2}, {-4, -4}, {4, -4}, {0, 0}};
+    bot_set_mood(&s_bot, BOT_WORKING, s_t);
+    run_for(0.5, "before the drift");
+    for (int k = 0; k < 6; k++) {
+        lv_obj_set_style_translate_x(s_page, OFF[k][0], 0);
+        lv_obj_set_style_translate_y(s_page, OFF[k][1], 0);
+        run_for(0.15, "drift");
+    }
+}
+
+static void play(const wxm_moment_t *m, const char *name, const char *top, const char *sub, const char *dir)
+{
+    CHECK(moment_view_start(m, s_t), "%s starts", name);
+    double tau = -1;
+    for (int i = 0; i < 3000 && tau < 0; i++) {
+        s_t += 1 / 60.0;
+        step(s_t);
+        tau = moment_view_poll(s_t);
+        if (tau < 0) usleep(1000);
+    }
+    CHECK(tau >= 0, "%s plays", name);
+    bool shown = false;
+    for (int i = 0; moment_view_busy() && i < 400; i++) {
+        s_t += 1 / 60.0;
+        step(s_t);
+        same(name, s_t);
+        shown |= line_shown(0) && !strcmp(lv_label_get_text(line(0)), top) && !strcmp(lv_label_get_text(line(1)), sub);
+        if (i == 120) save(dir, name);
+    }
+    CHECK(shown, "%s reads \"%s\" / \"%s\", last \"%s\" / \"%s\"", name, top, sub, lv_label_get_text(line(0)), lv_label_get_text(line(1)));
+    CHECK(!moment_view_busy(), "%s ends", name);
+}
+
+static void test_moments(const char *dir)
+{
+    wxm_moment_t m;
+    bot_set_mood(&s_bot, BOT_IDLE, s_t);
+    run_for(1.5, "idle");
+    CHECK(wxm_print_moment(WXM_PRINT_ATTENTION, false, "Printer needs you", &m), "attention");
+    play(&m, "printer", "Check the", "printer", dir);
+    CHECK(wxm_room_moment(WXM_ROOM_STALE, false, 0xFF5050, &m), "room");
+    play(&m, "window", "Open a", "window", dir);
+    run_for(1, "rest");
+    CHECK(!line_shown(0), "the moment's text is gone");
+    bot_set_mood(&s_bot, BOT_WORKING, s_t);
+    run_for(1, "working");
+    CHECK(wxm_print_moment(WXM_PRINT_DONE, true, "Print done \xE2\x80\xA2 12h 05m", &m), "print done");
+    play(&m, "print-done", "Print done", "12h 05m", dir);
+    run_for(0.5, "working again");
+    CHECK(line_shown(0) && !strcmp(lv_label_get_text(line(0)), "Working"), "the status is back after a quiet moment");
+    CHECK(moment_view_start(&m, s_t), "one to cut");
+    for (int i = 0; i < 3000 && moment_view_poll(s_t) < 0; i++) {
+        s_t += 1 / 60.0;
+        step(s_t);
+        usleep(1000);
+    }
+    run_for(1, "playing");
+    bot_face_swipe(1, s_t);
+    run_for(0.3, "the next face mid-moment");
+    bot_face_swipe(-1, s_t);
+    run_for(0.3, "back mid-moment");
+    moment_view_hold(true);
+    run_for(0.3, "the OTA hold");
+    CHECK(!moment_view_busy() && !strcmp(lv_label_get_text(line(0)), "Working"), "a held moment leaves the status");
+    moment_view_hold(false);
+    bot_set_mood(&s_bot, BOT_DONE, s_t);
+    run_for(1.5, "done");
+    CHECK(music_view_start(s_t), "headphones");
+    for (int i = 0; music_view_busy() && i < 600; i++) {
+        s_t += 1 / 60.0;
+        step(s_t);
+        if (i % 4 == 0) same("headphones", s_t);
+        if (i == 120) {
+            save(dir, "music");
+            CHECK(!line_shown(0), "no text under the headphones");
+        }
+    }
+    run_for(0.6, "after the music");
+    CHECK(line_shown(0) && !strcmp(lv_label_get_text(line(0)), "Done"), "done is back");
+}
+
+static bool in_glass(int i) { return hypot(i % W + 0.5 - 236, i / W + 0.5 - 233) < 233; }
+
+static int glass_diff(void)
+{
+    int at, n = 0;
+    whole_diff(&at);
+    for (int i = 0; i < W * H; i++) n += in_glass(i) && s_inc[i] != s_fb[i];
+    return n;
+}
+
+static void reveal(int dir, double fps, double stop, const char *what, const char *shots)
+{
+    double t0 = s_t += 1 / 60.0;
+    page_go(&s_nav, dir, t0);
+    int max_px = 0;
+    for (int i = 0; i == 0 || page_fx_wipe_start(); i++) {
+        s_t = t0 + i / fps;
+        if (stop > 0 && s_t - t0 >= stop) return;
+        step(s_t);
+        if (s_px > max_px) max_px = s_px;
+        if (shots && i == 15) save(shots, what);
+    }
+    step(s_t += 1 / fps);
+    int n = glass_diff();
+    printf("reveal %s %s at %.0f fps: %d px in the largest refresh\n", bot_style_name(bot_face_style()), what, fps, max_px);
+    CHECK(!n, "%s at %.0f fps: the finished page equals a full redraw (%d px)", what, fps, n);
+}
+
+static int face_px(uint32_t rgb)
+{
+    int n = 0;
+    uint16_t c = lv_color_to_u16(lv_color_hex(rgb));
+    for (int y = 100; y < 300; y++)
+        for (int x = 110; x < 362; x++) n += s_fb[y * W + x] == c;
+    return n;
+}
+
+static void test_reveal(const char *dir)
+{
+    static const int FPS[] = {60, 50, 45, 40};
+    uint32_t eye = bot_face_style() == BOT_STYLE_SOL ? 0x451B12 : 0xEEEAFF;
+    bot_set_mood(&s_bot, BOT_WORKING, s_t);
+    run_for(1, "before the reveals");
+    for (int k = 0; k < 4; k++) {
+        int steps = s_steps;
+        reveal(1, FPS[k], 0, "leave", NULL);
+        CHECK(s_steps == steps, "a hidden face is not stepped (%d)", s_steps - steps);
+        run_for(0.4, "away");
+        CHECK(s_steps == steps, "nor while away (%d)", s_steps - steps);
+        reveal(-1, FPS[k], 0, "return", k ? NULL : dir);
+        run_for(0.4, "home");
+    }
+    reveal(1, 60, 0, "leave", NULL);
+    s_t += 5;
+    double t0 = s_t;
+    page_go(&s_nav, -1, t0);
+    int part = 0;
+    for (int i = 0; i / 60.0 < 0.3; i++) step(s_t = t0 + i / 60.0);
+    part = face_px(eye);
+    for (int i = 18; i < 60; i++) step(s_t = t0 + i / 60.0);
+    printf("lids: %d eye px at 283 ms, %d open\n", part, face_px(eye));
+    CHECK(part < face_px(eye) * 92 / 100, "the lids are still opening at 283 ms (%d of %d px)", part, face_px(eye));
+    reveal(1, 60, 0.2, "cut leave", NULL);
+    reveal(-1, 60, 0, "reversal", NULL);
+    reveal(1, 60, 0, "leave", NULL);
+    reveal(-1, 60, 0.2, "cut return", NULL);
+    bot_face_swipe(1, s_t);
+    while (page_fx_wipe_start()) step(s_t += 1 / 60.0);
+    CHECK(!glass_diff(), "a swipe during the reveal ends on the new face alone");
+    bot_face_swipe(-1, s_t);
+    run_for(0.2, "back");
+    reveal(1, 60, 0, "leave", NULL);
+    reveal(-1, 60, 0.2, "cut return", NULL);
+    page_fx_pause();
+    s_t += 1;
+    step(s_t);
+    same("the OTA cancel", s_t);
+    CHECK(!page_fx_wipe_start(), "nothing of the reveal is left");
+    bot_sleep(&s_bot, s_t);
+    run_for(1.5, "asleep");
+    reveal(1, 60, 0, "leave asleep", NULL);
+    reveal(-1, 60, 0, "return asleep", NULL);
+    CHECK(s_bot.asleep, "the reveal does not wake it");
+    bot_wake(&s_bot, s_t);
+}
+
+static void test_text(void)
+{
+    static const char *const PLACE[][2] = {{"", "WWWWWWWWWW"}, {"WWWWWWWWWW", "WWWWWWW... +99"}, {"macbook-p", "investorl..."}, {"M4", "cinder"},
+                                           {"Studio +2", "learn-la... +3"}, {"", "desk"}};
+    static const char *const NOTE[] = {"Rain until 18:30", "Thunderstorm 28\xC2\xB0", "Partly cloudy -12\xC2\xB0", "Mostly cloudy 28\xC2\xB0", "Wind 120 km/h",
+                                       "Print done 12h 05m", "Air is fresh again", "Open a window", "Frost -21\xC2\xB0", "Storm",
+                                       "Rain from 18:30, 2.5 mm", "Freezing drizzle -12\xC2\xB0", "Snow showers -12\xC2\xB0"};
+    bot_pose_t p = {.mood = BOT_WORKING, .face = BOT_WORKING, .scale_x = 1, .scale_y = 1};
+    ember_host_info_t h = {.color = -1};
+    double worst = 0;
+    for (int k = 0; k < 6 + (int)(sizeof NOTE / sizeof *NOTE); k++) {
+        bool note = k >= 6;
+        const char *want = note ? NOTE[k - 6] : PLACE[k][1];
+        if (note) {
+            wxm_moment_t m;
+            moment_view_stop();
+            step(s_t += 1);
+            CHECK(wxm_print_moment(WXM_PRINT_DONE, true, want, &m), "note %d", k);
+            for (int i = 0; i < 4000 && !moment_view_start(&m, s_t); i++) moment_view_poll(s_t += 0.01), usleep(500);
+            for (int i = 0; i < 4000 && moment_view_poll(s_t) < 0; i++) usleep(500);
+            for (int i = 0; i < 30; i++) moment_view_frame(s_t += 1 / 60.0);
+        } else {
+            snprintf(h.sub, sizeof h.sub, "%s", PLACE[k][0]);
+            snprintf(h.text, sizeof h.text, "%s", want);
+        }
+        for (int i = 0; i < 40; i++) {
+            s_t += 1 / 60.0;
+            bot_face_frame(&(bot_face_in_t){.t = s_t, .pose = &p, .act_eyes = -1, .host = &h, .show_host = true});
+        }
+        lv_refr_now(s_disp);
+        char all[2 * BOT_MSG_MAX];
+        snprintf(all, sizeof all, "%s %s", lv_label_get_text(line(0)), lv_label_get_text(line(1)));
+        CHECK(!want[0] || strstr(all, want) || note, "\"%s\" is in \"%s\"", want, all);
+        if (note) {
+            char *tail = all + strlen(all);
+            while (tail > all && tail[-1] == ' ') *--tail = 0;
+            CHECK(!strcmp(all, want), "the whole note \"%s\", not \"%s\"", want, all);
+        }
+        for (int i = 0; i < 2; i++) {
+            const char *s = lv_label_get_text(line(i));
+            const lv_font_t *f = lv_obj_get_style_text_font(line(i), 0);
+            lv_point_t sz;
+            lv_text_get_size(&sz, s, f, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+            if (!s[0]) continue;
+            lv_area_t a;
+            lv_obj_get_coords(line(i), &a);
+            int base = a.y2 + 1 - f->base_line, top = base - f->line_height * 3 / 4, bottom = base + f->line_height / 5;
+            CHECK(sz.x <= lv_area_get_width(&a), "\"%s\" is not cut: %d of %d px", s, sz.x, lv_area_get_width(&a));
+            CHECK(abs(a.x1 + a.x2 + 1 - W) <= 1, "\"%s\" is centred", s);
+            for (int c = 0; c < 4; c++) {
+                double r = hypot(sz.x / 2.0 + 4, (c & 1 ? top - 4 : bottom + 4) - 233.0);
+                if (r > worst) worst = r;
+                CHECK(r < 233, "\"%s\" stays on the glass at any drift: %.1f", s, r);
+            }
+            if (bot_face_style() == BOT_STYLE_SOL)
+                CHECK(2 * bot_sol_label_half_width(top) >= sz.x && 2 * bot_sol_label_half_width(bottom - 1) >= sz.x, "\"%s\" stays on Sol's disc", s);
+            else
+                CHECK(top >= COMET_TEXT_TOP.y && bottom <= COMET_TEXT_BOTTOM.y + COMET_TEXT_BOTTOM.h &&
+                          sz.x <= (bottom <= COMET_TEXT_TOP.y + COMET_TEXT_TOP.h ? COMET_TEXT_TOP.w : COMET_TEXT_BOTTOM.w),
+                      "\"%s\" stays in Comet's text boxes: rows %d-%d, %d px", s, top, bottom, sz.x);
+            printf("text %-7s %2d px: %s\n", bot_style_name(bot_face_style()), (int)f->line_height, s);
+        }
+    }
+    moment_view_stop();
+    printf("text: farthest corner %.1f px from the centre over the drift\n", worst);
+}
+
+static void settle(double t)
+{
+    for (int i = 0; i < 60; i++) {
+        step(t);
+        usleep(2000);
+    }
+}
+
+static void classic_shots(FILE *out, FILE *ref)
+{
+    static const struct { bot_mood_t mood; bot_eyes_t eyes; double gx, gy, lid, badge; bool asleep; } P[] = {
+        {BOT_IDLE, BOT_EYES_DASH, 0, 0, 0, 0, false},       {BOT_WORKING, BOT_EYES_DASH, -0.4, 0.2, 0, 0, false},
+        {BOT_WAITING, BOT_EYES_ROUND, 0.2, 0.3, 0, 1, false}, {BOT_DONE, BOT_EYES_HAPPY, 0, 0, 0, 1, false},
+        {BOT_ERROR, BOT_EYES_ANGRY, 0, -0.2, 0.2, 1, false}, {BOT_SLEEPY, BOT_EYES_DASH, 0, 0, 0.8, 0, true}};
+    for (int k = 0; k < 6; k++) {
+        bot_pose_t p = {.mood = P[k].mood, .face = P[k].mood, .eyes = P[k].eyes, .gaze_x = P[k].gx, .gaze_y = P[k].gy, .lid_l = P[k].lid, .lid_r = P[k].lid,
+                        .badge = P[k].badge, .triangle = P[k].mood == BOT_ERROR, .scale_x = 1, .scale_y = 1, .asleep = P[k].asleep};
+        double t = 600.02 + k;
+        int still = 0;
+        for (int i = 0; i < 5000 && still < 30; i++) {
+            bool ready = bot_view_rim_feed(p.mood, p.asleep, true);
+            bot_view_rim_pose(&p, t);
+            classic_frame(&p, t);
+            memcpy(s_inc, s_fb, sizeof s_fb);
+            lv_refr_now(s_disp);
+            still = ready && !memcmp(s_inc, s_fb, sizeof s_fb) ? still + 1 : 0;
+            usleep(1000);
+        }
+        CHECK(still == 30, "Classic %d comes to rest", k);
+        int at, n = whole_diff(&at);
+        CHECK(!n, "Classic %d: a full redraw is the same (%d px)", k, n);
+        if (out) fwrite(s_fb, 1, sizeof s_fb, out);
+        if (!ref) continue;
+        CHECK(fread(s_keep, 1, sizeof s_keep, ref) == sizeof s_keep, "the reference has frame %d", k);
+        n = 0;
+        for (int i = 0; i < W * H; i++) n += s_keep[i] != s_fb[i];
+        CHECK(!n, "Classic %d is the face drawn without a selector (%d px differ)", k, n);
+    }
+}
+
+static void test_classic(const char *path)
+{
+    FILE *ref = fopen(path, "rb");
+    CHECK(ref, "%s", path);
+    if (!ref) return;
+    CHECK(bot_face_style() == BOT_STYLE_CLASSIC && lv_obj_get_child_count(s_page) >= 1, "Classic is the default");
+    classic_shots(NULL, ref);
+    rewind(ref);
+    for (int i = 0; i < 7; i++) {
+        bot_face_swipe(i < 4 ? 1 : -1, s_t += 0.05);
+        step(s_t);
+    }
+    while (bot_face_styled()) bot_face_swipe(1, s_t);
+    bot_face_leave();
+    classic_shots(NULL, ref);
+    fclose(ref);
+    printf("classic: 6 moods equal the face without a selector, before and after a tour of the others\n");
+}
+
+static void test_swipes(void)
+{
+    static const bot_style_t RIGHT[] = {BOT_STYLE_SOL, BOT_STYLE_COMET, BOT_STYLE_CLASSIC, BOT_STYLE_SOL};
+    static const bot_style_t BACK[] = {BOT_STYLE_CLASSIC, BOT_STYLE_COMET, BOT_STYLE_SOL};
+    to_style(BOT_STYLE_CLASSIC);
+    step(s_t += 5);
+    int wants = s_wants;
+    for (int i = 0; i < 4; i++) {
+        bot_face_swipe(1, s_t += 0.2);
+        step(s_t);
+        CHECK(bot_face_style() == RIGHT[i], "a left swipe goes to %s", bot_style_name(RIGHT[i]));
+        same("with its name up", s_t);
+    }
+    for (int i = 0; i < 3; i++) {
+        bot_face_swipe(-1, s_t += 0.2);
+        CHECK(bot_face_style() == BACK[i], "a right swipe goes back to %s", bot_style_name(BACK[i]));
+        step(s_t);
+    }
+    CHECK(s_wants == wants, "no save while swiping");
+    int up = (int)lv_obj_get_child_count(s_page);
+    step(s_t += BOT_STYLE_NAME_S + 0.01);
+    CHECK((int)lv_obj_get_child_count(s_page) == up - 1, "the name leaves");
+    same("after the name", s_t);
+    step(s_t += 1);
+    CHECK(s_wants == wants + 1 && s_want == (int)bot_face_style(), "one save after the last swipe (%d, face %d)", s_wants - wants, s_want);
+    step(s_t += 10);
+    CHECK(s_wants == wants + 1, "and no more");
+    bot_face_swipe(1, s_t);
+    show_page(1);
+    step(s_t += 0.1);
+    CHECK((int)lv_obj_get_child_count(s_page) <= up, "leaving the page drops the name");
+    bot_face_tick(s_t, true);
+    CHECK(s_wants == wants + 2, "the OTA face saves at once");
+    show_page(0);
+    step(s_t += 0.1);
+    same("home", s_t);
+}
+
+static void test_leaks(void)
+{
+    to_style(BOT_STYLE_CLASSIC);
+    step(s_t += 5);
+    int live = s_live, kids = (int)lv_obj_get_child_count(s_page), timers = 0;
+    for (lv_timer_t *t = lv_timer_get_next(NULL); t; t = lv_timer_get_next(t)) timers++;
+    for (int i = 0; i < 600; i++) {
+        bot_face_swipe(i % 7 == 3 ? -1 : i % 11 == 5 ? 2 : 1, s_t += 0.01);
+        if (i % 3 == 0) step(s_t);
+        int more = !bot_face_styled() ? 0 : bot_face_style() == BOT_STYLE_SOL ? 2 : 1;
+        CHECK(s_live == live + more, "swipe %d: %d allocations for %s", i, s_live - live, bot_style_name(bot_face_style()));
+        CHECK((int)lv_obj_get_child_count(s_page) == kids + (more > 0) + 1, "swipe %d: one layer and one name", i);
+    }
+    to_style(BOT_STYLE_CLASSIC);
+    step(s_t += 5);
+    int after = 0;
+    for (lv_timer_t *t = lv_timer_get_next(NULL); t; t = lv_timer_get_next(t)) after++;
+    CHECK(s_live == live && (int)lv_obj_get_child_count(s_page) == kids, "Classic holds nothing of the others");
+    CHECK(after == timers, "no timer added (%d, %d)", timers, after);
+    s_fail_from = 0;
+    bot_face_swipe(1, s_t);
+    CHECK(!bot_face_styled() && s_live == live, "no memory leaves Classic on");
+    step(s_t += 0.1);
+    s_fail_from = 20000;
+    bot_face_swipe(1, s_t);
+    CHECK(bot_face_style() == BOT_STYLE_SOL, "Sol runs without its cache");
+    s_fail_from = -1;
+    run_for(0.3, "without the cache");
+    to_style(BOT_STYLE_CLASSIC);
+    step(s_t += 5);
+    CHECK(s_live == live, "all given back");
+}
+
+int main(int argc, char **argv)
+{
+    const char *what = argc > 1 ? argv[1] : "", *arg = argc > 2 ? argv[2] : NULL;
+    lv_init();
+    lv_tick_set_cb(tick_ms);
+    static uint16_t buf[2][W * 60];
+    s_disp = lv_display_create(W, H);
+    lv_display_set_flush_cb(s_disp, flush_cb);
+    lv_display_add_event_cb(s_disp, round_cb, LV_EVENT_INVALIDATE_AREA, NULL);
+    lv_display_set_buffers(s_disp, buf[0], buf[1], sizeof buf[0], LV_DISPLAY_RENDER_MODE_PARTIAL);
+    iris_fx_init(s_disp);
+    lv_obj_t *scr = lv_screen_active();
+    lv_obj_set_style_bg_color(scr, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
+    lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
+    s_page = lv_obj_create(scr);
+    lv_obj_remove_style_all(s_page);
+    lv_obj_set_size(s_page, lv_pct(100), lv_pct(100));
+    lv_obj_remove_flag(s_page, LV_OBJ_FLAG_SCROLLABLE);
+    bool plain = !strcmp(what, "reference");
+    bot_view_create(plain ? s_page : bot_face_create(s_page));
+    ember_host_lead_info("", "m4", 2, "cinder", 1, 0, &s_host);
+    bot_init(&s_bot, 7, s_t);
+    if (plain) {
+        FILE *f = fopen(arg, "wb");
+        CHECK(f, "%s", arg);
+        if (f) classic_shots(f, NULL), fclose(f);
+        return failures != 0;
+    }
+    moment_view_create(s_page);
+    music_view_create(s_page);
+    s_other = lv_obj_create(scr);
+    lv_obj_remove_style_all(s_other);
+    lv_obj_set_size(s_other, W, H);
+    lv_obj_set_style_bg_color(s_other, lv_color_hex(0x203040), 0);
+    lv_obj_set_style_bg_opa(s_other, LV_OPA_COVER, 0);
+    lv_obj_add_flag(s_other, LV_OBJ_FLAG_HIDDEN);
+    page_fx_create();
+    join_view_create();
+    bot_style_t style = !strcmp(what, "sol") ? BOT_STYLE_SOL : !strcmp(what, "comet") ? BOT_STYLE_COMET : BOT_STYLE_CLASSIC;
+    bot_face_start(style ? (int)style : 77, s_t);
+    CHECK(bot_face_style() == style, "%s from boot", bot_style_name(style));
+    if (!strcmp(what, "classic")) {
+        test_classic(arg);
+        settle(s_t);
+        test_swipes();
+        test_leaks();
+    } else if (!strcmp(what, "load")) {
+        test_moods(60, NULL);
+    } else if (style && argc > 3) {
+        test_moods(atof(argv[3]), arg);
+    } else if (style) {
+        test_moods(60, arg);
+        test_offline(arg);
+        test_drift();
+        test_moments(arg);
+        test_reveal(arg);
+        test_text();
+    } else {
+        return 2;
+    }
+    if (failures) return 1;
+    printf("bot face %s: ok\n", what);
+    return 0;
+}

@@ -1,0 +1,450 @@
+#include "bot_face.h"
+
+#include <math.h>
+#include <string.h>
+
+#include "bot_sol.h"
+#include "comet.h"
+#include "config_store.h"
+#include "esp_attr.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "join_view.h"
+#include "moment_view.h"
+#include "timing.h"
+
+#define SCREEN_W 472
+#define SCREEN_H 466
+#define FACE_X 3
+#define FACE_PX 466
+#define KEEP_INTERNAL (40 * 1024)
+#define SPRITE_DY (-30)
+#define NAME_Y 62
+#define STATUS_Y 269
+#define PLACE_Y 325
+#define NOTE_SOL_Y 292
+#define NOTE_COMET_Y 290
+#define SHUT_S 0.09
+#define OPEN_S 0.14
+#define SHUT_ENOUGH 0.9
+#define BACK_S 0.25
+#define BULLET "\xE2\x80\xA2 "
+#define INK_SOL 0x451B12
+#define INK_COMET 0xFFFDF4
+#define INK_GOLD 0xFFE490
+#define INK_CORAL 0xFF886A
+
+_Static_assert(BOT_SOL_SIZE == FACE_PX && COMET_SIZE == FACE_PX, "both faces fill the round panel");
+_Static_assert(sizeof(comet_dirty_t) < 512, "the dirty list goes on the LVGL task's stack");
+
+static const char *TAG = "face";
+
+static EXT_RAM_BSS_ATTR struct {
+    lv_obj_t *page, *classic, *root, *face, *line[2], *name;
+    void *state, *cache;
+    bot_style_t style;
+    bot_style_save_t save;
+    double name_until, push_at, last_t;
+    bool fresh;
+    bool text;
+    double shut;
+    bot_msg_t msg;
+    int opa;
+    uint32_t rgb[2];
+} F;
+
+static bot_sol_t *sol(void) { return F.state; }
+static comet_t *comet(void) { return F.state; }
+
+static void drain(lv_layer_t *l)
+{
+    lv_display_t *d = lv_obj_get_display(F.face);
+    while (l->draw_task_head) {
+        lv_draw_dispatch_wait_for_request();
+        if (lv_draw_dispatch_layer(d, l)) continue;
+        lv_draw_wait_for_finish();
+        lv_draw_dispatch_request();
+    }
+}
+
+static void face_event(lv_event_t *e)
+{
+    lv_area_t at;
+    lv_obj_get_coords(lv_event_get_target_obj(e), &at);
+    if (lv_event_get_code(e) == LV_EVENT_COVER_CHECK) {
+        const lv_area_t *a = lv_event_get_cover_area(e);
+        bool in = a->x1 >= at.x1 && a->y1 >= at.y1 && a->x2 <= at.x2 && a->y2 <= at.y2;
+        if (in) lv_event_set_cover_res(e, LV_COVER_RES_COVER);
+        return;
+    }
+    lv_layer_t *l = lv_event_get_layer(e);
+    if (!F.state || !l->draw_buf || l->draw_buf->header.cf != LV_COLOR_FORMAT_RGB565) return;
+    drain(l);
+    int64_t t0 = timing_now();
+    uint16_t *px = (uint16_t *)l->draw_buf->data;
+    int stride = (int)l->draw_buf->header.stride / 2;
+    int bx = l->buf_area.x1 - at.x1, by = l->buf_area.y1 - at.y1, bw = lv_area_get_width(&l->buf_area), bh = lv_area_get_height(&l->buf_area);
+    int cx = l->_clip_area.x1 - at.x1, cy = l->_clip_area.y1 - at.y1, cw = lv_area_get_width(&l->_clip_area), ch = lv_area_get_height(&l->_clip_area);
+    if (F.style == BOT_STYLE_SOL) {
+        bot_sol_target_t dst = {px, stride, bx, by, bw, bh};
+        bot_sol_draw(sol(), &dst, &(bot_sol_box_t){cx, cy, cw, ch});
+    } else {
+        comet_dst_t dst = {px, stride, {bx, by, bw, bh}};
+        comet_draw(comet(), &dst, &(comet_rect_t){cx, cy, cw, ch});
+    }
+    timing_add(SPAN_FACE_DRAW, timing_now() - t0);
+}
+
+static lv_obj_t *layer(lv_obj_t *parent)
+{
+    lv_obj_t *o = lv_obj_create(parent);
+    lv_obj_remove_style_all(o);
+    lv_obj_set_size(o, SCREEN_W, SCREEN_H);
+    lv_obj_remove_flag(o, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    return o;
+}
+
+lv_obj_t *bot_face_create(lv_obj_t *parent)
+{
+    F.page = parent;
+    F.push_at = -1e9;
+    F.classic = layer(parent);
+    return F.classic;
+}
+
+static void detach(void)
+{
+    if (F.root) lv_obj_delete(F.root);
+    F.root = F.face = F.line[0] = F.line[1] = NULL;
+    heap_caps_free(F.state);
+    heap_caps_free(F.cache);
+    F.state = F.cache = NULL;
+}
+
+static void *state_alloc(size_t n)
+{
+    void *p = NULL;
+    if (heap_caps_get_free_size(MALLOC_CAP_INTERNAL) >= KEEP_INTERNAL + n &&
+        heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) >= 2 * n + KEEP_INTERNAL / 2)
+        p = heap_caps_malloc(n, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    return p ? p : heap_caps_malloc(n, MALLOC_CAP_SPIRAM);
+}
+
+static bool attach(bot_style_t style, double t)
+{
+    F.state = state_alloc(style == BOT_STYLE_SOL ? sizeof(bot_sol_t) : sizeof(comet_t));
+    if (!F.state) return false;
+    if (style == BOT_STYLE_SOL) {
+        F.cache = heap_caps_malloc(bot_sol_cache_bytes(), MALLOC_CAP_SPIRAM);
+        bot_sol_init(sol(), F.cache, F.cache ? bot_sol_cache_bytes() : 0);
+    } else {
+        comet_init(comet(), t);
+    }
+    F.root = layer(F.page);
+    lv_obj_move_to_index(F.root, 1);
+    F.face = layer(F.root);
+    lv_obj_set_pos(F.face, FACE_X, 0);
+    lv_obj_set_size(F.face, FACE_PX, FACE_PX);
+    lv_obj_add_event_cb(F.face, face_event, LV_EVENT_COVER_CHECK, NULL);
+    lv_obj_add_event_cb(F.face, face_event, LV_EVENT_DRAW_MAIN, NULL);
+    for (int i = 0; i < 2; i++) {
+        F.line[i] = lv_label_create(F.root);
+        lv_obj_remove_flag(F.line[i], LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_style_text_align(F.line[i], LV_TEXT_ALIGN_CENTER, 0);
+        lv_label_set_long_mode(F.line[i], LV_LABEL_LONG_DOT);
+        lv_label_set_text(F.line[i], "");
+        lv_obj_add_flag(F.line[i], LV_OBJ_FLAG_HIDDEN);
+    }
+    lv_obj_update_layout(F.root);
+    return true;
+}
+
+static void hide(lv_obj_t *o, bool on)
+{
+    if (on == lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN)) return;
+    if (on) lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void use(bot_style_t style, double t)
+{
+    detach();
+    if (style != BOT_STYLE_CLASSIC && !attach(style, t)) {
+        ESP_LOGW(TAG, "no memory for %s: showing Classic", bot_style_name(style));
+        style = BOT_STYLE_CLASSIC;
+    }
+    F.style = style;
+    F.fresh = true;
+    F.text = false;
+    F.shut = 0;
+    F.opa = 0;
+    memset(&F.msg, 0, sizeof F.msg);
+    bool styled = style != BOT_STYLE_CLASSIC;
+    hide(F.classic, styled);
+    moment_view_look(styled ? SPRITE_DY : 0, styled);
+    join_view_plate(styled);
+}
+
+void bot_face_start(int stored, double t)
+{
+    bot_style_t style = bot_style_from(stored);
+    bot_style_save_init(&F.save, style);
+    if (style != BOT_STYLE_CLASSIC) use(style, t);
+}
+
+bot_style_t bot_face_style(void) { return F.style; }
+
+bool bot_face_styled(void) { return F.style != BOT_STYLE_CLASSIC; }
+
+void bot_face_leave(void)
+{
+    if (F.name) lv_obj_delete(F.name);
+    F.name = NULL;
+}
+
+static void name_show(double t)
+{
+    if (!F.name) {
+        F.name = lv_label_create(F.page);
+        lv_obj_remove_flag(F.name, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_style_text_font(F.name, &lv_font_montserrat_30, 0);
+        lv_obj_set_style_text_color(F.name, lv_color_white(), 0);
+        lv_obj_set_style_bg_color(F.name, lv_color_black(), 0);
+        lv_obj_set_style_bg_opa(F.name, LV_OPA_COVER, 0);
+        lv_obj_set_style_radius(F.name, 20, 0);
+        lv_obj_set_style_pad_hor(F.name, 18, 0);
+        lv_obj_set_style_pad_ver(F.name, 4, 0);
+        lv_obj_align(F.name, LV_ALIGN_TOP_MID, 0, NAME_Y);
+    }
+    lv_label_set_text_static(F.name, bot_style_name(F.style));
+    F.name_until = t + BOT_STYLE_NAME_S;
+}
+
+void bot_face_swipe(int steps, double t)
+{
+    bot_style_t next = bot_style_step(F.style, steps);
+    if (next != F.style) use(next, t);
+    bot_style_save_want(&F.save, F.style, t);
+    name_show(t);
+}
+
+void bot_face_push(double t) { F.push_at = t; }
+
+void bot_face_tick(double t, bool now)
+{
+    if (F.name && t >= F.name_until) bot_face_leave();
+    if (bot_style_save_due(&F.save, t, now)) config_store_want_bot_style((int)F.save.saved);
+}
+
+static int text_w(const char *s, int n, const lv_font_t *font)
+{
+    char cut[BOT_MSG_MAX];
+    lv_point_t p;
+    if (n >= (int)sizeof cut) n = (int)sizeof cut - 1;
+    memcpy(cut, s, (size_t)n);
+    cut[n] = 0;
+    lv_text_get_size(&p, cut, font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    return p.x;
+}
+
+static int room(int cy, const lv_font_t *font)
+{
+    int base = cy + (font->line_height + 1) / 2 - font->base_line, top = base - font->line_height * 3 / 4, bottom = base + font->line_height / 5;
+    if (F.style == BOT_STYLE_COMET) return bottom <= COMET_TEXT_TOP.y + COMET_TEXT_TOP.h ? COMET_TEXT_TOP.w : COMET_TEXT_BOTTOM.w;
+    int a = bot_sol_label_half_width(top), b = bot_sol_label_half_width(bottom - 1);
+    return 2 * (a < b ? a : b);
+}
+
+static bool fits(const char *s, int n, const lv_font_t *font, int cy) { return text_w(s, n, font) <= room(cy, font); }
+
+static void line_set(int i, const char *s, const lv_font_t *font, int cy)
+{
+    lv_obj_t *l = F.line[i];
+    lv_obj_set_style_text_font(l, font, 0);
+    lv_obj_set_size(l, room(cy, font), font->line_height);
+    lv_obj_align(l, LV_ALIGN_TOP_MID, 0, cy - font->line_height / 2);
+    lv_label_set_text(l, s);
+}
+
+static void status_lay(const bot_msg_t *m)
+{
+    static const lv_font_t *const FONT[] = {&lv_font_montserrat_30, &lv_font_montserrat_24, &lv_font_montserrat_18};
+    const char *s = m->sub;
+    const lv_font_t *font = NULL;
+    for (int i = 0; i < 3 && !font; i++)
+        if (fits(m->sub, (int)strlen(m->sub), FONT[i], PLACE_Y)) font = FONT[i];
+    for (int i = 1; i < 3 && !font && m->brief[0]; i++)
+        if (fits(m->brief, (int)strlen(m->brief), FONT[i], PLACE_Y)) s = m->brief, font = FONT[i];
+    line_set(0, m->top, &lv_font_montserrat_48, STATUS_Y);
+    line_set(1, s, font ? font : FONT[2], PLACE_Y);
+}
+
+static int split(const char *s, const lv_font_t *font, int y1, int y2)
+{
+    int best = 0, least = 0;
+    for (int i = 1; s[i]; i++) {
+        if (s[i] != ' ' || !s[i + 1] || s[i - 1] == BULLET[2] || !fits(s, i, font, y1) || !fits(s + i + 1, (int)strlen(s + i + 1), font, y2)) continue;
+        int a = text_w(s, i, font), b = text_w(s + i + 1, (int)strlen(s + i + 1), font), wide = a > b ? a : b;
+        if (!best || wide < least) best = i, least = wide;
+    }
+    return best;
+}
+
+static const char *past_bullet(const char *s) { return strncmp(s, BULLET, strlen(BULLET)) ? s : s + strlen(BULLET); }
+
+static void note_lay(const bot_msg_t *m)
+{
+    static const lv_font_t *const FONT[] = {&lv_font_montserrat_48, &lv_font_montserrat_30, &lv_font_montserrat_24, &lv_font_montserrat_18};
+    int mid = F.style == BOT_STYLE_SOL ? NOTE_SOL_Y : NOTE_COMET_Y;
+    for (int i = 0; i < 4; i++) {
+        const lv_font_t *font = FONT[i];
+        int y1 = mid - font->line_height / 2, y2 = y1 + font->line_height, at;
+        if (fits(m->top, (int)strlen(m->top), font, mid)) {
+            line_set(0, m->top, font, mid);
+            line_set(1, "", font, y2);
+            return;
+        }
+        if ((at = split(m->top, font, y1, y2)) > 0) {
+            char first[BOT_MSG_MAX];
+            memcpy(first, m->top, (size_t)at);
+            first[at] = 0;
+            line_set(0, first, font, y1);
+            line_set(1, past_bullet(m->top + at + 1), font, y2);
+            return;
+        }
+    }
+    line_set(0, m->top, FONT[3], mid);
+    line_set(1, "", FONT[3], mid + FONT[3]->line_height);
+}
+
+static void ink(const bot_msg_t *m, bot_mood_t face)
+{
+    bool status = m->kind == BOT_MSG_STATUS;
+    uint32_t rgb[2] = {INK_SOL, INK_SOL};
+    if (F.style == BOT_STYLE_COMET) {
+        rgb[0] = INK_COMET;
+        rgb[1] = !status ? INK_COMET : face == BOT_ERROR ? INK_CORAL : INK_GOLD;
+    }
+    for (int i = 0; i < 2; i++) {
+        if (rgb[i] == F.rgb[i] && !F.fresh) continue;
+        lv_obj_set_style_text_color(F.line[i], lv_color_hex(rgb[i]), 0);
+        F.rgb[i] = rgb[i];
+    }
+}
+
+static bool text_show(const bot_msg_t *m, bot_mood_t face, int opa)
+{
+    bool changed = false;
+    if (m->kind != BOT_MSG_NONE) {
+        ink(m, face);
+        if (memcmp(m, &F.msg, sizeof *m) != 0) {
+            if (m->kind == BOT_MSG_STATUS) status_lay(m);
+            else note_lay(m);
+            F.msg = *m;
+            changed = true;
+        }
+    }
+    if (opa == F.opa) return changed;
+    for (int i = 0; i < 2; i++) {
+        if (opa) lv_obj_set_style_text_opa(F.line[i], (lv_opa_t)opa, 0);
+        hide(F.line[i], !opa);
+    }
+    F.opa = opa;
+    return true;
+}
+
+static void redraw(int x, int y, int w, int h, int64_t *px)
+{
+    lv_area_t at;
+    lv_obj_get_coords(F.face, &at);
+    lv_area_t a = {at.x1 + x, at.y1 + y, at.x1 + x + w - 1, at.y1 + y + h - 1};
+    lv_obj_invalidate_area(F.face, &a);
+    *px += (int64_t)w * h;
+}
+
+static __attribute__((noinline)) int sol_step(const bot_face_in_t *in, const bot_msg_t *m, int64_t *px)
+{
+    const bot_pose_t *p = in->pose;
+    bot_sol_input_t s = {
+        .t = in->t,
+        .mood = p->face,
+        .pose = m->kind == BOT_MSG_NONE ? BOT_SOL_FACE : m->kind == BOT_MSG_ALERT ? BOT_SOL_ALERT : BOT_SOL_STATUS,
+        .gaze_x = (float)p->gaze_x,
+        .gaze_y = (float)-p->gaze_y,
+        .lid_l = (float)p->lid_l,
+        .lid_r = (float)p->lid_r,
+        .arrival = (float)in->lid,
+        .push = bot_sol_push(in->t - F.push_at),
+        .turn = (float)in->turn,
+        .areas = in->revealing ? 1 : 0,
+    };
+    bot_sol_dirty_t d = bot_sol_step(sol(), &s);
+    for (int i = 0; i < d.n; i++) redraw(d.box[i].x, d.box[i].y, d.box[i].w, d.box[i].h, px);
+    return d.n;
+}
+
+static void handoff(const bot_face_in_t *in, bool want, bool at_once, double dt)
+{
+    const bot_pose_t *p = in->pose;
+    if (want == F.text) {
+        F.shut = fmax(0, F.shut - dt / OPEN_S);
+        return;
+    }
+    F.shut = fmin(1, F.shut + dt / SHUT_S);
+    bool closed = fmax(fmax(F.shut, in->lid), fmin(p->lid_l, p->lid_r)) >= SHUT_ENOUGH;
+    if (closed || at_once || p->face == BOT_SLEEPY) F.text = want;
+    if (at_once) F.shut = 0;
+}
+
+static __attribute__((noinline)) int comet_step(const bot_face_in_t *in, const bot_msg_t *m, int64_t *px)
+{
+    static const comet_eyes_t EYES[] = {[BOT_EYES_DASH] = COMET_EYES_OPEN, [BOT_EYES_ROUND] = COMET_EYES_OPEN,
+                                        [BOT_EYES_HAPPY] = COMET_EYES_HAPPY, [BOT_EYES_ANGRY] = COMET_EYES_ANGRY};
+    const bot_pose_t *p = in->pose;
+    comet_pose_t c = {
+        .mood = p->face,
+        .text = F.text,
+        .alert = F.text && m->kind == BOT_MSG_ALERT,
+        .gaze_on = in->gaze || in->lid > 0 || p->face != BOT_WORKING,
+        .gaze_x = (float)p->gaze_x,
+        .gaze_y = (float)-p->gaze_y,
+        .eyes = in->act_eyes >= 0 && in->act_eyes <= BOT_EYES_ANGRY ? EYES[in->act_eyes] : COMET_EYES_AUTO,
+        .shut_l = (float)p->lid_l,
+        .shut_r = (float)p->lid_r,
+        .lids = (float)fmax(in->lid, F.shut),
+        .push = comet_push(in->t - F.push_at),
+    };
+    comet_dirty_t d;
+    comet_update(comet(), &c, in->t, &d);
+    for (int i = 0; i < d.n; i++) redraw(d.r[i].x, d.r[i].y, d.r[i].w, d.r[i].h, px);
+    return d.n;
+}
+
+bool bot_face_frame(const bot_face_in_t *in)
+{
+    if (!F.state) return false;
+    int64_t t0 = timing_now(), px = 0;
+    double dt = F.fresh ? 0 : fmin(fmax(in->t - F.last_t, 0), 0.1);
+    int line_opa;
+    bool attention;
+    const char *line = moment_view_line(&line_opa, &attention);
+    static EXT_RAM_BSS_ATTR bot_msg_t m;
+    bot_msg_pick(&(bot_msg_in_t){.face = in->pose->face, .offline = in->offline, .age = in->age, .host = in->host, .show_host = in->show_host,
+                                 .moment = line, .attention = attention, .music = in->music}, &m);
+    const bot_msg_t *said = m.kind == BOT_MSG_NONE ? &F.msg : &m;
+    int n, opa = said->kind == BOT_MSG_STATUS ? 255 : m.kind == BOT_MSG_NONE ? 0 : line_opa;
+    if (F.style == BOT_STYLE_SOL) {
+        n = sol_step(in, &m, &px);
+        opa = (int)lroundf(bot_sol_label_alpha(sol()) * (float)opa);
+    } else {
+        handoff(in, m.kind != BOT_MSG_NONE, F.fresh || in->t - F.last_t > BACK_S, dt);
+        n = comet_step(in, &m, &px);
+        if (!F.text) opa = 0;
+    }
+    bool wrote = text_show(&m, in->pose->face, opa);
+    F.fresh = false;
+    F.last_t = in->t;
+    timing_add(SPAN_FACE_STEP, timing_now() - t0);
+    timing_add(SPAN_FACE_PX, px);
+    return n > 0 || wrote;
+}

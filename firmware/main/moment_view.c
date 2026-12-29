@@ -22,6 +22,8 @@ static TaskHandle_t s_task;
 static atomic_int s_bake;
 static int s_state;
 static bool s_cancel, s_held;
+static EXT_RAM_BSS_ATTR bool s_own_line;
+static EXT_RAM_BSS_ATTR int s_dy;
 static EXT_RAM_BSS_ATTR wxm_moment_t s_m;
 static EXT_RAM_BSS_ATTR wxm_layout_t s_l;
 static EXT_RAM_BSS_ATTR wxm_frame_t s_shown;
@@ -185,7 +187,7 @@ static lv_area_t on_screen(int x, int y, int w, int h)
 
 static void sprite(const wxm_frame_t *f)
 {
-    lv_area_t box = on_screen(WXM_BOX_X, WXM_BOX_Y, WXM_BOX_W, WXM_BOX_H);
+    lv_area_t box = on_screen(WXM_BOX_X, WXM_BOX_Y + s_dy, WXM_BOX_W, WXM_BOX_H);
     lv_obj_invalidate_area(s_parent, &box);
     bool was = s_any && s_shown.opa > 0;
     if (!was || s_shown.opa != f->opa) lv_obj_set_style_opa(s_box, (lv_opa_t)f->opa, 0);
@@ -201,6 +203,7 @@ static void sprite(const wxm_frame_t *f)
 
 static void text(const wxm_frame_t *f)
 {
+    if (s_own_line) return;
     lv_area_t icon, u = on_screen(WXM_TEXT_X, WXM_TEXT_Y, WXM_TEXT_W, WXM_TEXT_H);
     bool turns = s_m.quiet && (s_any && s_shown.icon_off) != f->icon_off;
     bool joined = turns && bot_view_icon_off(f->icon_off, &icon);
@@ -235,6 +238,24 @@ void moment_view_frame(double t)
     s_shown = f;
     s_any = true;
     s_k = k;
+}
+
+void moment_view_look(int dy, bool own_line)
+{
+    if (dy == s_dy && own_line == s_own_line) return;
+    if (s_state == MV_PLAYING) hide_all();
+    s_dy = dy;
+    s_own_line = own_line;
+    lv_obj_set_pos(s_box, WXM_BOX_X, WXM_BOX_Y + dy);
+    s_any = false;
+    s_k = -1;
+}
+
+const char *moment_view_line(int *opa, bool *attention)
+{
+    *opa = s_any ? s_shown.text_opa : 0;
+    *attention = s_m.kind == WXM_PRINT_ATTENTION;
+    return s_state == MV_PLAYING ? s_m.text : NULL;
 }
 
 void moment_view_abort(double t)

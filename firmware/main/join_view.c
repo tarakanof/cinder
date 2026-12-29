@@ -45,6 +45,15 @@ void join_view_show(join_label_t l, const char *detail)
     shown(s_ssid, l != JOIN_NONE && nl);
 }
 
+void join_view_plate(bool on)
+{
+    lv_obj_t *l[] = {s_line, s_ssid};
+    for (int i = 0; i < 2; i++) {
+        lv_obj_set_style_bg_color(l[i], lv_color_black(), 0);
+        lv_obj_set_style_bg_opa(l[i], on ? LV_OPA_80 : LV_OPA_TRANSP, 0);
+    }
+}
+
 void join_view_shift(int dx, int dy)
 {
     lv_obj_set_style_translate_x(s_line, dx, 0);
