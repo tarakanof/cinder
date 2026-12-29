@@ -4,6 +4,7 @@ ESP-IDF firmware for the VIEWE round AMOLED knob: Ember's desk display (bot face
 
 ## Docs
 
+- [`docs/page-motion.md`](docs/page-motion.md): approved Soft iris + eyes motion, simulator and acceptance checks. Read before changing page transitions, bot arrival or display clipping and scheduling. Follow the motion contract and run the listed regression checks.
 - [`docs/workflow.md`](docs/workflow.md): issues, PRs, build, sdkconfig fixes, flashing, dev tools. Read before building or flashing.
 - [`docs/llm.md`](docs/llm.md): verified pin map, board facts, toolchain decisions. Read before touching hardware, pins or the BSP.
 - [`docs/hardware-expansion.md`](docs/hardware-expansion.md): speaker and sensor add-ons over J2, parts list, voltage rules, enclosure fit. Read before wiring anything to J2.

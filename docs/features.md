@@ -2,6 +2,8 @@
 
 Design, measurements and user decisions per feature, in build order. Hardware facts and toolchain: [`llm.md`](llm.md). How to build and flash: [`workflow.md`](workflow.md).
 
+For page transitions and bot arrival, follow [Soft iris + eyes](page-motion.md). The wipe measurements below provide the historical baseline.
+
 Issue numbers written as #N or cinder#N refer to the original private repository; Ember#N refers to the public [Ember](https://github.com/tarakanof/Ember) repository.
 
 ## Bot face (step 2) and rendering performance (measured 2026-10-03)
