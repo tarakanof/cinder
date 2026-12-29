@@ -1,0 +1,87 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sol reference</title>
+<style>
+:root{color-scheme:dark}body{margin:0;background:#303030;color:#eee;font:14px/1.45 system-ui}main{max-width:520px;margin:12px auto;text-align:center}
+canvas{border-radius:50%;max-width:100%;touch-action:none}nav{display:flex;gap:6px;flex-wrap:wrap;justify-content:center;margin:10px}
+button{font:inherit;padding:6px 10px;border:1px solid #777;border-radius:9px;background:none;color:inherit}[aria-pressed=true]{background:#eee;color:#222}
+#sheet{border-radius:0;max-width:none;display:block}
+</style>
+<main><canvas id="face" width="466" height="466"></canvas><nav id="states"></nav>
+<nav><button id="sound" aria-pressed="false">Simulated voice</button><button id="tap">Push</button><label>Turn <input type="range" id="turn" min="-180" max="180" value="0"></label></nav></main>
+<script>
+const $=id=>document.getElementById(id),tau=Math.PI*2,{sin,cos,PI}=Math
+const states=['Idle','Working','Waiting','Done','Error','Sleep','Alert']
+let c=$('face').getContext('2d'),state=0,sound=false,start=-1000,hit=-5000,turn=0,turned=-5000,aim=null
+const clamp=x=>Math.min(1,Math.max(0,x)),smooth=x=>clamp(x)**2*(3-2*clamp(x))
+function grad(y,Y,...v){const g=c.createLinearGradient(0,y,0,Y);v.forEach((k,i)=>g.addColorStop(i/(v.length-1),k));return g}
+function oval(x,y,a,b,col){c.beginPath();c.ellipse(x,y,a,b,0,0,tau);c.fillStyle=col;c.fill()}
+function path(d,col,w){c.strokeStyle=col;c.lineWidth=w;c.stroke(new Path2D(d))}
+function mirror(fn){for(const j of [-1,1]){c.save();c.scale(j,1);fn(j);c.restore()}}
+function label(str,y,px,col){c.fillStyle=col;c.textAlign='center';c.textBaseline='middle';c.font='650 '+px+'px system-ui';c.fillText(str,0,y,350)}
+function voice(t){
+ if(!sound||state>4)return 0
+ const u=t%4.8;let amp=0
+ for(const [at,width,volume] of [[.26,.24,.52],[.65,.3,1],[1.03,.19,.4],[1.45,.3,.84],[2.44,.28,.95],[2.8,.16,.46],[3.14,.21,.72],[3.48,.25,.54]])amp+=volume*smooth(1-Math.abs(u-at)/width)
+ return Math.min(1,amp*(.89+.11*sin(51*t)))
+}
+function solar(t,x,y,l,h,a,info){
+ const night=state===5,v=voice(t),energy=[.48,.8,.32,.86,.74,.08,.12][state],angle=turn*PI/180,ink='#451b12'
+ oval(0,0,235,235,night?'#261422':'#56130a')
+ for(let j=0;j<3;j++){
+  c.beginPath()
+  for(let n=0;n<=240;n++){
+   const q=n*tau/240,u=q-angle
+   const flare=state===2?Math.max(0,cos(u+1.3))**14*11*(1+sin(t*3)):0
+   const crown=state===3?12*(.5+.5*cos(12*u-t*2)):0
+   const restless=state===4?12*Math.abs(sin(13*u+t*3)):0
+   const ripple=(9*sin(11*u+t*1.6+j)+6*cos(7*u-t*1.4)+4*sin(19*u+t*1.2+j))*energy
+   const wave=v*(10*sin(13*u-7*t+j*.9)+8*cos(22*u+t*5)+6*sin(9*u+t*14))
+   const r=Math.min(234,219-14*j+ripple+wave+flare+crown+restless+h*10-6*v+5*sin(3*u+t*2))
+   c.lineTo(cos(q)*r,sin(q)*r)
+  }
+  c.closePath();c.fillStyle=(night?['#6f3036','#b35241','#ff9665']:['#ff4820','#ff8a1d','#ffe56e'])[j];c.fill()
+ }
+ oval(0,0,176-v*12,176-v*12,night?grad(-183,183,'#fcaf6b','#c95345'):grad(-183,183,'#fff5a9','#ffcc50','#ff8636'))
+ c.save();c.translate(x*26,info?-68+y*7:-10+y*23);c.scale(1+h*.06,1-h*.08)
+ mirror(()=>{
+  if(state===3||h>.18)path('M35 5 Q65 -43 95 5',ink,17)
+  else if(state===4)path('M45 -15 L83 13 M83 -15 L45 13',ink,14)
+  else{const e=5+(1-l)*(info?27:40)*(state===2?1.27:1);oval(65,0,22,e,ink);if(e>24)oval(59,-12,6,8,'#fff5cb')}
+  oval(108,info?35:49,20,10,'#fc7352')
+ })
+ if(v>.06&&!info)oval(0,33,14+v*6,5+v*16,ink)
+ else if(state===2&&!info)oval(0,32,10,14,ink)
+ else if(!info)path(state===4?'M-20 40 Q0 20 20 40':'M-22 26 Q0 52 22 26',ink,10)
+ c.restore()
+ if(!info)return
+ c.save();c.globalAlpha=a
+ if(state===6){label('Check the',30,48,ink);label('printer',87,52,ink)}else{label(states[state],36,49,ink);label('M4 · cinder',92,32,ink)}
+ c.restore()
+}
+function draw(ms,plain){
+ const t=ms/1000,b=ms%4100,info=!plain&&state!==0&&state!==5,h=sin(PI*clamp((ms-hit)/740))
+ const l=state===5?1:smooth((b-2300)/96)*(1-smooth((b-2430)/184)),q=turn*PI/180
+ let x=.36*sin(1.35*t),y=.18*cos(1.125*t)
+ if(state===1){const j=Math.floor(t*2)%4;x=-.69+.46*((j+3)%4+(j===0?-3:1)*smooth((t*2%1)*3));y=.15}
+ if(state===2){x=.28;y=-.48}
+ if(ms-turned<1800){const k=1-smooth((ms-turned-1400)/400);x+=(.85*cos(q)-x)*k;y+=(.85*sin(q)-y)*k}
+ if(aim){x=aim.x;y=aim.y}
+ if(state>4)x=y=0
+ c.lineCap='round';solar(t,x,y,l,h,smooth((ms-start)/240),info)
+}
+if(new URLSearchParams(location.search).has('sheet')){
+ document.body.innerHTML='<canvas id="sheet" width="1934" height="974"></canvas>';c=$('sheet').getContext('2d')
+ ;[[0,9600],[1,9600],[2,9600],[3,9600],[4,9600],[5,9600],[6,9600],[0,10250,true]].forEach(([s,ms,v],i)=>{
+  state=s;sound=!!v;c.save();c.translate(14+i%4*480+233,14+(i>>2)*480+233);c.beginPath();c.arc(0,0,233,0,tau);c.clip();draw(ms);c.restore()})
+}else{
+ const show=i=>{state=i;start=performance.now();hit=-5000;[...$('states').children].forEach((b,j)=>b.setAttribute('aria-pressed',i===j))}
+ states.forEach((s,i)=>{const b=document.createElement('button');b.textContent=s;b.onclick=()=>show(i);$('states').append(b)})
+ $('sound').onclick=()=>{sound=!sound;$('sound').setAttribute('aria-pressed',sound)}
+ $('tap').onclick=()=>hit=performance.now()
+ $('turn').oninput=e=>{turn=+e.target.value;turned=performance.now()}
+ $('face').onpointermove=e=>{const r=$('face').getBoundingClientRect();aim={x:2*(e.clientX-r.left)/r.width-1,y:2*(e.clientY-r.top)/r.height-1}}
+ $('face').onpointerleave=()=>aim=null
+ show(0)
+ const tick=now=>{c.setTransform(1,0,0,1,0,0);c.clearRect(0,0,466,466);c.translate(233,233);draw(now);requestAnimationFrame(tick)}
+ requestAnimationFrame(tick)
+}
+</script></html>
