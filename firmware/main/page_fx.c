@@ -11,7 +11,7 @@
 #define DOT_PITCH 16
 #define DOTS_X 442
 static lv_obj_t *s_wipe, *s_dots;
-static int s_active_dot;
+static int s_active_dot, s_dirty_dots;
 static int s_wipe_dir, s_wipe_edge = -TS_WIPE_BAND_PX;
 static EXT_RAM_BSS_ATTR double s_wipe_t0, s_dots_until;
 static EXT_RAM_BSS_ATTR double s_reveal_t0, s_step_at;
@@ -63,18 +63,32 @@ void wipe_start(int dir, double t)
     lv_obj_invalidate(s_wipe);
 }
 
+static lv_area_t dots_area(int count)
+{
+    int h = (count - 1) * DOT_PITCH + DOT_PX;
+    int y = (TS_CY - h / 2) & ~1;
+    return (lv_area_t){DOTS_X, y, DOTS_X + DOT_PX - 1, y + h - 1};
+}
+
+static void mark_dots(void)
+{
+    int n = lv_obj_get_child_count(s_dots);
+    if (n > s_dirty_dots) s_dirty_dots = n;
+}
+
 static void dots_show(const pages_nav_t *nav, double until)
 {
     if (s_dots && (int)lv_obj_get_child_count(s_dots) != nav->n) {
+        mark_dots();
         lv_obj_delete(s_dots);
         s_dots = NULL;
     }
     if (!s_dots) {
         s_active_dot = -1;
-        int h = nav->n * DOT_PITCH - (DOT_PITCH - DOT_PX);
+        lv_area_t a = dots_area(nav->n);
         s_dots = plain_obj(lv_layer_top());
-        lv_obj_set_size(s_dots, DOT_PX, h);
-        lv_obj_set_pos(s_dots, DOTS_X, (TS_CY - h / 2) & ~1);
+        lv_obj_set_size(s_dots, DOT_PX, a.y2 - a.y1 + 1);
+        lv_obj_set_pos(s_dots, a.x1, a.y1);
         for (int i = 0; i < nav->n; i++) {
             lv_obj_t *d = plain_obj(s_dots);
             lv_obj_set_size(d, DOT_PX, DOT_PX);
@@ -90,12 +104,14 @@ static void dots_show(const pages_nav_t *nav, double until)
         s_active_dot = nav->pos;
     }
     lv_obj_remove_flag(s_dots, LV_OBJ_FLAG_HIDDEN);
+    mark_dots();
     s_dots_until = until;
 }
 
 void dots_refresh(const pages_nav_t *nav)
 {
     if (!s_dots) return;
+    if (s_dots_until > 0) mark_dots();
     lv_obj_delete(s_dots);
     s_dots = NULL;
     if (nav->n > 1 && s_dots_until > 0) dots_show(nav, s_dots_until);
@@ -135,9 +151,25 @@ bool page_fx_clip_rows(int32_t *y1, int32_t *y2)
     return *y1 <= *y2;
 }
 
+uint32_t page_fx_clip_areas(lv_area_t *areas, uint8_t *joined, uint32_t count, uint32_t capacity)
+{
+    int dots = s_dirty_dots;
+    s_dirty_dots = 0;
+    if (!s_wipe_dir || (dots && count >= capacity)) return count;
+    for (uint32_t i = 0; i < count; i++) {
+        if (!joined[i] && !page_fx_clip_rows(&areas[i].y1, &areas[i].y2)) joined[i] = 1;
+    }
+    if (dots) {
+        areas[count] = dots_area(dots);
+        joined[count++] = 0;
+    }
+    return count;
+}
+
 void page_fx_frame(double t, bool loading)
 {
     if (s_dots && s_dots_until > 0 && t >= s_dots_until) {
+        mark_dots();
         lv_obj_add_flag(s_dots, LV_OBJ_FLAG_HIDDEN);
         s_dots_until = 0;
     }
@@ -180,6 +212,7 @@ void page_jump(pages_nav_t *nav, int pos, double t)
 
 void page_fx_pause(void)
 {
+    s_dirty_dots = 0;
     if (s_wipe) s_wipe_dir = 0;
     if (s_dots) {
         lv_obj_delete(s_dots);

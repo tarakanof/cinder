@@ -80,6 +80,9 @@ const Motion = (() => {
     if (id === "iris" && back) p.l = [0, 1].map((i) => lid(id, age - end - 60, i));
     return { age, p, frame: Math.floor(age / dt + 1e-6) };
   }
-  return { transition, variants, wipe, lid, look, pose, clamp, smooth };
+  function frameIndex(ms, fps) {
+    return Math.floor(((ms + 1.1) * fps) / 1000);
+  }
+  return { frameIndex, transition, variants, wipe, lid, look, pose, clamp, smooth };
 })();
 if (typeof module !== "undefined") module.exports = Motion;

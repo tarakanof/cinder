@@ -198,7 +198,7 @@ const descriptions = {
   ],
 };
 function render() {
-  const ms = (Math.floor((t * fps) / 1000 + 1e-6) * 1000) / fps;
+  const ms = (Motion.frameIndex(t, fps) * 1000) / fps;
   draw($("left").getContext("2d"), "current", ms);
   draw($("right").getContext("2d"), design, ms);
   $("time").value = t;
@@ -299,9 +299,9 @@ document.addEventListener("keydown", (e) => {
 });
 function tick(now) {
   if (running && last) {
-    const before = Math.floor((t * fps) / 1000);
+    const before = Motion.frameIndex(t, fps);
     t = (t + (now - last) * Number($("speed").value)) % clips[clip][1];
-    if (Math.floor((t * fps) / 1000) !== before) render();
+    if (Motion.frameIndex(t, fps) !== before) render();
   }
   last = now;
   requestAnimationFrame(tick);

@@ -196,6 +196,12 @@ static void test_page_go(lv_obj_t *wipe)
     CHECK(dots && wipe->invalid == 1, "a step starts the wipe and the dots");
     CHECK(dots && dots->kids[1]->bg == 0xFFFFFF && dots->kids[0]->bg == 0x4A4A4A, "the page's dot is white");
     CHECK(drawn(wipe) > 0, "the wipe draws");
+    lv_area_t full = {0, 0, 471, 465}, areas[2] = {full};
+    uint8_t joined[2] = {0, 1};
+    CHECK(page_fx_clip_areas(areas, joined, 1, 2) == 2 && areas[0].y1 == 442 && !joined[1]
+          && areas[1].x1 == 442 && areas[1].x2 == 449 && areas[1].y1 == 212 && areas[1].y2 == 251,
+          "show the entire dot column over the first strip");
+    CHECK(page_fx_clip_areas(areas, joined, 1, 2) == 1, "unchanged dots need no extra transfer");
     int32_t lo = 0, hi = 465;
     CHECK(page_fx_clip_rows(&lo, &hi) && lo == 442 && hi == 465, "first forward strip %d..%d", lo, hi);
     lo = 100;
@@ -217,6 +223,10 @@ static void test_page_go(lv_obj_t *wipe)
     nav.pos = 2;
     page_go(&nav, 1, 10.5);
     CHECK(top_with(3, 3) == dots && dots->kids[2]->bg == 0xFFFFFF && dots->kids[1]->bg == 0x4A4A4A, "a second step recolours the same dots");
+    page_fx_frame(10.58, true);
+    areas[0] = full;
+    CHECK(page_fx_clip_areas(areas, joined, 1, 2) == 2 && areas[0].y1 == 442 && areas[1].y1 == 212,
+          "recoloured dots update even while waiting for weather");
     page_fx_frame(11.49, false);
     CHECK(top_with(3, 3), "dots stay TS_DOTS_S after the last step");
     page_fx_frame(11.5, false);
@@ -234,11 +244,15 @@ static void test_page_go(lv_obj_t *wipe)
     lo = 0;
     hi = 465;
     CHECK(page_fx_clip_rows(&lo, &hi) && lo == 0 && hi == 23, "first reverse strip %d..%d", lo, hi);
+    areas[0] = full;
+    CHECK(page_fx_clip_areas(areas, joined, 1, 1) == 1 && areas[0].y2 == 465, "full invalidation buffer keeps the original damage");
     for (int i = 1; i <= 9; i++) page_fx_frame(50 + i * 0.016, false);
     CHECK(drawn(wipe) > 0 && s_last_y1 > 100, "back wipes from the bottom, y1 %d", s_last_y1);
     nav.n = 2;
     dots_refresh(&nav);
     CHECK(!top_with(3, 3) && top_with(2, 3), "a new page list rebuilds the dots");
+    CHECK(page_fx_clip_areas(areas, joined, 1, 2) == 2 && areas[1].y1 == 212 && areas[1].y2 == 251,
+          "shrinking the list clears the old column too");
     page_fx_frame(50.5, false);
     CHECK(top_with(2, 3), "a rebuild keeps the time left");
     page_fx_frame(51, false);

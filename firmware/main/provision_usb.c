@@ -335,7 +335,7 @@ static void op_status(const cl_req_t *r)
 
 static void op_timing(const cl_req_t *r)
 {
-    static span_stats_t st;
+    static EXT_RAM_BSS_ATTR span_stats_t st;
     static EXT_RAM_BSS_ATTR cl_timing_span_t rows[SPAN_COUNT];
     timing_read(&st, r->timing_reset);
     for (int i = 0; i < SPAN_COUNT; i++)

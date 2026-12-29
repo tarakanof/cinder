@@ -268,11 +268,7 @@ static void bot_shift_root(void)
 static void clip_wipe(lv_event_t *e)
 {
     lv_display_t *d = lv_event_get_current_target(e);
-    if (!page_fx_wipe_start()) return;
-    for (int i = 0; i < d->inv_p; i++) {
-        lv_area_t *a = &d->inv_areas[i];
-        if (!d->inv_area_joined[i] && !page_fx_clip_rows(&a->y1, &a->y2)) d->inv_area_joined[i] = 1;
-    }
+    d->inv_p = page_fx_clip_areas(d->inv_areas, d->inv_area_joined, d->inv_p, LV_INV_BUF_SIZE);
 }
 
 typedef enum { REFRESH_AUTO, REFRESH_NOW, REFRESH_GLINT, REFRESH_RESUME } refresh_plan_t;

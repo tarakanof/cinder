@@ -53,3 +53,19 @@ test("reading fixations and blink endpoints", () => {
   }
   for (let i = 0; i < 108; i++) assert.ok(look("blink", i, 0.32) < look("blink", i + 1, 0.32));
 });
+
+test("rounded browser timestamps keep each 60 Hz frame", () => {
+  const { frameIndex } = require("./motion");
+  for (const precision of [0.1, 1]) {
+    const stamp = (ms) => Math.round(ms / precision) * precision;
+    for (let i = 0; i < 100; i++) {
+      const start = i / 100;
+      for (let n = 0; n < 180; n++) {
+        const elapsed = stamp(start + (n * 1000) / 60) - stamp(start);
+        assert.equal(frameIndex(elapsed, 60), n);
+      }
+    }
+  }
+  assert.equal(frameIndex(12, 60), 0);
+  assert.equal(frameIndex(17, 40), 0);
+});

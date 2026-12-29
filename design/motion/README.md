@@ -26,7 +26,7 @@ Start with Blink on return and its short, non-overshooting reading movement. The
 
 ## Fidelity and limits
 
-The baseline follows the working tree captured in `940afb1` and the A8 experiment recorded as `d8533b9b` in [the performance notes](../../docs/features.md#eye-preparation-and-drawing). See [page effects](../../firmware/main/page_fx.c), [wipe math](../../firmware/components/cinder_cfg/touch_swipe.c), [gaze and lid timing](../../firmware/components/bot/bot_behavior.c) and [eye geometry](../../firmware/components/bot/bot_shape.c).
+The baseline follows the working tree captured in `940afb1` and the A8 experiment recorded as `d8533b9b` in [the performance notes](../../docs/features.md#eye-preparation-and-drawing-2026-12-29). See [page effects](../../firmware/main/page_fx.c), [wipe math](../../firmware/components/cinder_cfg/touch_swipe.c), [gaze and lid timing](../../firmware/components/bot/bot_behavior.c) and [eye geometry](../../firmware/components/bot/bot_shape.c).
 
 The canvas shows the 466 px round aperture of a 472 × 466 transfer area. The sample fixes blink lag at 10 ms, scripts reading targets, approximates the eye strokes and three-second glint, and uses a sample label, a [static weather frame](../faces/shots/at4-rays.png) and a simplified timer. It omits random behaviour, asynchronous baking, animation scheduling jitter, and physical scanout. The browser composites complete canvases. The row bound applies only to the proposed directional wipe on the device. Other dirty areas, including the glint, add work.
 
