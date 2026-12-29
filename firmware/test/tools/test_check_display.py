@@ -41,6 +41,18 @@ class DisplayCheck(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn("29 isolated returns, 2 rejected", result.stdout)
 
+    def test_extra_read_cannot_replace_a_reset_sample(self):
+        extra = sample().replace("since reset:", "since boot or the last reset:").replace("table cleared", "")
+        result = self.check_log((sample(22000) + extra) * 30)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("first: 0/30", result.stdout)
+
+    def test_duplicate_span_cannot_hide_a_mixed_window(self):
+        mixed = sample().replace("next_gap 1", "next_gap 2 15000 25000\nnext_gap 1")
+        result = self.check_log(sample() * 29 + mixed)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("29 isolated returns, 1 rejected", result.stdout)
+
     def test_moving_delay_to_second_frame_fails(self):
         result = self.check_log(sample(11000, 23000) * 30)
         self.assertEqual(result.returncode, 1)

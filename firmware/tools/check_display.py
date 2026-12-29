@@ -10,14 +10,24 @@ def returns(log):
     rejected = 0
     for block in log.split("since reset:")[1:]:
         rows = {}
+        complete = False
+        duplicate = False
         for line in block.splitlines():
+            if line.startswith("since "):
+                break
+            if line == "table cleared":
+                complete = True
+                break
             parts = line.split()
             if len(parts) == 4 and all(v.isdigit() for v in parts[1:]):
+                if parts[0] in rows:
+                    duplicate = True
+                    continue
                 rows[parts[0]] = tuple(map(int, parts[1:]))
         if not any(rows.get(key, (0,))[0] for key in ("wx_hide", "bot_setup")):
             continue
         required = ("wx_hide", "bot_setup", "switch", "wipe_last", "next_gap", "after_gap")
-        if ("table cleared" not in block or any(rows.get(key, (0,))[0] != 1 for key in required)
+        if (not complete or duplicate or any(rows.get(key, (0,))[0] != 1 for key in required)
                 or any(rows[key][2] <= 0 for key in ("next_gap", "after_gap"))):
             rejected += 1
             continue
