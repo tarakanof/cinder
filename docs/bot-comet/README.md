@@ -99,7 +99,7 @@ Host run (Apple silicon, `-O2`), four simulated seconds per row. **Dirty** is th
 | alert | 60 | 12% | 0.1 / 1 | 7 / 64 | 2 / 21 | 0 / 2 |
 
 - **Memory:** `comet_t` is 6,960 bytes including its three lookup tables (sky 3.4 KB, trail 1.5 KB, halo 1.7 KB). `comet_dirty_t` is 388 bytes. `comet_update` uses about 1.5 KB of stack. No frame buffer or sprite cache.
-- **Flash:** 15.6 KB of code and constants for the ESP32-S3, before the linker drops anything. The current image does not link it, since nothing calls it.
+- **Flash:** 15.8 KB of code and constants for the ESP32-S3, before the linker drops anything. The current image does not link it, since nothing calls it.
 - **Dirty area:** the trail is a thin arc inside rectangles, so about six pixels are sent for each one that changes. Tighter rectangles would mean more transfers, and each costs far more than its pixels ([rendering rules](../face-design.md#rendering-rules-from-the-measurements)). `put_comet` merges 24-row bands until the merge wastes over 4,096 pixels or exceeds one 472 × 60 draw buffer.
 
 **Frame rate.** The target is 60 fps. These numbers do not show that the panel reaches it. At the link's nominal 80 MHz, the pixels alone take about 2.3 ms for the mean working frame and 3.3 ms for the worst (four data lines, 16 bits per pixel). Drawing time, transfer setup and LVGL are extra and unmeasured. Classic's glint-only refresh takes 3.7 ms for a smaller area. The risks for #339 to measure:
