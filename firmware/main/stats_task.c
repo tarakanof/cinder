@@ -20,6 +20,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "http_conn.h"
+#include "iris_fx.h"
 #include "moment_view.h"
 #include "music_view.h"
 #include "ota_client.h"
@@ -97,6 +98,7 @@ void stats_frame_prepared(double frame_s, bool wiping)
 
 void stats_refr_cb(lv_event_t *e)
 {
+    if (iris_fx_capturing()) return;
     int64_t now = esp_timer_get_time();
     lv_display_t *disp = lv_event_get_current_target(e);
     lv_event_code_t code = lv_event_get_code(e);
@@ -144,8 +146,11 @@ void stats_refr_cb(lv_event_t *e)
             prev_ready = 0;
         } else {
             timing_add(SPAN_WIPE, d);
-            if (strip < SPAN_STRIP_PREP - SPAN_STRIP_GAP) {
-                if (prev_ready) timing_add(SPAN_STRIP_GAP + strip, now - prev_ready);
+            timing_add(SPAN_WIPE_PX, s_refr.cur_px);
+            timing_add(SPAN_WIPE_SENDS, flushes);
+            if (strip < SPAN_GAPS && prev_ready) timing_add(SPAN_STRIP_GAP + strip, now - prev_ready);
+            if (strip >= SPAN_STRIPS) strip++;
+            else {
                 timing_add(SPAN_STRIP_DRAW + strip, d);
                 if (s_wipe_prepared_us) {
                     timing_add(SPAN_STRIP_PREP + strip, s_wipe_prepared_us - s_wipe_frame_us);

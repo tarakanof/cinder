@@ -651,7 +651,7 @@ Measured on the live knob (Ember v0.40.0, long-poll, bot page, home AP on channe
   - With `swipe_pages` off, the press counts at once again, as before 0.9.15. The wipe and dots stay on for push and turn (intended).
   - On Now Playing the dimmed face wakes on press again (a counter bumped on `PRESSED`, read only on that page), so a drag, a diagonal or a long hold wakes it at once. A wake never pushes.
   - On Now Playing the touch is always classified on release, even with `swipe_pages` off (since #185: a tap there carries a zone, and a horizontal swipe skips tracks); a vertical swipe then still changes no page.
-- **Transition**: a 180 ms soft wipe on the top layer for every page change (swipe, push and turn, dev tool). The redraw rows and the mirror for "previous" are pure (`ts_wipe_span`, `ts_wipe_rows`), host-tested in both directions with clipping.
+- **Transition**: since #334 the [Soft iris](#soft-iris-334-2026-12-29); this wipe remains for when the old page cannot be kept. A 180 ms soft wipe on the top layer for every page change (swipe, push and turn, dev tool). The redraw rows and the mirror for "previous" are pure (`ts_wipe_span`, `ts_wipe_rows`), host-tested in both directions with clipping.
   - The panel retains the outgoing page. The first refresh reveals 24 rows of the new page, including a 16 px fade in 2 px rows. The edge moves up for next and down for previous. Weather can hold this opening strip for up to 600 ms while artwork loads.
   - A top-layer draw callback clips updates to the revealed rows. Each step advances at most 44 rows plus the fade to fit one 60-row buffer. After 360 ms of reveal time the wipe can catch up in a larger step. See [transition measurements](#transition-pacing-after-artwork-caching-2026-12-29).
   - Rejected: sliding the page roots (`translate_y` invalidates all 472x466 every frame, ~25 ms of DMA each at 80 MHz, so ~5 fps for 200 ms); an opacity fade (a full-screen LVGL layer each frame); a panel brightness fade (the link check reads 0x51 back and the dimmer owns it).
@@ -2505,3 +2505,34 @@ Each batch attempted 30 weather → working bot returns at 80 MHz. Only include 
 Restored `d8533b9b`. With a 1.05 s weather dwell, both gaps fit 16.67 ms on 17/30 returns versus 15/30 for straight sides. The second gap alone did better with straight sides. The last two builds used the temporary working mood for five returns at a time while Ember's live activity varied. Exclude a separate waiting-face batch. Do not infer a controlled before/after speedup from the earlier `b97fd99d` batches. Their weather artwork averaged about 29 ms versus about 300 ms during this test. The LVGL refresh spans do not measure physical panel scanout.
 
 [Working bot on the paired knob after restoring `d8533b9b`](images/working-bot-d8533b9b.png). This framebuffer snapshot shows the eye masks and glint. It cannot show scanout tearing.
+
+## Soft iris (#334, 2026-12-29)
+
+Every page change that used the wipe (swipe, push and turn, page commands, the print jump, demo scenes) now follows [the motion contract](page-motion.md): the new page opens from the centre in 420 ms over a 42 px blend, the same in both directions. On a normal bot arrival the lids open with it.
+
+**Keeping the old page.** The panel cannot be read back, so `page_fx_leave` redraws the old page into a private 439,904 B PSRAM buffer just before the switch (`iris_fx_capture`: one LVGL refresh whose flush copies instead of sending). A redraw costs one frame at the start, where the curve has not moved yet, and nothing between page changes. The buffer is never lent out, so the weather, music and Pomodoro pages can release or repaint the shared canvas at once. During a running reveal the capture redraws only the open part, mixed as shown, so a reversal starts from what is on the glass.
+
+**Drawing.** `iris_fx.c` works inside LVGL's refresh:
+
+- At `LV_EVENT_RENDER_START` it replaces the damage list with the ring that changed since the last refresh, in at most 20 even-aligned rectangles of up to 48 rows (`iris_rects`), plus whatever the new page invalidated inside the part that is already open. Damage further out waits for the ring.
+- LVGL renders the new page. Before a stripe is sent, `iris_blend` mixes the old pixels into it: outside the feather a row copy, inside a 32-step mix. With two draw buffers this happens while the other one is being sent.
+- Nothing is allocated per page change or per frame.
+- The frame's corners, more than 236 px from the centre, lie outside the round glass and are not redrawn.
+
+Like the strip clip it relies on LVGL's private invalidation arrays and event order. Recheck both when updating LVGL.
+
+**Timing.** The clock is the frame time, so late frames skip ahead and the curve keeps its length. Weather artwork holds the reveal at radius 0 for up to 0.6 s, as before; the clock and the page dots' second start after the wait. The dots belong to the new page and appear with it, as in the simulator.
+
+**Eyes.** `bot_arrive` settles the gaze where it was heading, moves the next looks back by the length of the reveal and ends an ordinary blink. The view keeps the opening pose and raises each lid to at least `iris_lid`. It never opens a lid, so an asleep or sleepy face keeps its own. Demo scenes, moments, chases and an asleep bot skip the cue. A blink that swaps the eyes for a new mood runs on under it.
+
+**Without memory** for the buffer at boot, or when nothing could be captured, `wipe_start` uses the strip wipe described above, without the lid cue. The OTA face cancels an iris at once and redraws the screen whole.
+
+**Checks.** `test_iris.c`: the radius against the simulator's 60 fps sequence, the lids, the rectangles (cover every changed pixel, none twice) at 60, 50, 45 and 40 fps, the blend against a floating-point reference. `test_iris_view.c` runs the real `page_fx`, `iris_fx` and `bot_view` in LVGL with one and two draw buffers and compares every frame inside the glass with the reference mix: both directions, pages that share a canvas, the glint and dots, reversals, waiting, late frames, a sleeping bot, OTA. The finished page must equal a full redraw. `test_page_ops.c` covers the clock, the timeout and cancellation; its strip assertions stay, now for the fallback. `test_bot.c` covers the arrival. Set `IRIS_VIEW_SHOTS` to a directory to write the 60 fps frames as PPM.
+
+![Leaving and returning, every third frame or so, from the host test](images/soft-iris-host.png)
+
+**Cost on the host at 60 fps**: 25 refreshes per reveal, at most 108,408 px in 18 transfers for a still page and about 134,000 px in 20 for the bot with its glint and lids. About 1.08 to 1.37 million pixels in all, five to six full screens.
+
+**Memory against `d50464d`**: PSRAM 439,904 B for life. Internal static RAM -2,736 B, because the timing table moved to PSRAM. Image +4,304 B.
+
+**On the knob**: not measured yet.

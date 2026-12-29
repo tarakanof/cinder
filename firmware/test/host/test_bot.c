@@ -4800,8 +4800,65 @@ static void test_offline_glyph(void)
     }
 }
 
+static void test_arrive(void)
+{
+    static const bot_mood_t MOODS[] = {BOT_IDLE, BOT_WORKING, BOT_WAITING, BOT_ERROR, BOT_DONE};
+    int moved = 0, blinks = 0, cut = 0, runs = 0;
+    for (int seed = 1; seed <= 200; seed++) {
+        bot_t b;
+        bot_init(&b, (uint64_t)seed, 0);
+        bot_set_ring(&b, true);
+        bot_rim_ready(&b, true);
+        bot_set_mood(&b, MOODS[seed % 5], 0.1);
+        double t = 0, at = 6 + seed * 0.0137;
+        for (; t < at; t += 1.0 / 60) bot_pose(&b, t);
+        cut += b.blinking;
+        CHECK(bot_arrive(&b, t, t + 0.42), "seed %d: the bot arrives", seed);
+        bot_pose_t first = bot_pose(&b, t);
+        for (double u = 0; u < 0.42; u += 1.0 / 60) {
+            bot_pose_t p = bot_pose(&b, t + u);
+            moved += p.gaze_x != first.gaze_x || p.gaze_y != first.gaze_y || fabs(p.offset_y - p.hop_dy - first.offset_y + first.hop_dy) > 1e-9;
+            blinks += p.blink_l > 0 || p.blink_r > 0;
+            runs++;
+        }
+        double seen = 0;
+        for (double u = 0.42; u < 20; u += 1.0 / 60) {
+            bot_pose_t p = bot_pose(&b, t + u);
+            if (!seen && p.blink_l > 0) seen = u;
+        }
+        CHECK(seen > 0, "seed %d: blinks go on, the first at %.2f s", seed, seen);
+    }
+    printf("arrival: %d frames, %d blinks cut short\n", runs, cut);
+    CHECK(cut > 0 && !moved && !blinks, "the gaze holds (%d frames moved) and no blink runs (%d) while the page opens", moved, blinks);
+
+    bot_t b;
+    bot_init(&b, 7, 0);
+    bot_sleep(&b, 1);
+    for (double t = 1; t < 6; t += 1.0 / 60) bot_pose(&b, t);
+    bot_t was = b;
+    CHECK(!bot_arrive(&b, 6, 6.42) && !memcmp(&was, &b, sizeof b), "an asleep bot is left alone");
+    bot_pose_t live = bot_pose(&b, 6), p = live;
+    bot_arrive_lids(&p, &live, 0.78);
+    CHECK(p.asleep && p.lid_l == live.lid_l && p.lid_r == live.lid_r && live.lid_l > 0.78, "its lids stay shut");
+
+    bot_init(&b, 8, 0);
+    for (double t = 0; t < 3; t += 1.0 / 60) bot_pose(&b, t);
+    bot_act_begin(&b, 3);
+    was = b;
+    CHECK(!bot_arrive(&b, 3.1, 3.5) && !memcmp(&was, &b, sizeof b), "nor is an acting one");
+
+    bot_init(&b, 9, 0);
+    for (double t = 0; t < 3; t += 1.0 / 60) bot_pose(&b, t);
+    bot_rim_ready(&b, true);
+    bot_set_mood(&b, BOT_WAITING, 3);
+    CHECK(bot_arrive(&b, 3.01, 3.43) && b.blinking, "a blink that carries new eyes goes on");
+    for (double t = 3.02; t < 3.4; t += 1.0 / 60) bot_pose(&b, t);
+    CHECK(b.eyes == BOT_EYES_ROUND && b.face == BOT_WAITING, "and swaps them under the lids");
+}
+
 int main(void)
 {
+    test_arrive();
     test_offline_glyph();
     test_rim_beat();
     test_mood_beat();

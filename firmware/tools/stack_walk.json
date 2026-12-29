@@ -58,6 +58,8 @@
    "music_draw_cb",
    "input_route_touch_cb",
    "stats_refr_cb",
+   "refresh_cb",
+   "clip_wipe",
    "disp_event_cb",
    "rounder_event_cb"
   ],
@@ -70,7 +72,9 @@
    "wipe_draw_cb",
    "music_draw_cb",
    "input_route_touch_cb",
-   "stats_refr_cb"
+   "stats_refr_cb",
+   "refresh_cb",
+   "clip_wipe"
   ],
   "lv_obj_event_base": [
    "lv_obj_event"
@@ -134,7 +138,8 @@
    "lv_bin_decoder_close"
   ],
   "call_flush_cb": [
-   "display_manager_flush_cb_v9"
+   "display_manager_flush_cb_v9",
+   "keep_cb"
   ],
   "lv_indev_read$part$0": [
    "tp_read"

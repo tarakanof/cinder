@@ -222,7 +222,12 @@ void temp_face_pick(int face)
 static bool glint_forced;
 void bot_view_glint_force(bool on) { glint_forced = on; }
 
-static int wipes, wipe_dir;
+static int wipes, wipe_dir, leaves, left_page;
+void page_fx_leave(void)
+{
+    leaves++;
+    left_page = nav.page;
+}
 void wipe_start(int dir, double t)
 {
     (void)t;
@@ -331,7 +336,7 @@ static void fresh(void)
     face_pick = -1;
     face_picks = 0;
     glint_forced = false;
-    wipes = wipe_dir = 0;
+    wipes = wipe_dir = leaves = 0;
     in_pending = in_held = false;
     drops = 0;
     np_set(NULL, NP_NONE, false);
@@ -420,6 +425,7 @@ static void test_page_and_face(void)
     CHECK(strcmp(PAGES[nav.page].id, "weather") == 0, "the scene's page shows, not %s", PAGES[nav.page].id);
     CHECK(nav.pos == 0 && strstr(page_log, "weather+"), "pages_show keeps the user's position: %s", page_log);
     CHECK(wipes == 1 && wipe_dir == 1, "the page change wipes forward");
+    CHECK(leaves == 1 && left_page == 0, "the old page is kept before the switch");
     CHECK(face_pick == 5 && face_picks == 1, "the scene's face is picked");
     CHECK(scene_resuming() == false, "a new scene clears the hold");
 
@@ -440,6 +446,7 @@ static void test_page_and_face(void)
     step(0.2);
     scene_frame(T);
     CHECK(!scene_resuming() && nav.page == 0 && wipes == 2 && wipe_dir == -1, "then the user's page comes back with a wipe back");
+    CHECK(leaves == 2 && left_page != 0, "the scene's page is kept before it goes");
     CHECK(scene_real(false) && !scene_real(true), "no scene: real unless a demo view shows");
     scene_frame(T);
     CHECK(wipes == 2, "once");

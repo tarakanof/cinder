@@ -152,6 +152,7 @@ static void scene_resume(double t)
 {
     s_scene_resume_at = 0;
     if (s_nav->page != s_nav->order[s_nav->pos]) {
+        page_fx_leave();
         pages_resume(s_nav);
         wipe_start(-1, t);
     }
@@ -201,6 +202,7 @@ static void scene_start(const demo_block_t *b, double t)
     }
     int page = page_index(demo_page_id(b->page));
     if (page != s_nav->page) {
+        page_fx_leave();
         pages_show(s_nav, page);
         wipe_start(1, t);
     }

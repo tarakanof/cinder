@@ -9,6 +9,7 @@ typedef struct { int rects, last_y1; } lv_layer_t;
 typedef struct { lv_layer_t *layer; } lv_event_t;
 typedef void (*lv_event_cb_t)(lv_event_t *e);
 typedef struct { int32_t x1, y1, x2, y2; } lv_area_t;
+typedef struct lv_display_t lv_display_t;
 typedef uint32_t lv_color_t;
 typedef uint8_t lv_opa_t;
 typedef struct {

@@ -2,6 +2,10 @@
 
 #include <stdint.h>
 
+#define SPAN_GAPS 30
+#define SPAN_STRIPS 12
+
+/* Microseconds, except SPAN_WIPE_PX (pixels) and SPAN_WIPE_SENDS (transfers), per refresh. */
 typedef enum {
     SPAN_UPDATE,
     SPAN_FADE,
@@ -70,11 +74,15 @@ typedef enum {
     SPAN_NEXT_PLAIN,
     SPAN_NEXT_EMPTY,
     SPAN_AFTER_GAP,
+    SPAN_IRIS_KEEP,
+    SPAN_IRIS_MIX,
+    SPAN_WIPE_PX,
+    SPAN_WIPE_SENDS,
     SPAN_STRIP_GAP,
-    SPAN_STRIP_PREP = SPAN_STRIP_GAP + 12,
-    SPAN_STRIP_DRAW = SPAN_STRIP_PREP + 12,
-    SPAN_STRIP_FRAME = SPAN_STRIP_DRAW + 12,
-    SPAN_COUNT = SPAN_STRIP_FRAME + 12
+    SPAN_STRIP_PREP = SPAN_STRIP_GAP + SPAN_GAPS,
+    SPAN_STRIP_DRAW = SPAN_STRIP_PREP + SPAN_STRIPS,
+    SPAN_STRIP_FRAME = SPAN_STRIP_DRAW + SPAN_STRIPS,
+    SPAN_COUNT = SPAN_STRIP_FRAME + SPAN_STRIPS
 } span_id_t;
 
 typedef struct {

@@ -61,6 +61,11 @@ reveal runs from the page-change frame through that same refresh, including any
 wait for artwork. Use isolated switches, since interruptions can cancel or replace a
 wipe. These timings exclude physical scanout.
 
+The iris reveal uses the same spans; its gap_NN rows go to 30. iris_keep times the redraw that
+keeps the old page, inside switch. iris_mix times mixing one rendered stripe. wipe_px and
+wipe_sends are not times: pixels and transfers per intermediate refresh. reveal_stats.py
+summarises a log of single reveals.
+
 The port is opened with raw termios and DTR/RTS left alone, so opening it does not reset
 the knob. A CINDER1 message lowers the knob's log level to WARN for 30 s.
 """

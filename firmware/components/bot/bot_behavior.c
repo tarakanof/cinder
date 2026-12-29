@@ -27,6 +27,7 @@
 #define COVER_AMP 0.6
 #define LID_SHUT BOT_BLINK_HIDE
 #define WAIT_FIRST_HOP_S 0.6
+#define ARRIVE_BLINK_S 0.6
 #define BURST_H 0.6
 #define REMIND_GAP_S 1.05
 #define PULSE 0.18
@@ -898,6 +899,27 @@ void bot_hold_gaze(bot_t *b, double until)
     if (b->next_saccade_at < until) b->next_saccade_at = until;
     if (b->next_micro_at < until) b->next_micro_at = until;
     if (b->gaze_hold < until) b->gaze_hold = until;
+}
+
+bool bot_arrive(bot_t *b, double t, double until)
+{
+    if (b->asleep || b->acting || b->tracking) return false;
+    if (t < b->gaze_start + b->gaze_dur) b->gaze_start = t - b->gaze_dur;
+    b->lean_x = tween_const(b->lean_x.to);
+    b->lean_y = tween_const(b->lean_y.to);
+    b->next_saccade_at += until - t;
+    b->next_micro_at += until - t;
+    b->next_peek_at += until - t;
+    if (b->mood == BOT_SLEEPY || b->swap_eyes_on_close || b->face != b->mood) return true;
+    b->blinking = b->double_blink_pending = false;
+    b->next_blink_at = fmax(b->next_blink_at, until + ARRIVE_BLINK_S);
+    return true;
+}
+
+void bot_arrive_lids(bot_pose_t *p, const bot_pose_t *live, double shut)
+{
+    p->lid_l = fmax(live->lid_l, shut);
+    p->lid_r = fmax(live->lid_r, shut);
 }
 
 static void track_step(bot_t *b, double t)
