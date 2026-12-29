@@ -43,7 +43,6 @@ static int dirty_px(const comet_dirty_t *d)
     return n;
 }
 
-/* The way LVGL flushes: each rect into its own small buffer, here with a wider stride and guards, then onto the panel. */
 static void flush(const comet_t *c, const comet_dirty_t *d)
 {
     static uint16_t strip[(N + 9) * N + 2];

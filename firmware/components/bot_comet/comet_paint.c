@@ -130,7 +130,6 @@ static void draw_dot(const view_t *view, float cx, float cy, float r, comet_ink_
     }
 }
 
-/* The star's edge from (0,1) to (1,0) by way of (.1,.1) is a conic in barycentric weights: w1^2 = 4 w0 w2. */
 static int star_cover(float x, float y, float size)
 {
     x = fabsf(x);
@@ -250,7 +249,6 @@ static void draw_oval(const view_t *view, float cx, float cy, float a, float b, 
     }
 }
 
-/* A quadratic whose control point sits midway in x, so x is linear in its parameter; hw: half the round pen. */
 typedef struct { float x0, x1, y0, ym, y1, hw; } curve_t;
 
 static float curve_dist(const curve_t *c, float x, float y)

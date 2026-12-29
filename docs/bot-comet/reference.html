@@ -14,7 +14,6 @@ button{font:inherit;margin:3px;padding:6px 10px}
 <canvas id="face" width="466" height="466"></canvas>
 <nav id="nav"></nav>
 <script>
-// Visual reference for firmware/components/bot_comet. Open it for the animation, or with ?state=1&ms=900&text=0 for one still frame.
 const query = new URLSearchParams(location.search)
 const tau = Math.PI * 2, { sin, cos, PI } = Math
 const states = ['Idle', 'Working', 'Waiting', 'Done', 'Error', 'Sleep', 'Alert']
