@@ -91,7 +91,7 @@ void bot_sol_init(bot_sol_t *s, void *cache, size_t cache_bytes);
 bot_sol_dirty_t bot_sol_step(bot_sol_t *s, const bot_sol_input_t *in);
 /* The current state inside clip (NULL: all of dst), clipped to dst and the panel. Reads s only. */
 void bot_sol_draw(const bot_sol_t *s, const bot_sol_target_t *dst, const bot_sol_box_t *clip);
-/* Opacity 0..1 for the labels: 0 until the face has left their rows and again before it returns. */
+/* Opacity 0..1 for the labels: 0 until the face has left their rows and again before it returns; stays 1 between STATUS and ALERT. */
 float bot_sol_label_alpha(const bot_sol_t *s);
 /* Half the width free around the centre column on screen row y, at any sound level; 0 outside the label rows. */
 int bot_sol_label_half_width(int y);

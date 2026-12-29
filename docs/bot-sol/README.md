@@ -49,7 +49,9 @@ Out-of-range values are clamped. An unknown mood shows as idle.
 
 The application draws all text. Labels go on screen rows 238 to 349. `bot_sol_label_half_width(y)` gives the free width on each side of the centre column at any sound level: 162 px on row 238, 113 px on row 349. Check it for the top and bottom row of each line.
 
-Changing `pose` starts a 0.3 s handoff. The face moves up and the mouth fades in the first 60%, then `bot_sol_label_alpha()` rises to 1. On the way back the labels fade out first. Multiply the label opacity by this value, and keep the old text until it reaches 0.
+Changing `pose` to or from `BOT_SOL_FACE` starts a 0.3 s handoff. The face moves up and the mouth fades in the first 60%, then `bot_sol_label_alpha()` rises to 1. On the way back the labels fade out first. Multiply the label opacity by this value, and keep the old text in place while they fade out.
+
+Between `BOT_SOL_STATUS` and `BOT_SOL_ALERT`, or when only the text changes, the rows are already clear and the value stays at 1. Swap the text at once, as the example does, or fade it yourself.
 
 The examples use ink `#451B12`, Montserrat 48 for the status (centre row 269), Montserrat 30 for the host and project (row 325), and Montserrat 48 for both alert lines (rows 265 and 319). LVGL's built-in Montserrat has no `·`, so the example uses `•`.
 
@@ -64,7 +66,7 @@ Sound follows `level` with a 35 ms attack and a 140 ms decay time constant. In s
 ## Differences from the prototype
 
 - Corona sectors update in turn, so parts of a contour lag. The table below gives the worst case. Loud peaks show it as small kinks.
-- The label handoff takes 0.3 s with the face moving. The prototype jumps and fades the text over 0.24 s. Mood strengths ease with a 200 ms time constant, where the prototype switches at once.
+- The label handoff takes 0.3 s with the face moving. The prototype jumps and fades the text over 0.24 s. Mood strengths ease with a 200 ms time constant, where the prototype switches at once. The prototype also fades the text in on every state change. Here that is up to the application between two labelled poses.
 - Pushing a sleeping Sol keeps the eyes shut. The prototype shows happy eyes.
 - The mouth hides in every labelled pose. The prototype draws it under the text.
 - Labels use the firmware's Montserrat Medium, lighter than the prototype's system font.

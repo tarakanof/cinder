@@ -57,12 +57,16 @@ static lv_obj_t *label(const lv_font_t *font)
     return o;
 }
 
-static void set_label(lv_obj_t *o, const char *text, const lv_font_t *font, int cy, float alpha)
+static void fade_label(lv_obj_t *o, float alpha)
+{
+    int opa = (int)lroundf(alpha * 255);
+    if (lv_obj_get_style_text_opa(o, 0) != opa) lv_obj_set_style_text_opa(o, (lv_opa_t)opa, 0);
+}
+
+static void set_label(lv_obj_t *o, const char *text, const lv_font_t *font, int cy)
 {
     if (strcmp(lv_label_get_text(o), text)) lv_label_set_text(o, text);
     if (lv_obj_get_style_text_font(o, 0) != font) lv_obj_set_style_text_font(o, font, 0);
-    int opa = (int)lroundf(alpha * 255);
-    if (lv_obj_get_style_text_opa(o, 0) != opa) lv_obj_set_style_text_opa(o, (lv_opa_t)opa, 0);
     if (lv_obj_get_style_y(o, 0) != cy - N / 2) lv_obj_align(o, LV_ALIGN_CENTER, 0, cy - N / 2);
 }
 
@@ -76,15 +80,14 @@ static bot_sol_dirty_t step(const bot_sol_input_t *in)
     }
     float alpha = bot_sol_label_alpha(&s_sol);
     if (in->pose == BOT_SOL_ALERT) {
-        set_label(s_top, "Check the", &lv_font_montserrat_48, 265, alpha);
-        set_label(s_sub, "printer", &lv_font_montserrat_48, 319, alpha);
+        set_label(s_top, "Check the", &lv_font_montserrat_48, 265);
+        set_label(s_sub, "printer", &lv_font_montserrat_48, 319);
     } else if (in->pose == BOT_SOL_STATUS) {
-        set_label(s_top, NAME[in->mood], &lv_font_montserrat_48, 269, alpha);
-        set_label(s_sub, "M4 \xE2\x80\xA2 cinder", &lv_font_montserrat_30, 325, alpha);
-    } else {
-        set_label(s_top, lv_label_get_text(s_top), lv_obj_get_style_text_font(s_top, 0), 269, alpha);
-        set_label(s_sub, lv_label_get_text(s_sub), lv_obj_get_style_text_font(s_sub, 0), 325, alpha);
+        set_label(s_top, NAME[in->mood], &lv_font_montserrat_48, 269);
+        set_label(s_sub, "M4 \xE2\x80\xA2 cinder", &lv_font_montserrat_30, 325);
     }
+    fade_label(s_top, alpha);
+    fade_label(s_sub, alpha);
     lv_refr_now(NULL);
     return d;
 }
@@ -112,7 +115,7 @@ static void sequence(double fps)
         bot_mood_t mood;
         bot_sol_pose_t pose;
     } LEG[] = { { BOT_IDLE, BOT_SOL_FACE },      { BOT_WORKING, BOT_SOL_STATUS }, { BOT_WAITING, BOT_SOL_STATUS },
-                { BOT_WAITING, BOT_SOL_ALERT },  { BOT_ERROR, BOT_SOL_STATUS },   { BOT_DONE, BOT_SOL_STATUS },
+                { BOT_ERROR, BOT_SOL_STATUS },   { BOT_DONE, BOT_SOL_STATUS },   { BOT_WAITING, BOT_SOL_ALERT },
                 { BOT_SLEEPY, BOT_SOL_FACE },    { BOT_IDLE, BOT_SOL_FACE } };
     bot_sol_init(&s_sol, NULL, 0);
     s_flushed = 0;
@@ -125,7 +128,12 @@ static void sequence(double fps)
         in.push = bot_sol_push(fmod(n / fps, 3) - 0.6);
         in.level = leg == 0 || leg == 7 ? sol_sample(SAMPLE_SPEECH, in.t) : 0;
         long was = s_flushed;
+        int top = lv_obj_get_style_y(s_top, 0), sub = lv_obj_get_style_y(s_sub, 0);
         bot_sol_dirty_t d = step(&in);
+        if (in.pose == BOT_SOL_FACE && (lv_obj_get_style_y(s_top, 0) != top || lv_obj_get_style_y(s_sub, 0) != sub)) {
+            printf("FAIL labels move while they fade out\n");
+            exit(1);
+        }
         if (d.n <= BOT_SOL_AREAS_CALM && d.box[0].w < N) quiet++, quiet_px += s_flushed - was;
         memcpy(s_inc, s_panel, sizeof s_inc);
         lv_obj_invalidate(lv_screen_active());

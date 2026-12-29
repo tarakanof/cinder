@@ -83,7 +83,7 @@ static void base_row(const bot_sol_t *s, uint16_t *row, int x1, int x2, int y)
         solid[i] = pack(col[i]);
         core[i] = dithered(col[4], i, y);
     }
-    const bot_sol_polar_t *polar = s->polar ? s->polar + s->polar_off[iy] - in : NULL;
+    const bot_sol_polar_t *polar = s->polar ? s->polar + s->polar_off[iy] : NULL;
     for (int x = x1; x < x2;) {
         if (x >= SOL_C - in && x < SOL_C + in) {
             int end = SOL_C + in < x2 ? SOL_C + in : x2;
@@ -96,7 +96,7 @@ static void base_row(const bot_sol_t *s, uint16_t *row, int x1, int x2, int y)
             x++;
             continue;
         }
-        bot_sol_polar_t p = polar ? polar[ix] : sol_polar(ix, iy);
+        bot_sol_polar_t p = polar ? polar[ix - in] : sol_polar(ix, iy);
         int angle = p.angle;
         if (x < SOL_C) angle = SOL_TURN / 2 - angle;
         if (y < SOL_C) angle = SOL_TURN - angle;
@@ -136,11 +136,13 @@ static bool narrow(view_t *v, const bot_sol_shape_t *p)
     float x1, y1, x2, y2;
     sol_shape_bounds(p, &x1, &y1, &x2, &y2);
     int l = (int)floorf(x1), t = (int)floorf(y1), r = (int)ceilf(x2), b = (int)ceilf(y2);
-    if (t > v->y1) v->px += (ptrdiff_t)(t - v->y1) * v->stride, v->y1 = t;
-    if (l > v->x1) v->px += l - v->x1, v->x1 = l;
-    if (r < v->x2) v->x2 = r;
-    if (b < v->y2) v->y2 = b;
-    return v->x1 < v->x2 && v->y1 < v->y2;
+    if (t < v->y1) t = v->y1;
+    if (l < v->x1) l = v->x1;
+    if (r > v->x2) r = v->x2;
+    if (b > v->y2) b = v->y2;
+    if (l >= r || t >= b) return false;
+    *v = (view_t){ v->px + (ptrdiff_t)(t - v->y1) * v->stride + (l - v->x1), v->stride, l, t, r, b };
+    return true;
 }
 
 static void draw_oval(view_t v, const bot_sol_shape_t *p)
@@ -148,7 +150,8 @@ static void draw_oval(view_t v, const bot_sol_shape_t *p)
     float cx = p->x0 / SOL_SHAPE_Q, cy = p->y0 / SOL_SHAPE_Q, a = p->rx / SOL_SHAPE_Q, b = p->ry / SOL_SHAPE_Q;
     float ia = 1 / (a * a), ib = 1 / (b * b), core_a = a - 1.5f, core_b = b - 1.5f;
     uint32_t rgb = (uint32_t)p->r << 16 | (uint32_t)p->g << 8 | p->b;
-    for (int y = v.y1; y < v.y2; y++, v.px += v.stride) {
+    for (int y = v.y1; y < v.y2; y++) {
+        uint16_t *row = v.px + (ptrdiff_t)(y - v.y1) * v.stride;
         float dy = y + 0.5f - cy, flat = -1;
         if (core_a > 0 && core_b > 0 && fabsf(dy) < core_b) flat = core_a * sqrtf(1 - dy * dy / (core_b * core_b));
         for (int x = v.x1; x < v.x2; x++) {
@@ -160,7 +163,7 @@ static void draw_oval(view_t v, const bot_sol_shape_t *p)
                 if (cover <= 0) continue;
                 if (cover > 1) cover = 1;
             }
-            put(&v.px[x - v.x1], rgb, cover, p->alpha);
+            put(&row[x - v.x1], rgb, cover, p->alpha);
         }
     }
 }
@@ -176,7 +179,8 @@ static void draw_stroke(view_t v, const bot_sol_shape_t *p)
     }
     int w = v.x2 - v.x1;
     if (w > STROKE_W) return;
-    for (int y = v.y1; y < v.y2; y++, v.px += v.stride) {
+    for (int y = v.y1; y < v.y2; y++) {
+        uint16_t *row = v.px + (ptrdiff_t)(y - v.y1) * v.stride;
         float cy = y + 0.5f;
         for (int x = 0; x < w; x++) near[x] = reach * reach;
         for (int i = 0; i < STROKE_SEGS; i++) {
@@ -194,7 +198,7 @@ static void draw_stroke(view_t v, const bot_sol_shape_t *p)
         for (int x = 0; x < w; x++) {
             if (near[x] >= reach * reach) continue;
             float cover = hw > 0.5f && near[x] <= (hw - 0.5f) * (hw - 0.5f) ? 1 : reach - sqrtf(near[x]);
-            put(&v.px[x], rgb, cover, p->alpha);
+            put(&row[x], rgb, cover, p->alpha);
         }
     }
 }
