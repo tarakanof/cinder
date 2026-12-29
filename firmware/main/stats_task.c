@@ -134,19 +134,22 @@ void stats_refr_cb(lv_event_t *e)
     static int strip;
     static int64_t prev_frame, next_ready;
     double wipe = page_fx_wipe_start();
+    int px = (int)s_refr.cur_px, sent, sends;
+    bool iris = iris_fx_sent(&sent, &sends);
+    if (iris) px = sent, flushes = sends;
     if (s_refr.cur_px >= 140000) timing_add(SPAN_LARGE, d);
     if (s_refr.cur_px >= 200000) timing_add(SPAN_FULL, d);
-    if (wipe && s_refr.cur_px) {
+    if (wipe && px) {
         s_last_ready = next_ready = 0;
         if (wipe != last_wipe) {
             timing_add(SPAN_SWITCH, now - (int64_t)(wipe * 1e6));
             timing_add(SPAN_FIRST_DRAW, d);
             strip = 0;
             prev_frame = s_wipe_frame_us;
-            prev_ready = 0;
+            prev_ready = iris ? now : 0;
         } else {
             timing_add(SPAN_WIPE, d);
-            timing_add(SPAN_WIPE_PX, s_refr.cur_px);
+            timing_add(SPAN_WIPE_PX, px);
             timing_add(SPAN_WIPE_SENDS, flushes);
             if (strip < SPAN_GAPS && prev_ready) timing_add(SPAN_STRIP_GAP + strip, now - prev_ready);
             if (strip >= SPAN_STRIPS) strip++;
@@ -170,7 +173,7 @@ void stats_refr_cb(lv_event_t *e)
             prev_ready = now;
         }
         last_wipe = wipe;
-    } else if (!wipe && last_wipe && s_refr.cur_px) {
+    } else if (!wipe && last_wipe && px) {
         timing_add(SPAN_WIPE_LAST, d);
         if (s_wipe_prepared_us) {
             timing_add(SPAN_LAST_PREP, s_wipe_prepared_us - s_wipe_frame_us);

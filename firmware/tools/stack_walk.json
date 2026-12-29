@@ -664,6 +664,10 @@
    "entry": "rim_task",
    "stack": 2560
   },
+  "iris": {
+   "entry": "half_task",
+   "stack": 2560
+  },
   "wxbake": {
    "entry": "bake_task",
    "file": "main/temp_face.c",

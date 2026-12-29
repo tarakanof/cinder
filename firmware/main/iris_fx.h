@@ -4,17 +4,22 @@
 
 #include "lvgl.h"
 
-/* The iris reveal's half in LVGL's refresh: keeps the old page, limits each refresh to what the reveal changed and mixes
-   the rendered stripes before they go to the panel (docs/features.md, Soft iris). LVGL task only. */
+/* The iris reveal's half in LVGL's refresh: while it runs LVGL draws the new page into memory, and each refresh sends the panel a mix of the two pages where the reveal moved (docs/features.md, Soft iris). LVGL task only. */
 
-/* Once, before any other handler of the refresh events. Without memory for the old page every capture fails. */
+/* Once, before any other handler of the refresh events. Without memory for both pages every capture fails. */
 void iris_fx_init(lv_display_t *disp);
 /* Keeps what the panel shows, a running reveal's mix included. Before the page switch. False: no old page to reveal from. */
 bool iris_fx_capture(void);
-/* The refresh running now fills the kept page and sends nothing. */
+/* The refresh running now only fills the kept page. */
 bool iris_fx_capturing(void);
-/* A reveal from the captured page, at radius 0. */
+/* A reveal from the captured page. Nothing is drawn before the first iris_fx_set. */
 void iris_fx_start(void);
 void iris_fx_set(int radius);
+/* The new page as drawn so far, for painting a small change without LVGL; NULL when no reveal draws one. radius: how far it is open. */
+uint16_t *iris_fx_frame(int *radius);
+/* Even-aligned area just painted there. */
+void iris_fx_painted(const lv_area_t *a);
 /* Ends a running reveal and redraws the screen whole. */
 void iris_fx_cancel(void);
+/* Whether the refresh running now goes through a reveal, and the pixels and transfers it has sent so far. */
+bool iris_fx_sent(int *px, int *sends);

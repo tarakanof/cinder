@@ -154,8 +154,7 @@ void bot_track_end(bot_t *b, double t);
 void bot_blink(bot_t *b, double t);
 void bot_look_still(bot_t *b, double x, double y, double t);
 void bot_hold_gaze(bot_t *b, double until);
-/* The bot page is revealed from t to until: its gaze rests where it was heading and its next looks move back by as much, an
-   ordinary blink ends or waits past until. A blink that carries new eyes, and sleep, stay. False: asleep, acting or tracking, nothing changes. */
+/* The bot page is revealed from t to until: its gaze rests where it was heading and its next looks move back by as much, an ordinary blink ends or waits past until. A blink that carries new eyes, and sleep, stay. False: asleep, acting or tracking, nothing changes. */
 bool bot_arrive(bot_t *b, double t, double until);
 /* p takes live's lids, each at least shut closed: only ever closes them further. */
 void bot_arrive_lids(bot_pose_t *p, const bot_pose_t *live, double shut);

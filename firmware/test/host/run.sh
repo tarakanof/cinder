@@ -1130,7 +1130,7 @@ body "$ECL" view_poll > "${OUT}_view_poll.inc"
 "${OUT}_view_poll"
 TFC="$D/../../main/temp_face.c"
 fbody "$MAINC" page_tick |
-    grep -qxF '    ember_client_shown(shown_page(pg->id, usage_view_open()), temp_face_resolved());' || WIRING="$WIRING page_tick-reports-the-shown-page-and-face"
+    grep -qxF '    if (!page_fx_wipe_start()) ember_client_shown(shown_page(pg->id, usage_view_open()), temp_face_resolved());' || WIRING="$WIRING page_tick-reports-the-shown-page-and-face"
 grep -qxF 'int temp_face_resolved(void) { return s_root && s_job.visible ? s_face : -1; }' "$TFC" || WIRING="$WIRING temp_face_resolved-is-the-resolved-face"
 body "$ECL" longpoll_idle | grep -qxF '    bool settled = shown_idle(&s_shown, now, next_slice_ms);' && body "$ECL" longpoll_idle | grep -qxF '    if (settled) return true;' ||
     WIRING="$WIRING longpoll_idle-ends-on-a-settled-shown-change"

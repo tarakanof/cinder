@@ -186,14 +186,14 @@ static int drawn(lv_obj_t *o)
 }
 
 static bool s_keep;
-static int s_kept_at_step, s_irises, s_cancels, s_radius;
+static int s_kept_at_step, s_irises, s_cancels, s_radius, s_sets;
 bool iris_fx_capture(void)
 {
     s_kept_at_step = s_steps;
     return s_keep;
 }
 void iris_fx_start(void) { s_irises++, s_radius = 0; }
-void iris_fx_set(int radius) { s_radius = radius; }
+void iris_fx_set(int radius) { s_radius = radius, s_sets++; }
 void iris_fx_cancel(void) { s_cancels++; }
 
 static void test_iris(lv_obj_t *wipe)
@@ -210,6 +210,8 @@ static void test_iris(lv_obj_t *wipe)
         CHECK(fabs(page_fx_lid(t0) - 0.78) < 1e-9, "the lids start 78%% closed");
         int32_t lo = 0, hi = 465;
         CHECK(!page_fx_clip_rows(&lo, &hi), "nothing of the new page shows at first");
+        page_fx_frame(t0 + 0.05, false);
+        CHECK(s_radius == 4, "the opening counts: radius %d", s_radius);
         page_fx_frame(t0 + 0.21, false);
         lo = 0, hi = 465;
         CHECK(s_radius == 138 && page_fx_clip_rows(&lo, &hi) && lo == 95 && hi == 370, "half way: radius %d, rows %d..%d", s_radius, lo, hi);
@@ -221,24 +223,34 @@ static void test_iris(lv_obj_t *wipe)
     }
     double t0 = 1100;
     page_go(&nav, 1, t0);
+    s_sets = 0;
     for (int i = 1; i <= 30; i++) page_fx_frame(t0 + i * 0.01, true);
-    CHECK(!s_radius && page_fx_lid(t0 + 0.3) == 0.78, "loading holds the old page and the lids");
-    page_fx_frame(t0 + 0.51, false);
-    CHECK(s_radius == 138, "the reveal's clock starts when the page is ready: %d", s_radius);
-    page_fx_frame(t0 + 0.55, true);
+    CHECK(!s_sets && page_fx_lid(t0 + 0.3) == 0.78, "loading holds the old page and the lids");
+    page_fx_frame(t0 + 0.5, false);
+    CHECK(s_sets == 1 && !s_radius, "a late ready frame takes nothing from the reveal");
+    page_fx_frame(t0 + 0.71, false);
+    CHECK(s_radius == 138, "its clock starts there: %d", s_radius);
+    page_fx_frame(t0 + 0.75, true);
     CHECK(s_radius > 138, "a page that loads again does not stop a running reveal");
-    page_fx_frame(t0 + 1.29, false);
+    page_fx_frame(t0 + 1.49, false);
     CHECK(top_with(3, 3) && !top_with(3, 3)->hidden, "the dots count from the reveal");
-    page_fx_frame(t0 + 1.31, false);
+    page_fx_frame(t0 + 1.51, false);
     CHECK(top_with(3, 3) && top_with(3, 3)->hidden, "and hide after TS_DOTS_S");
+
+    page_go(&nav, 1, 1150);
+    page_fx_frame(1150.3, false);
+    CHECK(s_radius == iris_radius(0.06), "a slow opening counts as 60 ms: radius %d", s_radius);
+    page_fx_frame(1150.45, false);
+    CHECK(s_radius == 138, "the rest of the curve follows: %d", s_radius);
+    page_fx_frame(1155, false);
 
     t0 = 1200;
     page_go(&nav, 1, t0);
     for (int i = 1; i < 60; i++) page_fx_frame(t0 + i * 0.01, true);
     CHECK(!s_radius, "held up to 0.6 s");
-    page_fx_frame(t0 + 0.6, true);
+    page_fx_frame(t0 + 0.61, true);
     page_fx_frame(t0 + 0.8, true);
-    CHECK(s_radius > 100, "then revealed anyway: %d", s_radius);
+    CHECK(s_radius == iris_radius(0.19), "then revealed anyway: %d", s_radius);
 
     page_go(&nav, -1, t0 + 0.81);
     CHECK(page_fx_wipe_start() == t0 + 0.81 && page_fx_lid(t0 + 0.81) == 0.78 && !s_radius, "a reversal starts over");

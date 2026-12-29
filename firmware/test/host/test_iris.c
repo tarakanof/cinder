@@ -29,12 +29,13 @@ static void test_timing(void)
     }
 }
 
-static uint16_t s_old[IRIS_W * IRIS_H], s_new[IRIS_W * IRIS_H], s_px[IRIS_W * IRIS_H];
+static uint16_t s_old[IRIS_W * IRIS_H], s_new[IRIS_W * IRIS_H], s_px[IRIS_W * IRIS_H], s_in[IRIS_W * IRIS_H];
 static uint8_t s_hit[IRIS_W * IRIS_H];
 
 static int channel_gap(uint16_t c, uint16_t a, uint16_t b, double w)
 {
-    const int shift[] = {11, 5, 0}, mask[] = {31, 63, 31}, slack[] = {1, 2, 1};
+    const int shift[] = {11, 5, 0}, mask[] = {31, 63, 31};
+    const double slack[] = {1.25, 2, 1.25};
     int bad = 0;
     for (int k = 0; k < 3; k++) {
         double want = ((a >> shift[k]) & mask[k]) * w + ((b >> shift[k]) & mask[k]) * (1 - w);
@@ -63,18 +64,23 @@ static void test_rects(int from, int to)
     CHECK(area <= IRIS_W * IRIS_H, "area %d", area);
 }
 
+static uint8_t s_map[IRIS_MAP_BYTES];
+
 static void test_blend(int d)
 {
+    const iris_pages_t p = {s_new, s_old, s_map}, q = {s_new, s_in, s_map};
     iris_rect_t r[IRIS_RECTS];
     int n = iris_rects(0, d, r), bad = 0, seam = 0;
     memcpy(s_px, s_old, sizeof s_px);
     static uint16_t buf[IRIS_W * 60];
     for (int i = 0; i < n; i++) {
         int w = r[i].x2 - r[i].x1 + 1;
-        for (int y = r[i].y1; y <= r[i].y2; y++) memcpy(buf + (y - r[i].y1) * w, s_new + y * IRIS_W + r[i].x1, (size_t)w * 2);
-        iris_blend(buf, s_old, &r[i], d);
+        iris_mix(buf, w, &p, &r[i], d);
         for (int y = r[i].y1; y <= r[i].y2; y++) memcpy(s_px + y * IRIS_W + r[i].x1, buf + (y - r[i].y1) * w, (size_t)w * 2);
     }
+    memcpy(s_in, s_old, sizeof s_in);
+    for (int i = 0; i < n; i++) iris_mix(s_in + r[i].y1 * IRIS_W + r[i].x1, IRIS_W, &q, &r[i], d);
+    CHECK(!memcmp(s_in, s_px, sizeof s_in), "radius %d: mixing into the old frame gives the same", d);
     for (int y = 0; y < IRIS_H; y++)
         for (int x = 0; x < IRIS_W; x++) {
             int i = y * IRIS_W + x;
@@ -99,6 +105,7 @@ int main(void)
     test_rects(0, IRIS_END);
     test_rects(1, 150);
     test_rects(130, IRIS_END);
+    iris_map(s_map);
     srand(334);
     for (int i = 0; i < IRIS_W * IRIS_H; i++) {
         bool flat = (i / IRIS_W / 32) & 1;

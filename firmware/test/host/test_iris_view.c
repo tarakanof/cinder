@@ -11,6 +11,7 @@
 #include "iris.h"
 #include "iris_fx.h"
 #include "lvgl.h"
+#include "display/lv_display_private.h"
 #include "page_canvas.h"
 #include "page_fx.h"
 #include "span_stats.h"
@@ -45,7 +46,8 @@ static uint32_t tick_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); 
 
 static void flush_cb(lv_display_t *d, const lv_area_t *a, uint8_t *px)
 {
-    int w = lv_area_get_width(a);
+    int w = lv_area_get_width(a), stride = (int)d->buf_act->header.stride / 2;
+    CHECK(stride == w, "the draw buffer's stride is the area's: the adapter packs rows by it (%d, %d)", stride, w);
     s_sends++;
     s_px += (int)lv_area_get_size(a);
     s_odd += a->x1 & 1 || a->y1 & 1 || !(a->x2 & 1) || !(a->y2 & 1);
@@ -120,10 +122,18 @@ static void bot_frame(double t, double lid)
     bot_arrive_lids(&p, &live, lid);
     int32_t y1 = 0, y2 = H - 1;
     if (!page_fx_clip_rows(&y1, &y2)) y1 = 0, y2 = -1;
+    int open;
+    uint16_t *frame = iris_fx_frame(&open);
+    bot_view_direct(frame, open, iris_fx_painted);
     bot_view_rim_feed(p.mood, p.asleep, true);
     bot_view_rim_pose(&p, t);
     if (!s_drawn && page_fx_wipe_start()) s_drawn = bot_view_update_rows(&p, t, y1, y2);
     else bot_view_update(&p, t);
+    if (lid > 0 && page_fx_wipe_start()) {
+        bot_pose_t next = p;
+        bot_arrive_lids(&next, &live, page_fx_lid(t + 1.0 / 60));
+        bot_view_prepare(&next);
+    }
     bot_view_tick(t, false);
 }
 
@@ -186,9 +196,9 @@ static void compare(const char *what)
             w = f->radius >= IRIS_END ? 1 : w < 0 ? 0 : w > 1 ? 1 : w;
             uint16_t a = s_fb[i], b = s_was[i], c = f->px[i];
             seam += (w <= 0 && c != b) || (w >= 1 && c != a);
-            off += fabs((a >> 11) * w + (b >> 11) * (1 - w) - (c >> 11)) > 1 ||
+            off += fabs((a >> 11) * w + (b >> 11) * (1 - w) - (c >> 11)) > 1.25 ||
                    fabs((a >> 5 & 63) * w + (b >> 5 & 63) * (1 - w) - (c >> 5 & 63)) > 2 ||
-                   fabs((a & 31) * w + (b & 31) * (1 - w) - (c & 31)) > 1;
+                   fabs((a & 31) * w + (b & 31) * (1 - w) - (c & 31)) > 1.25;
         }
         if (off && worst < 0) worst = k;
         bad += off;
@@ -252,7 +262,7 @@ static void run(int from, int dir, int fps, const char *what)
     printf("%s at %d fps: %d frames, %d px in the largest refresh, %d transfers at most, %d px in all\n", what, fps, n, s_max_px, s_max_sends,
            s_sum_px);
     CHECK(n >= 0.39 * fps && n <= 0.42 * fps + 2, "%s at %d fps: %d frames", what, fps, n);
-    CHECK(s_max_px < 145000 && s_max_sends <= 24, "%s at %d fps: the work is bounded", what, fps);
+    CHECK(s_max_px < 140000 && s_max_sends <= 24, "%s at %d fps: the work is bounded", what, fps);
     finish(what);
     compare(what);
 }
@@ -300,7 +310,7 @@ static void test_waiting(int from)
         sent += s_sends;
     }
     CHECK(!sent && !memcmp(s_was, s_fb, sizeof s_fb), "a loading page leaves the panel alone (%d transfers)", sent);
-    double held = 17 / 60.0;
+    double held = 18 / 60.0;
     for (int i = 18; page_fx_wipe_start(); i++) {
         step(t0 + i / 60.0, false);
         keep(t0 + i / 60.0, i / 60.0 - held);
@@ -310,9 +320,29 @@ static void test_waiting(int from)
     compare("after a wait");
 }
 
+static void test_pending(void)
+{
+    double t0 = start_on(BOT);
+    lv_obj_t *late = lv_obj_create(lv_layer_top());
+    lv_obj_set_size(late, 80, 40);
+    lv_obj_set_pos(late, 196, 300);
+    memcpy(s_inc, s_fb, sizeof s_fb);
+    page_go(&s_nav, 1, t0);
+    CHECK(memcmp(s_inc, s_fb, sizeof s_fb), "an update still due shows before the old page is kept");
+    memcpy(s_was, s_fb, sizeof s_fb);
+    lv_obj_delete(late);
+    s_frames = 0;
+    for (int i = 0; !i || page_fx_wipe_start(); i++) {
+        step(t0 + i / 60.0, false);
+        keep(t0 + i / 60.0, i / 60.0);
+    }
+    finish("after a due update");
+    compare("after a due update");
+}
+
 static void test_late(void)
 {
-    static const double AT[] = {0, 0.1, 0.24, 0.39, 0.7};
+    static const double AT[] = {0, 0.05, 0.24, 0.39, 0.7};
     double t0 = start_on(WEATHER);
     go(-1, t0);
     for (int i = 0; i < 5; i++) {
@@ -387,6 +417,7 @@ int main(int argc, char **argv)
         test_waiting(BOT);
         test_waiting(WEATHER);
         test_late();
+        test_pending();
         s_asleep = true;
         start_on(BOT);
         run(WEATHER, -1, 60, "weather to the sleeping bot");

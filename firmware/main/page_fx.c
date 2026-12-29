@@ -8,6 +8,7 @@
 
 #define SCREEN_W 472
 #define FIRST_ROWS 24
+#define OPENING_S 0.06
 #define STEP_ROWS (60 - TS_WIPE_BAND_PX)
 #define DOT_PX 8
 #define DOT_PITCH 16
@@ -17,7 +18,7 @@ static int s_active_dot, s_dirty_dots;
 static int s_wipe_dir, s_wipe_edge = -TS_WIPE_BAND_PX;
 static EXT_RAM_BSS_ATTR double s_wipe_t0, s_dots_until;
 static EXT_RAM_BSS_ATTR double s_reveal_t0, s_step_at;
-static bool s_kept, s_iris;
+static bool s_kept, s_iris, s_held, s_opened;
 static int s_radius;
 
 static void wipe_rect(lv_layer_t *layer, const lv_draw_rect_dsc_t *d, int a, int b)
@@ -70,7 +71,7 @@ void wipe_start(int dir, double t)
     s_wipe_dir = dir;
     s_step_at = s_reveal_t0 = s_wipe_t0 = t;
     s_iris = s_kept;
-    s_kept = false;
+    s_kept = s_held = s_opened = false;
     s_radius = 0;
     if (s_iris) {
         s_wipe_edge = TS_H;
@@ -150,9 +151,10 @@ bool page_fx_finishing(double t)
 
 int page_fx_resume_budget_ms(double t)
 {
-    double left = (s_step_at - t) * 1000 + 14;
+    double left = (s_step_at - t) * 1000 + (s_iris ? 22 : 14);
+    int most = s_iris ? 12 : 9;
     if (left <= 0 || s_wipe_dir) return 0;
-    return left >= 9 ? 9 : (int)(left + 0.5);
+    return left >= most ? most : (int)(left + 0.5);
 }
 
 int page_fx_bot_period_ms(int normal)
@@ -198,11 +200,22 @@ uint32_t page_fx_clip_areas(lv_area_t *areas, uint8_t *joined, uint32_t count, u
 static void iris_frame(double t, bool loading)
 {
     if (loading && !s_radius && t - s_wipe_t0 < 0.6) {
-        if (s_dots_until > 0) s_dots_until += t - s_reveal_t0;
         s_reveal_t0 = t;
+        s_held = true;
         return;
     }
-    if (t <= s_step_at) return;
+    if (s_held) {
+        s_held = false;
+        s_reveal_t0 = t;
+        if (s_dots_until > 0) s_dots_until += t - s_wipe_t0;
+    } else if (!s_opened && t - s_reveal_t0 > OPENING_S) {
+        s_reveal_t0 = t - OPENING_S;
+    }
+    if (t > s_wipe_t0) s_opened = true;
+    if (t <= s_step_at) {
+        iris_fx_set(0);
+        return;
+    }
     s_step_at = t;
     s_radius = iris_radius(t - s_reveal_t0);
     iris_fx_set(s_radius);
