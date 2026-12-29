@@ -4,6 +4,7 @@
 
 #include "config_store.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "nvs.h"
 #include "nvs_flash.h"
 
@@ -22,6 +23,16 @@ typedef struct {
 static entry_t E[MAX_ENTRIES];
 static bool ns_exists;
 static int writes, commits;
+static int64_t s_now;
+static int open_fails, read_fails, set_fails, commit_fails, tries;
+
+int64_t esp_timer_get_time(void) { return s_now; }
+
+static bool failing(int *n)
+{
+    if (*n > 0) return (*n)--, true;
+    return false;
+}
 
 const char *esp_err_to_name(esp_err_t err) { return err == ESP_ERR_INVALID_STATE ? "ESP_ERR_INVALID_STATE" : err == ESP_OK ? "ESP_OK" : "ESP_FAIL"; }
 void esp_log_host(esp_log_level_t level, const char *tag, const char *fmt, ...)
@@ -71,6 +82,9 @@ static esp_err_t get(const char *key, ntype_t type, void *out, size_t *len)
 esp_err_t nvs_open(const char *ns, nvs_open_mode_t mode, nvs_handle_t *h)
 {
     if (strcmp(ns, CFG_NAMESPACE) != 0) return ESP_FAIL;
+    if (mode == NVS_READWRITE) tries++;
+    if (mode == NVS_READWRITE && failing(&open_fails)) return ESP_FAIL;
+    if (mode == NVS_READONLY && failing(&read_fails)) return ESP_FAIL;
     if (mode == NVS_READONLY && !ns_exists) return ESP_ERR_NVS_NOT_FOUND;
     if (mode == NVS_READWRITE) ns_exists = true;
     *h = mode;
@@ -81,6 +95,7 @@ void nvs_close(nvs_handle_t h) { (void)h; }
 esp_err_t nvs_commit(nvs_handle_t h)
 {
     (void)h;
+    if (failing(&commit_fails)) return ESP_FAIL;
     commits++;
     return ESP_OK;
 }
@@ -132,6 +147,7 @@ esp_err_t nvs_get_u8(nvs_handle_t h, const char *key, uint8_t *out)
 esp_err_t nvs_set_u8(nvs_handle_t h, const char *key, uint8_t v)
 {
     (void)h;
+    if (failing(&set_fails)) return ESP_FAIL;
     return put(key, T_U8, &v, 1);
 }
 esp_err_t nvs_get_u32(nvs_handle_t h, const char *key, uint32_t *out)
@@ -227,10 +243,75 @@ static void test_bot_style(void)
     find("bot_style")->type = T_U8;
 }
 
+static void flush_for(int s)
+{
+    for (int i = 0; i < s * 10; i++) {
+        s_now += 100000;
+        config_store_flush_bot_style();
+    }
+}
+
+static void test_bot_style_retry(void)
+{
+    static int *const FAIL[] = {&open_fails, &set_fails, &commit_fails};
+    static const char *const WHAT[] = {"open", "set", "commit"};
+    for (int k = 0; k < 3; k++) {
+        int face = 1 + k % 2;
+        *FAIL[k] = 1;
+        config_store_want_bot_style(face);
+        tries = 0;
+        int cm = commits;
+        flush_for(5);
+        CHECK(tries == 1 && commits == cm, "a failed %s is not retried at once (%d tries)", WHAT[k], tries);
+        flush_for(60);
+        CHECK(tries == 2 && commits == cm + 1 && config_store_bot_style() == face, "a failed %s is made good (%d tries, face %d)", WHAT[k], tries,
+              config_store_bot_style());
+    }
+    CHECK(config_store_bot_style() == 1, "face %d", config_store_bot_style());
+
+    read_fails = 1;
+    config_store_want_bot_style(0);
+    flush_for(60);
+    CHECK(!read_fails && config_store_bot_style() == 0, "an unreadable face does not pass for a stored Classic (%d)", config_store_bot_style());
+
+    open_fails = 1000;
+    config_store_want_bot_style(1);
+    tries = 0;
+    flush_for(3600);
+    CHECK(tries > 2 && tries <= 8, "a store that keeps failing is tried a few times an hour (%d)", tries);
+    open_fails = 0;
+    flush_for(3600);
+    CHECK(config_store_bot_style() == 0, "a choice given up is not written later");
+    config_store_want_bot_style(1);
+    flush_for(1);
+    CHECK(config_store_bot_style() == 1, "the same face chosen again is saved at once");
+
+    open_fails = 1;
+    config_store_want_bot_style(2);
+    flush_for(1);
+    config_store_want_bot_style(0);
+    int w = writes;
+    flush_for(1);
+    CHECK(config_store_bot_style() == 0 && writes == w + 1, "a newer choice does not wait for the failed one (%d)", config_store_bot_style());
+    flush_for(3600);
+    CHECK(config_store_bot_style() == 0 && writes == w + 1, "and the failed one never overwrites it");
+
+    open_fails = 1;
+    config_store_want_bot_style(2);
+    flush_for(1);
+    config_store_want_bot_style(0);
+    w = writes;
+    flush_for(3600);
+    CHECK(config_store_bot_style() == 0 && writes == w, "back to the stored face: nothing to write");
+
+    open_fails = 1;
+    config_store_want_bot_style(2);
+    flush_for(1);
+}
+
 static void test_erase(void)
 {
-    config_store_want_bot_style(1);
-    CHECK(config_store_erase() == ESP_OK, "erase");
+    CHECK(config_store_erase() == ESP_OK, "erase with a failed face waiting for its retry");
     cfg_t c;
     config_store_get(&c);
     CHECK(!c.name[0] && !c.dev_tok[0] && !c.dev_id[0] && !c.wifi_ssid[0] && !c.wifi_pass[0] && !c.ember_url[0],
@@ -249,8 +330,11 @@ static void test_erase(void)
     CHECK(config_store_settings_version() != 10, "the refused settings are not published (v%u)", (unsigned)config_store_settings_version());
     config_store_set_wifi_channel(11);
     CHECK(config_store_wifi_channel() == 0, "set_wifi_channel writes nothing after the erase (%d)", config_store_wifi_channel());
-    config_store_flush_bot_style();
+    flush_for(3600);
     CHECK(config_store_bot_style() == 0, "a face wanted before the erase is not written after it");
+    config_store_want_bot_style(1);
+    flush_for(3600);
+    CHECK(config_store_bot_style() == 0, "nor one wanted after it");
     CHECK(config_store_clear_settings() == ESP_ERR_INVALID_STATE, "clear_settings is refused after the erase");
     CHECK(writes == w && commits == cm && entries() == 0, "no NVS write or commit after the erase (%d writes, %d commits, %d entries)",
           writes - w, commits - cm, entries());
@@ -263,6 +347,7 @@ int main(void)
     config_store_init();
     test_edit();
     test_bot_style();
+    test_bot_style_retry();
     test_erase();
     if (failures) {
         printf("config_store: %d failure(s)\n", failures);

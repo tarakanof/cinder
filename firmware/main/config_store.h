@@ -47,7 +47,8 @@ void config_store_set_wifi_channel(int channel);
 int config_store_bot_style(void);
 /* Any task: the face config_store_flush_bot_style stores next. Only the last one counts. */
 void config_store_want_bot_style(int style);
-/* Writes a wanted face, if any; a task with an internal stack, as every NVS writer here. */
+/* Writes a wanted face, if any; one task only, with an internal stack, as every NVS writer here. Call it often: a failed write is
+   tried again after 10 s, then at doubling waits, six times in all, unless a newer face is wanted or the store was erased. */
 void config_store_flush_bot_style(void);
 
 esp_err_t config_store_clear_settings(void);
