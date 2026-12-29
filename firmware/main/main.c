@@ -14,6 +14,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "lvgl.h"
+#include "display/lv_display_private.h"
 #include "cJSON.h"
 
 #include "app_mods.h"
@@ -49,6 +50,8 @@
 #include "page_canvas.h"
 #include "page_frame.h"
 #include "page_fx.h"
+#include "timing.h"
+#include "touch_swipe.h"
 #include "page_ops.h"
 #include "pages.h"
 #include "provision_usb.h"
@@ -262,9 +265,44 @@ static void bot_shift_root(void)
     join_view_shift(dx, dy);
 }
 
+static void clip_wipe(lv_event_t *e)
+{
+    lv_display_t *d = lv_event_get_current_target(e);
+    d->inv_p = page_fx_clip_areas(d->inv_areas, d->inv_area_joined, d->inv_p, LV_INV_BUF_SIZE);
+}
+
+typedef enum { REFRESH_AUTO, REFRESH_NOW, REFRESH_GLINT, REFRESH_RESUME } refresh_plan_t;
+static refresh_plan_t s_refresh;
+static bool s_refresh_pending;
+static unsigned s_resume_ticks;
+
+static void restore_refresh_period(lv_event_t *e)
+{
+    if (!s_refresh_pending) return;
+    lv_timer_set_period(lv_display_get_refr_timer(lv_event_get_current_target(e)), LV_DEF_REFR_PERIOD);
+    s_refresh_pending = false;
+}
+
+static void schedule_refresh(lv_display_t *disp, double t, refresh_plan_t plan)
+{
+    if (plan == REFRESH_AUTO) return;
+    lv_timer_t *timer = lv_display_get_refr_timer(disp);
+    int budget = plan == REFRESH_GLINT ? 9 : 0;
+    if (plan == REFRESH_RESUME) budget = page_fx_resume_budget_ms(t);
+    int delay = budget - (int)lround((now_s() - t) * 1000);
+    if (delay <= 0 || s_refresh_pending) {
+        lv_timer_ready(timer);
+        return;
+    }
+    s_refresh_pending = true;
+    lv_timer_set_period(timer, delay);
+    lv_timer_reset(timer);
+}
+
 void page_bot_frame(const page_frame_t *f)
 {
     double t = f->t;
+    int64_t bind = page_fx_wipe_start() ? timing_now() : 0;
     bot_under_usage(usage_view_frame(t));
     if (s_usage_on) return;
     if (wx_shift_tick(&s_bot_shift, &WX_SHIFT_ORBIT, f->dt)) bot_shift_root();
@@ -276,32 +314,66 @@ void page_bot_frame(const page_frame_t *f)
     else if (s_bot_shown) bot_wait_restart(&s_bot, t, false);
     s_bot_shown = false;
     s_wait_host = host;
-    bot_view_set_host(&host);
+    bool revealing = (bind && page_fx_wipe_start() != t) || page_fx_finishing(t);
+    bool hold_label = revealing && p->mood == BOT_WORKING &&
+                      s_last_pose.mood == BOT_WORKING && !chase->chasing;
+    if (!hold_label) bot_view_set_host(&host);
     bot_view_set_offline(join_glyph_shown(f->offline, s_join_shown));
     char age[24] = "";
     if (join_glyph_shown(f->offline, s_join_shown) && s_join_shown == JOIN_NONE) ember_client_age_text(age, sizeof age);
     bot_view_set_age(age);
     bool pose = !s_drawn || !bot_pose_same(p, &s_last_pose, bot_view_radius_px());
+    if (pose && revealing && p->face == s_last_pose.face && p->mood == s_last_pose.mood &&
+        p->eyes == s_last_pose.eyes && p->asleep == s_last_pose.asleep && p->lap == s_last_pose.lap &&
+        !p->hide && !s_last_pose.hide && !p->hop_dy && !s_last_pose.hop_dy && !chase->chasing) {
+        if (s_drawn) pose = false;
+        else p = &s_last_pose;
+    }
     if (pose && s_drawn && chase->chasing && p->face == s_last_pose.face && t - s_pose_drawn_at < 0.75 / chase_ctl_fps())
         pose = false;
     bot_view_chase(chase->chasing || moment_view_busy() || music_view_busy(), chase->chasing && chase->label_opa > 0);
+    bool opening = !s_drawn && page_fx_wipe_start() == t;
+    int64_t start = bind ? timing_now() : 0;
+    if (bind) timing_add(opening ? SPAN_BOT_BIND : SPAN_MID_BIND, start - bind);
+    if (opening) timing_add(SPAN_BOT_SETUP, start - (int64_t)(t * 1e6));
     if (pose) s_pose_drawn_at = t;
     if (pose) {
-        bot_view_update(p, t);
+        int32_t y1 = 0, y2 = TS_H - 1;
+        if (!s_drawn && page_fx_wipe_start() && page_fx_clip_rows(&y1, &y2))
+            s_drawn = bot_view_update_rows(p, t, y1, y2);
+        else {
+            bot_view_update(p, t);
+            s_drawn = true;
+        }
         s_last_pose = *p;
-        s_drawn = true;
         atomic_fetch_add(&s_frames, 1);
         stats_note_frame_kind(1);
     }
     bot_view_set_hint(usage_view_hint());
-    if (bot_view_tick(t, pose && !chase->chasing)) stats_note_frame_kind(2);
+    int64_t tick = bind ? timing_now() : 0;
+    bool changed = bot_view_tick(t, page_fx_wipe_start() && !chase->chasing);
+    if (bind) {
+        timing_add(opening ? SPAN_BOT_POSE : SPAN_MID_POSE, tick - start);
+        timing_add(opening ? SPAN_BOT_TICK : SPAN_MID_TICK, timing_now() - tick);
+    }
+    if (changed) stats_note_frame_kind(2);
+    if (changed && p->mood == BOT_WORKING) s_refresh = pose ? REFRESH_NOW : REFRESH_GLINT;
+    if (s_resume_ticks && (pose || changed)) {
+        s_refresh = pose ? REFRESH_NOW : REFRESH_RESUME;
+        s_resume_ticks = 0;
+    }
+    int64_t fx = bind && !opening ? timing_now() : 0;
     bot_view_label_fx(chase->label_opa, chase->shift_x, chase->shift_y);
     music_view_frame(t);
     moment_view_frame(t);
+    if (fx) timing_add(SPAN_MID_FX, timing_now() - fx);
 }
 
-static __attribute__((noinline)) void page_tick(double t, double dt)
+static __attribute__((noinline)) int page_tick(double t, double dt)
 {
+    bool opening = page_fx_wipe_start() == t;
+    int64_t stage = page_fx_wipe_start() ? timing_now() : 0;
+    if (stage && !opening) timing_add(SPAN_MID_START, stage - (int64_t)(t * 1e6));
     const page_desc_t *pg = pages_current(&s_nav);
     page_input_t in;
     long long held = input_route_take(&in);
@@ -316,6 +388,11 @@ static __attribute__((noinline)) void page_tick(double t, double dt)
     temp_face_update(have_wx ? &wx : NULL, offline, dt);
     ember_client_shown(shown_page(pg->id, usage_view_open()), temp_face_resolved());
 
+    if (stage) {
+        int64_t now = timing_now();
+        timing_add(opening ? SPAN_POLL : SPAN_MID_POLL, now - stage);
+        stage = now;
+    }
     ember_demo_status_t ds;
     ember_client_demo_status(&ds);
     bool calm = demo_calm(ds.playing, ds.view_on, ds.quiet, ember_client_quiet(), s_ks_lv->quiet_calm);
@@ -324,6 +401,11 @@ static __attribute__((noinline)) void page_tick(double t, double dt)
     pages_dispatch(&s_nav, in, t);
     bool real = scene_real(ds.view_on);
     if (print_jump_ctl_frame(t, real && !offline)) pg = pages_current(&s_nav);
+    if (stage) {
+        int64_t now = timing_now();
+        timing_add(opening ? SPAN_DISPATCH : SPAN_MID_INPUT, now - stage);
+        stage = now;
+    }
     bool bot_page = pg->frame == page_bot_frame && !usage_view_open();
     bot_mood_t em;
     bot_wait_scene(&s_bot, scene_on() ? scene_n() : 0, t);
@@ -338,6 +420,11 @@ static __attribute__((noinline)) void page_tick(double t, double dt)
     if (!scene_on() || scene_act_kind() == DEMO_ACT_NONE)
         moments_print_tick(t, calm, bot_page, real && !offline, scene_on());
 
+    if (stage) {
+        int64_t now = timing_now();
+        timing_add(opening ? SPAN_MOMENTS : SPAN_MID_MOMENTS, now - stage);
+        stage = now;
+    }
     float gdeg;
     bool glint = (pg->flags & PAGE_GLINT) && !usage_view_open() && bot_view_glint_deg(t, &gdeg);
     chase_ctl_in_t ci = {.t = t, .glint = glint, .calm = calm, .scene = scene_on(), .scene_req = scene_chase_take(), .eyes = s_last_pose.eyes};
@@ -351,7 +438,13 @@ static __attribute__((noinline)) void page_tick(double t, double dt)
     f.pose.eye_dy -= music_view_eye_px(t) / bot_view_radius_px();
     f.pose.orbit = chase->chasing ? chase->orbit : 0;
     atomic_store(&s_cur_mood, f.pose.mood);
+    if (stage) {
+        int64_t now = timing_now();
+        timing_add(opening ? SPAN_POSE_CALC : SPAN_MID_CALC, now - stage);
+        stage = now;
+    }
     pages_frame(&s_nav, &f);
+    return glint ? bot_view_glint_delay_ms(t) : 16;
 }
 
 static bool idle_frame(lv_display_t *disp)
@@ -405,9 +498,35 @@ static void frame_cb(lv_timer_t *timer)
     if (steps || swipes) print_jump_ctl_input(t);
     if (scene_gate(t, steps || swipes)) steps = swipes = 0;
     if (s_ks_lv->swipe_pages) steps += swipes;
+    int64_t nav = steps ? timing_now() : 0;
     if (steps) page_go(&s_nav, steps, t);
-    page_fx_frame(t);
-    page_tick(t, dt);
+    int64_t fx = steps ? timing_now() : 0;
+    page_fx_frame(t, temp_face_loading());
+    if (steps && page_fx_wipe_start() == t) {
+        timing_add(SPAN_PRE_NAV, nav - (int64_t)(t * 1e6));
+        timing_add(SPAN_NAV, fx - nav);
+        timing_add(SPAN_FX, timing_now() - fx);
+    }
+    s_refresh = REFRESH_AUTO;
+    int period = page_tick(t, dt);
+    if (page_fx_wipe_start()) {
+        period = LV_DEF_REFR_PERIOD;
+        if (pages_current(&s_nav)->frame == page_bot_frame && !usage_view_open())
+            period = page_fx_bot_period_ms(period);
+        s_refresh = REFRESH_NOW;
+    }
+    if (s_resume_ticks || page_fx_finishing(t)) {
+        bool bot = pages_current(&s_nav)->frame == page_bot_frame && !usage_view_open();
+        if (!bot || page_fx_wipe_start()) s_resume_ticks = 0;
+        else if (page_fx_finishing(t)) {
+            s_resume_ticks = s_last_pose.mood == BOT_WORKING ? 3 : 0;
+            if (s_resume_ticks) period = 3;
+        } else if (--s_resume_ticks) period = 5;
+        if (bot) s_refresh = REFRESH_NOW;
+    }
+    stats_frame_prepared(t, page_fx_wipe_start() || page_fx_finishing(t));
+    schedule_refresh(lv_timer_get_user_data(timer), t, s_refresh);
+    lv_timer_set_period(timer, period);
 }
 
 static void setup_view_create(lv_obj_t *scr)
@@ -540,8 +659,14 @@ void app_main(void)
     scene_init(&(scene_ctx_t){.bot = &s_bot, .nav = &s_nav});
     print_jump_ctl_init(&(print_jump_ctx_t){.nav = &s_nav, .nav_gen = &s_settings_gen});
     lv_timer_create(frame_cb, 16, handles.disp);
+    lv_display_add_event_cb(handles.disp, clip_wipe, LV_EVENT_RENDER_START, NULL);
+    lv_display_add_event_cb(handles.disp, restore_refresh_period, LV_EVENT_REFR_START, NULL);
     lv_display_add_event_cb(handles.disp, stats_refr_cb, LV_EVENT_REFR_START, NULL);
     lv_display_add_event_cb(handles.disp, stats_refr_cb, LV_EVENT_RENDER_START, NULL);
+    lv_display_add_event_cb(handles.disp, stats_refr_cb, LV_EVENT_FLUSH_WAIT_START, NULL);
+    lv_display_add_event_cb(handles.disp, stats_refr_cb, LV_EVENT_FLUSH_WAIT_FINISH, NULL);
+    lv_display_add_event_cb(handles.disp, stats_refr_cb, LV_EVENT_FLUSH_START, NULL);
+    lv_display_add_event_cb(handles.disp, stats_refr_cb, LV_EVENT_FLUSH_FINISH, NULL);
     lv_display_add_event_cb(handles.disp, stats_refr_cb, LV_EVENT_REFR_READY, NULL);
     bsp_knob_15_md50et_unlock();
 

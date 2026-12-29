@@ -26,6 +26,10 @@ void ring_glint_span_box(const ring_glint_t *g, float end_deg, float span_deg, r
 
 void ring_glint_raster(const ring_glint_t *g, float head_deg, const ring_glint_box_t *b, uint8_t *alpha);
 
+/* Returns packed bytes, or zero if the row offsets cannot fit. Pass NULL to size the output. */
+int ring_glint_pack(const ring_glint_box_t *b, const uint8_t *alpha, uint8_t *packed);
+void ring_glint_unpack(const ring_glint_box_t *b, const uint8_t *packed, uint8_t *alpha);
+
 uint32_t ring_glint_color(uint32_t rgb, float mix);
 
 #ifdef __cplusplus

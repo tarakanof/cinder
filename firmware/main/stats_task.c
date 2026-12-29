@@ -5,7 +5,9 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 
+#include "bot_view.h"
 #include "chase_ctl.h"
 #include "diag.h"
 #include "diag_refr.h"
@@ -23,6 +25,8 @@
 #include "ota_client.h"
 #include "ota_face.h"
 #include "refr_stats.h"
+#include "page_fx.h"
+#include "timing.h"
 
 static const char *TAG = "cinder";
 
@@ -37,6 +41,36 @@ static int64_t s_refr_start_us;
 static int s_refr_count;
 static int64_t s_refr_total_us, s_refr_max_us;
 static int s_frame_kind;
+typedef struct {
+    unsigned frames, gaps, over_33, max_us, hist[65];
+} glint_stats_t;
+
+static glint_stats_t s_glint_stats;
+static int64_t s_last_glint;
+
+static void glint_ready(int64_t now)
+{
+    glint_stats_t *g = &s_glint_stats;
+    g->frames++;
+    int64_t us = now - s_last_glint;
+    if (s_last_glint && us < 500000) {
+        g->gaps++;
+        unsigned ms = (us + 999) / 1000;
+        g->hist[ms < 64 ? ms : 64]++;
+        if (us > 33333) g->over_33++;
+        if (us > g->max_us) g->max_us = us;
+    }
+    s_last_glint = now;
+}
+
+static void log_glint(const glint_stats_t *g, double win)
+{
+    if (!g->frames) return;
+    unsigned p95 = 0, sum = g->hist[0];
+    while (p95 < 64 && sum * 100 < g->gaps * 95) sum += g->hist[++p95];
+    ESP_LOGI(TAG, "glint refresh: %u steps, %.1f/s, %u gaps, p95 %u%s ms, max %.1f ms, %u over 33.3 ms",
+             g->frames, g->frames / win, g->gaps, p95, p95 == 64 ? "+" : "", g->max_us / 1000.0, g->over_33);
+}
 static refr_stats_t s_refr;
 static portMUX_TYPE s_refr_mux = portMUX_INITIALIZER_UNLOCKED;
 static EXT_RAM_BSS_ATTR refr_area_t s_refr_areas[LV_INV_BUF_SIZE];
@@ -50,12 +84,36 @@ void stats_refr_init(void)
     diag_attach_refr(&s_refr, &s_refr_mux);
 }
 
+static int64_t s_wipe_frame_us, s_wipe_prepared_us;
+
+static int64_t s_last_ready;
+
+void stats_frame_prepared(double frame_s, bool wiping)
+{
+    if (!wiping && !s_last_ready) return;
+    s_wipe_frame_us = (int64_t)(frame_s * 1e6);
+    s_wipe_prepared_us = esp_timer_get_time();
+}
+
 void stats_refr_cb(lv_event_t *e)
 {
     int64_t now = esp_timer_get_time();
     lv_display_t *disp = lv_event_get_current_target(e);
     lv_event_code_t code = lv_event_get_code(e);
+    static int64_t io_at, io_us, prev_ready;
+    static int flushes;
+    if (code == LV_EVENT_FLUSH_WAIT_START || code == LV_EVENT_FLUSH_START) {
+        io_at = now;
+        if (code == LV_EVENT_FLUSH_START) flushes++;
+        return;
+    }
+    if (code == LV_EVENT_FLUSH_WAIT_FINISH || code == LV_EVENT_FLUSH_FINISH) {
+        io_us += now - io_at;
+        return;
+    }
     if (code == LV_EVENT_REFR_START) {
+        io_us = 0;
+        flushes = 0;
         s_refr_start_us = now;
         refr_stats_begin(&s_refr, s_frame_kind);
         s_frame_kind = 0;
@@ -70,8 +128,78 @@ void stats_refr_cb(lv_event_t *e)
         return;
     }
     int64_t d = now - s_refr_start_us;
+    static double last_wipe;
+    static int strip;
+    static int64_t prev_frame, next_ready;
+    double wipe = page_fx_wipe_start();
+    if (s_refr.cur_px >= 140000) timing_add(SPAN_LARGE, d);
+    if (s_refr.cur_px >= 200000) timing_add(SPAN_FULL, d);
+    if (wipe && s_refr.cur_px) {
+        s_last_ready = next_ready = 0;
+        if (wipe != last_wipe) {
+            timing_add(SPAN_SWITCH, now - (int64_t)(wipe * 1e6));
+            timing_add(SPAN_FIRST_DRAW, d);
+            strip = 0;
+            prev_frame = s_wipe_frame_us;
+            prev_ready = 0;
+        } else {
+            timing_add(SPAN_WIPE, d);
+            if (strip < SPAN_STRIP_PREP - SPAN_STRIP_GAP) {
+                if (prev_ready) timing_add(SPAN_STRIP_GAP + strip, now - prev_ready);
+                timing_add(SPAN_STRIP_DRAW + strip, d);
+                if (s_wipe_prepared_us) {
+                    timing_add(SPAN_STRIP_PREP + strip, s_wipe_prepared_us - s_wipe_frame_us);
+                    if (prev_frame) timing_add(SPAN_STRIP_FRAME + strip, s_wipe_frame_us - prev_frame);
+                }
+                strip++;
+            }
+            prev_frame = s_wipe_prepared_us ? s_wipe_frame_us : 0;
+            if (s_wipe_prepared_us) {
+                timing_add(SPAN_WIPE_PREP, s_wipe_prepared_us - s_wipe_frame_us);
+                timing_add(SPAN_WIPE_WAIT, s_refr_start_us - s_wipe_prepared_us);
+            }
+            timing_add(flushes > 1 ? SPAN_WIPE_MULTI : SPAN_WIPE_ONE, d);
+            timing_add(SPAN_WIPE_IO, io_us);
+            timing_add(SPAN_WIPE_CPU, d - io_us);
+            if (prev_ready) timing_add(SPAN_WIPE_GAP, now - prev_ready);
+            prev_ready = now;
+        }
+        last_wipe = wipe;
+    } else if (!wipe && last_wipe && s_refr.cur_px) {
+        timing_add(SPAN_WIPE_LAST, d);
+        if (s_wipe_prepared_us) {
+            timing_add(SPAN_LAST_PREP, s_wipe_prepared_us - s_wipe_frame_us);
+            timing_add(SPAN_LAST_WAIT, s_refr_start_us - s_wipe_prepared_us);
+        }
+        timing_add(SPAN_LAST_IO, io_us);
+        timing_add(s_refr.cur & 1 ? SPAN_LAST_POSE : SPAN_LAST_PLAIN, d);
+        timing_add(flushes > 1 ? SPAN_LAST_MULTI : SPAN_LAST_ONE, d);
+        if (prev_ready) timing_add(SPAN_LAST_GAP, now - prev_ready);
+        s_last_ready = now;
+        timing_add(SPAN_REVEAL, now - (int64_t)(last_wipe * 1e6));
+        last_wipe = 0;
+    } else if (s_last_ready && s_refr.cur_px) {
+        if (s_wipe_prepared_us && s_wipe_frame_us >= s_last_ready) {
+            timing_add(SPAN_NEXT_IDLE, s_wipe_frame_us - s_last_ready);
+            timing_add(SPAN_NEXT_PREP, s_wipe_prepared_us - s_wipe_frame_us);
+            timing_add(SPAN_NEXT_WAIT, s_refr_start_us - s_wipe_prepared_us);
+        }
+        timing_add(s_refr.cur & 1 ? SPAN_NEXT_POSE : SPAN_NEXT_PLAIN, d);
+        timing_add(SPAN_NEXT_DRAW, d);
+        timing_add(SPAN_NEXT_GAP, now - s_last_ready);
+        s_last_ready = 0;
+        next_ready = now;
+    } else if (s_last_ready && s_wipe_prepared_us) {
+        timing_add(SPAN_NEXT_EMPTY, now - s_last_ready);
+    } else if (next_ready && s_refr.cur_px) {
+        timing_add(SPAN_AFTER_GAP, now - next_ready);
+        next_ready = 0;
+    }
+    s_wipe_prepared_us = 0;
+    bool glint = bot_view_take_glint_draw();
     taskENTER_CRITICAL(&s_refr_mux);
     bool drew = refr_stats_end(&s_refr, d);
+    if (drew && glint) glint_ready(now);
     s_refr_count++;
     s_refr_total_us += d;
     if (d > s_refr_max_us) s_refr_max_us = d;
@@ -121,7 +249,10 @@ static void stats_task(void *arg)
         chase_ctl_orbit_reap();
         double t = now_s();
         stats_sample_t app = stats_app_sample();
+        static glint_stats_t glint;
         taskENTER_CRITICAL(&s_refr_mux);
+        glint = s_glint_stats;
+        memset(&s_glint_stats, 0, sizeof s_glint_stats);
         int n = s_refr_count;
         int64_t total = s_refr_total_us, mx = s_refr_max_us;
         s_refr_count = 0;
@@ -150,6 +281,7 @@ static void stats_task(void *arg)
                 ESP_LOGI(TAG, "refresh %s: %d, avg %.1f ms, max %.1f ms, avg %lld px, max %d areas", KIND[i], kc[i].n,
                          kc[i].us / 1000.0 / kc[i].n, kc[i].us_max / 1000.0, kc[i].px / kc[i].n, kc[i].areas_max);
         double win = win_us > 0 ? win_us / 1e6 : 1;
+        log_glint(&glint, win);
         ESP_LOGI(TAG, "invalidated: %lld areas (%.1f/s), %lld px (%.0f px/s) in %d refreshes over %.0f s", kt.areas,
                  kt.areas / win, kt.px, kt.px / win, kt.n, win);
         ESP_LOGI(TAG, "net: %" PRIu32 " req (%" PRIu32 " x 304), %" PRIu32 " B in, %" PRIu32 " failed, %" PRIu32

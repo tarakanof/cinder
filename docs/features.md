@@ -650,14 +650,14 @@ Measured on the live knob (Ember v0.40.0, long-poll, bot page, home AP on channe
   - On Now Playing the dimmed face wakes on press again (a counter bumped on `PRESSED`, read only on that page), so a drag, a diagonal or a long hold wakes it at once. A wake never pushes.
   - On Now Playing the touch is always classified on release, even with `swipe_pages` off (since #185: a tap there carries a zone, and a horizontal swipe skips tracks); a vertical swipe then still changes no page.
 - **Transition**: a 180 ms soft wipe on the top layer for every page change (swipe, push and turn, dev tool). The redraw rows and the mirror for "previous" are pure (`ts_wipe_span`, `ts_wipe_rows`), host-tested in both directions with clipping.
-  - The new page shows at once under a black curtain. The curtain's edge has a 32 px band that fades in 2 px rows. It moves up for next and down for previous, with an ease-out.
-  - One full-screen object with a draw callback, no buffer. Each 16 ms frame invalidates only the rows the edge passed plus the band: 11 frames, largest strip 117 rows (55 k px, host). The page switch itself still redraws the full screen once, as before.
+  - The panel retains the outgoing page. The first refresh reveals 24 rows of the new page, including a 16 px fade in 2 px rows. The edge moves up for next and down for previous. Weather can hold this opening strip for up to 600 ms while artwork loads.
+  - A top-layer draw callback clips updates to the revealed rows. Each step advances at most 44 rows plus the fade to fit one 60-row buffer. After 360 ms of reveal time the wipe can catch up in a larger step. See [transition measurements](#transition-pacing-after-artwork-caching-2026-12-29).
   - Rejected: sliding the page roots (`translate_y` invalidates all 472x466 every frame, ~25 ms of DMA each at 80 MHz, so ~5 fps for 200 ms); an opacity fade (a full-screen LVGL layer each frame); a panel brightness fade (the link check reads 0x51 back and the dimmer owns it).
-- **Page dots**: 8 px dots, 16 px pitch, in a column at x 442-450 (r ~210, inside the Pomodoro ring). The current page is white, others grey. Created on a change and deleted 1 s after the last one, so they hold internal heap only for that second. A page-list change from Ember while they show rebuilds them with the new count.
+- **Page dots** sit at x 442–449 on a 16 px pitch. The current page is white and the others are grey. During a wipe, changes redraw the column separately over the curtain so a quick turn or a weather hold still shows the selection. Eight dots add 960 pixels on a change. If the LVGL invalidation array is full, that refresh keeps the original unclipped areas. The dots hide after 1 s and reuse their objects until the page list changes or OTA starts.
 - **Setting** `swipe_pages`: a top-level bool. Absent = on, like Ember's other flags; a non-bool is ignored. The Ember side is Ember#315 (server key plus a toggle in the app's Pages section).
 - **Dev tool**: CINDER1 `{"op":"input","input":"swipe_up|swipe_down","n":1-3}` feeds the same counter as a touch swipe and is ignored with `swipe_pages` off. Shortcut: `input.py swipe_up`.
-- **Cost**: static internal +72 B (`.bss` +56, `.data` +16; the classifier state is in PSRAM; no IRAM change: the INT flag is a 32-bit atomic, since 1-byte atomics pull `__atomic_*_1` helpers into IRAM). Image +2,648 B (1,639,711 → 1,642,359). The wipe object holds ~0.1 KB of internal heap (LVGL objects use malloc, and small allocations land in internal RAM); the dots hold ~0.5 KB for 1 s.
-- **Not measured on hardware**: frame time and CPU during the wipe (the refreshes count as "other" in the 30 s stats log), real tap contact times, the CST820 report rate and whether it pulses INT on a lift, and the thresholds by hand. After a flash, measure with an `input.py swipe_up` loop, diagnostics full, and real swipes.
+- **Original #57 cost**: static internal +72 B (`.bss` +56, `.data` +16; the classifier state is in PSRAM; no IRAM change: the INT flag is a 32-bit atomic, since 1-byte atomics pull `__atomic_*_1` helpers into IRAM). Image +2,648 B (1,639,711 → 1,642,359). The wipe object holds ~0.1 KB of internal heap (LVGL objects use malloc, and small allocations land in internal RAM); the cached dots now retain ~0.5 KB after first use.
+- The [wipe measurements](#page-wipes-and-bot-hops-2026-12-29) cover page changes driven over USB. They do not measure physical tap duration, CST820 report rate, lift interrupts or swipe thresholds by hand.
 
 ## Touch controls on the music page (#185)
 
@@ -2235,3 +2235,271 @@ The bot speaks up about the room's air: "Open a window" when the ENS160's AQI tu
 - **Arena**: each room moment needs 16,233 B of the 98,304 B `WXM_ARENA` (82,071 B left); the biggest kind is still Rain at 81,831 B (16,473 B left), so the arena does not grow.
 - **Size** (local `idf.py size`, IDF 5.5.5, against `main` at 06be182, after the Room page): with the flag off the image grows 1,871,520 → 1,873,792 B (+2,272: the room kinds' sprite, frame and glue are linked in every build and never run without the flag), internal `.bss` +8 B (the `room_air` pointer and the owner flag), PSRAM `.bss` +128 B (the trigger and its moment). With the flag on 1,887,840 → 1,890,192 B (+2,352), the same RAM. No new task, timer or heap: the bake uses the existing `moment` task and arena.
 - **Tests**: `test_room_moment.c` (each trigger, the hysteresis (40 min at 3 then 2, 4-3-4 then 2), the 30 min repeat, a dip to 3, fresh only after a played stale moment, its drop, fresh held at 3 or with no valid reading, warm-up and invalid readings, every mood, the settle, blocked, a queued weather change, the gap, the setting off), `test_moment.c` (the kinds through layout, areas, abort, acting with the real bot in every mood, paint, scripts; every element inside the box on every frame, the full rise included; the air drifting short of the window; `wxm_change_due`), `test_moment_label.c`, `test_room_face.c` (`room_air_now`), `test_scene.c` (the real glue: no weather data, weather moments off, the arena, the stops and aborts, which switch stops a playing room or weather moment, ranking against a weather change, a queued change with no data or inside its 30 min not holding the room, a failed weather start keeping the slot, a rain change tracked with weather moments off, the 5 min gap both ways, every mood, quiet hours, a music moment playing or under 5 min ago, a glint chase, a failed start offered again, the print tick, a NULL `room_air`), `test_eye_view.c` (both moments on the real `bot_view` and `moment_view` against LVGL: the text, window and air on screen, every frame equal to a full redraw, nothing left after; `USAGE_VIEW_SHOTS=<dir> run.sh` writes `room-stale.ppm` and `room-fresh.ppm`).
+
+## Working glint at 60 fps (2026-12-29)
+
+The three-second lap now uses 180 positions. The head advances 2° (6.83 px) per step, down from 8° (27.31 px). A pose change no longer defers the glint. Chase gaze and the done lap use the same finer positions. The existing 16 ms frame timer samples elapsed time, so slow frames can skip positions without stretching a lap. The changed region spans the old tail through the new head while the arcs overlap. Larger jumps invalidate the two arcs separately.
+
+Each cached A8 row holds the starting column, length and alpha bytes through the last nonzero pixel. The LVGL task unpacks the current step into one 14 KiB PSRAM buffer shared by all draw stripes. Cold steps rasterize there first, so a failed cache allocation still draws the step. For the current geometry the 180 packed masks total 377,290 bytes on the host, plus scratch, descriptors and allocator overhead. The previous 45 raw masks took 430,940 bytes before overhead. The host suite compares every unpacked mask byte with the rasterizer and checks two complete laps of incremental redraws against full redraws at a shifted origin.
+
+The 30 s USB log line `glint refresh` counts changed glint positions in the draw callback once per pixel-bearing LVGL refresh. The rate uses the whole window, including time away from the face. Gaps are between LVGL refresh completions. The histogram rounds up to milliseconds and combines 64 ms and above. Gaps of 500 ms or more are excluded as possible pauses. This measures software pacing through LVGL's refresh-ready event. Final DMA completion and panel scanout can occur later.
+
+On the paired knob at 80 MHz (0.9.114, build `e58967e5`, working bot, two consecutive 30 s windows after warm-up), 1,740 and 1,742 distinct glint updates reached refresh-ready, about 58.0/s. Before the change the broader glint category averaged 14.3/s over four windows. Glint-only refreshes averaged 3.7 ms and combined pose and glint averaged 11.7–11.8 ms. The 95th percentile gap was 29 and 28 ms, with 31 gaps over 33.3 ms across the minute and a 50.7 ms maximum. This falls short of even 60 fps pacing. PSRAM free was 1,610 KiB, internal free about 70,000 bytes and largest internal block 31,744 bytes.
+
+A second build (`8d5806bb`) marked LVGL's display refresh timer ready on every change reported by `bot_view_tick`. Under the same conditions it recorded 1,750 and 1,739 updates, p95 gaps of 31 ms in both windows and 31 gaps over 33.3 ms in total. The seven additional updates over a minute came with worse p95 pacing in both samples. Kept the first build and removed the timer change. Both builds peaked at a 50.7 ms gap. The comparison covers ordinary working animation only.
+
+### Working face frame pacing (2026-12-29)
+
+The working glint now uses the chase's merged eye area during ordinary reading too. In the LVGL host test a small gaze movement used two flushes (7,224 pixels) before the change. It now fits one transfer, and the incremental frame matches a full redraw. Sending both eyes together reduces the time between the two updates. A large movement can still span multiple buffers. The blink cover from #127 stays in place.
+
+The frame timer previously sampled a 16.67 ms step every 16 ms. Even with no render cost this repeated 144 positions in 3,600 callbacks. While the glint is active, the next callback aims 2 ms into the next step to tolerate millisecond rounding and scheduler jitter. A 12 ms floor limits catch-up after a late frame. The same host simulation now advances one position each time. Other pages retain the 16 ms period.
+
+Live tests used 30 s USB reports from the paired knob at 80 MHz after warm-up. In each pair the bot was working without a chase. Times are LVGL refresh-ready gaps. The runs have different eye movements.
+
+| Build | Change | Steps per window | p95 ms | Max ms | Gaps above 33.3 ms |
+|---|---|---|---|---|---|
+| `e58967e5` | 60 fps cache | 1740 / 1742 | 29 / 28 | 50.7 / 48.2 | 13 / 18 |
+| `c1ff0d12` | Merge the eyes | 1776 / 1778 | 27 / 27 | 43.0 / 43.5 | 10 / 6 |
+| `adc3d120` | Also align callbacks | 1790 / 1784 | 26 / 25 | 33.3 / 31.4 | 1 / 0 |
+| `ece3d232` | Also pace refresh starts | 1787 / 1790 | 22 / 21 | 26.2 / 28.1 | 0 / 0 |
+
+Kept the last build. Combined eye and glint refreshes take about 10 ms plus eye preparation. Glint-only refreshes take about 3.7 ms. On a working frame with a changed glint, start the combined refresh immediately and schedule the cheaper one for 9 ms after sampling, subtracting time already spent preparing the frame. Restore the display timer's usual period at refresh start. A late or already pending update goes immediately. The tradeoff is up to 9 ms of added scheduling delay on light frames.
+
+The last pair comprises two separate steady windows (ending at uptimes 62 and 392 s, the latter with a demo session). Mood changes and a Wi-Fi outage interrupted the intervening run. Mixed windows showed some full redraws near 48 ms and gaps of up to 209 ms between glint draws, which can include time with the glint off. The 20 ms p95 goal remains unmet. The panel still lacks a usable tear signal or scanline readback (see #42 above). These timings and USB snapshots do not measure visible tearing.
+
+### Page wipes and bot hops (2026-12-29)
+
+The first frame of a page switch used to paint the new page, cover it with black and transfer the whole screen. The wipe now begins with one 60-row strip. The CO5300 retains the previous page ahead of the moving edge. The 32 px soft band and the 180 ms ease-out remain. At LVGL 9.5's `LV_EVENT_RENDER_START`, after layout and area joining and before partial rendering, `clip_wipe` clips each remaining area to the revealed rows on even panel boundaries. The stats callback runs after this step. Every strip the edge crosses gets invalidated even if nothing on the new page changed. This relies on LVGL's private invalidation arrays and event order. Recheck those when updating LVGL.
+
+Weather builds its artwork asynchronously. While the weather root is hidden and has buffers, hold the initial strip for up to 600 ms so the first paint can enter through the same wipe. Input and page changes continue. This keeps the previous image on screen longer when the bake is slow. OTA cancels the wipe. The host page tests cover forward and reverse strips, hidden updates, waiting, timeout and OTA cancellation.
+
+Each pre-rendered outline slot now stores the extent of the stroke, padded for antialiasing and rounded out to even coordinates. Rasterize and display only that rectangle at its original origin plus the hop offset. Keep one contiguous sweep and the existing maximum allocation per slot. In the host LVGL test, a hop shift at (+4, −4) went from 216,216 pixels in eight transfers to 168,064 in six. Takeoff and landing both match a full redraw.
+
+On the paired knob at 80 MHz, each run used three bot pushes 1.3 s apart followed by five bot → weather → bot cycles with 0.8 s between page commands. USB `timing.py --reset` separated the groups. Times are milliseconds. The two thresholds count summed invalidated area, which can include overlaps.
+
+| Build | Hop redraw mean | Switch mean / max | Full redraws during 10 switches | Subsequent wipe mean / max |
+|---|---:|---:|---:|---:|
+| Instrumented baseline `e7554dbf` | 45.7 | 44.9 / 58.2 | 15 | 9.6 / 33.8 |
+| Strip wipe `fc8f5f63` | 40.4 | 23.6 / 37.6 | 5 | 9.4 / 33.7 |
+| Crop and weather hold `4b724b1e`, run 1 | 35.1 | 24.1 / 38.5 | 0 | 26.6 / 91.8 |
+| Same, run 2 | 26.8 | 19.8 / 25.7 | 0 | 17.3 / 37.3 |
+| Same, run 3 | 26.7 | 19.7 / 25.0 | 0 | 17.0 / 38.0 |
+
+`switch` measures the page-change frame timestamp through the first LVGL refresh-ready event with pixels. It includes page preparation but excludes subsequent loading and the rest of the animation. `wipe` measures later active wipe refreshes. `full` counts refreshes of at least 200,000 pixels. Hop means use `full` on the first two builds and `large` (at least 140,000 pixels) on the final build because cropped hops no longer reach the old threshold. The first two builds can also include the later weather paint outside the wipe. No counter measures physical scanout. The final build removes the initial full transfer and the separate weather redraw in these runs, but intermediate weather frames remain variable and the hop still exceeds the 16.67 ms target.
+
+### Weather artwork and first paint (2026-12-29)
+
+The firmware build runs the C weather painters on the host. The generated header contains horizontal runs of identical RGB565 pixels with optional alpha for the temperature backgrounds, sun sprite, individual day and night clouds, umbrella and rain covers. The gauge stores the lookup index of each pixel and fractional coverage at the edges. The knob still computes the color lookup table, weather values, moon phase, precipitation and animated positions. The forecast and days dials retain their own rasterizers. The worker expands rows into the existing buffers and calls its yield hook between rows. No extra scene survives page close.
+
+The host suite renders a gradient gauge, all five cloud bands by day and night (including clear), and a rain scene through both paths. It compares the full buffers byte for byte. The generated assets add 413,632 bytes to the instrumented app, leaving 1,904,464 bytes in a 4 MiB OTA slot.
+
+On the paired knob at 80 MHz, reset USB timing before the first page command and after each 1.1 s dwell. Each batch used five bot → weather → bot cycles. The table includes only the weather entries. `wx_bake` measures the worker including yields. `wx_ready` starts when opening the page and ends after the first paint is queued, before the LVGL refresh. These spans overlap. The live forecast changed from dark to lighter four-cloud artwork after the baseline, so this comparison includes a change in scene.
+
+| Build | Mean bake (ms) | Mean ready (ms) | Wipe refreshes per entry | Wipe mean / max (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Procedural `ce309ff2` | 603.0 | 640.4 | 4 | 35.1 / 77.8 |
+| Gauge and clouds `82b276b4` | 45.3 | 84.6 | 3–4 | 34.7 / 73.5 |
+| Fixed artwork and limited steps `60aa070a` | 36.0 | 72.3 | 7 | 33.1 / 90.1 |
+| Same, second batch | 35.4 | 67.7 | 7 | 26.4 / 70.4 |
+
+Kept `60aa070a` for the earliest paint and consistent step count. After waiting for artwork, the wipe advances at most 64 rows per frame. This can stretch the reveal past 180 ms. None of the measured entries reached 140,000 invalidated pixels in one refresh. The peak refresh time still exceeds the 16.67 ms goal. USB snapshots and timing cannot establish whether the physical panel tears.
+
+### Transition pacing after artwork caching (2026-12-29)
+
+Pause the weather arrival clock while the page wipe is active. The initial weather paint still attaches the background and queues the initial count. Counting, marker movement and sprite fades start when the wipe ends, so they no longer keep invalidating already exposed rows during the reveal. The independent drift clock and worker continue to use their existing timing.
+
+For either direction, a normal step advances up to 44 rows plus a 16-row soft edge. This fits one 60-row LVGL draw buffer for the wipe itself. The edge stays even, matching the panel alignment. Other animated objects can still invalidate extra pixels. Repeated frame timestamps do not advance twice. After twice the nominal 180 ms duration, a delayed loop can finish immediately. During a wipe, the frame callback uses the display period and requests a refresh each tick. The working glint resumes its own schedule afterward.
+
+Use USB `timing.py --reset` before the first switch and after each 1.1 s dwell. Each batch contains five bot → weather → bot cycles. `wipe` records intermediate pixel refresh work. `wipe_last` times the first pixel refresh after the wipe ends. `reveal` runs from the page change through that refresh including artwork waits. Use uninterrupted page changes for this last measure. The counters measure LVGL completion, excluding physical scanout.
+
+| Build and batch | Weather wipe mean / peak ms | Bot wipe mean / peak ms | Weather / bot mean reveal ms |
+| --- | ---: | ---: | ---: |
+| Hold arrival `a9d45bd2` | 13.2 / 21.2 | 16.3 / 30.3 | 238.7 / 198.1 |
+| One-buffer strips `69cb4a1b` | 8.6 / 22.0 | 10.0 / 26.0 | 241.5 / 229.2 |
+| Same, repeat | 7.0 / 12.5 | 8.3 / 16.8 | 234.7 / 205.0 |
+| Wipe controls refresh `a4bd02cf` | 8.9 / 19.4 | 11.0 / 23.5 | 240.0 / 222.1 |
+| Same, repeat | 7.1 / 10.8 | 7.8 / 16.4 | 231.0 / 189.0 |
+
+Kept `a4bd02cf`. It had the lowest intermediate peaks across the two batches and the fastest repeat reveals. It produced ten intermediate refreshes entering weather and nine returning to the bot on every cycle. The slowest last refresh was 4.3 ms entering weather and 16.6 ms returning. The opening bot redraw still reached 40.2 ms and a bot reveal took 296 ms in the first batch. No measured switch crossed the 140,000-pixel threshold. The previous build's 70–90 ms weather peaks used four clouds. This session showed sun and one cloud, so the old and new results do not isolate the cost of the animation change. Refresh work below 16.67 ms alone cannot establish 60 fps.
+
+### Bot opening cost (2026-12-29)
+
+The slowest instrumented weather → working bot opening took 39.2 ms. The frame spent 11.7 ms reaching the pose update, 7.9 ms on pose preparation, 1.4 ms in the view tick including the glint, and 18.0 ms in the first LVGL refresh. The glint cache was not the main cost.
+
+USB `timing.py` reports these as `bot_setup`, `bot_pose`, `bot_tick` and `first_draw`. The first three cover the initial bot frame. The last covers any page's first refresh. All are inside `switch`, with some uninstrumented work between them. The timing reply has a 2 KiB output buffer. The input line limit stays at 1 KiB.
+
+The leading strip now uses 24 rows in both directions. Later steps still fit a 60-row buffer with the fade. Weather detaches its shared canvases and the layers of the attached face before returning memory. Other faces already point at placeholders. On bot entry, update the rim and badge, but defer eye rasterization while both the previous eye bounds and the new stroke bounds are outside the revealed rows. Retry with the current pose each frame. Checking both bounds also covers eyes that move out of view and leave pixels to clear. The LVGL host test covers both directions, the lid and blink poses, and a gaze that moves off the exposed strip.
+
+Each batch below contains five weather → bot returns at 80 MHz with a 1.1 s dwell on each page. Reset timings between commands. Times are milliseconds.
+
+| Build | Opening mean / peak | Mean pose | Mean first refresh | Intermediate refresh peak | Mean full reveal |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Instrumented baseline `44f9242c` | 31.2 / 39.2 | 7.0 | 14.0 | 23.9 | 225.7 |
+| Smaller strip and selective detach `9b9bcd45` | 28.0 / 32.5 | 7.5 | 10.2 | 25.0 | 237.4 |
+| Same, repeat | 20.2 / 21.5 | 6.4 | 6.5 | 18.3 | 204.4 |
+| Defer covered eyes `d5b6102b` | 17.3 / 20.6 | 0.55 | 7.1 | 22.2 | 216.5 |
+| Same, repeat | 12.7 / 14.0 | 0.58 | 5.0 | 18.9 | 201.3 |
+
+Kept `d5b6102b`. Ten further returns with dwell times varying from 0.8 to 1.4 s averaged 11.9 ms and peaked at 16.63 ms. Across all 20 returns on this build, 18 first redraws fit 16.67 ms. The mean was 13.45 ms and the peak was 20.57 ms. The first batch still had a 22.16 ms intermediate refresh. The smaller strip and selective detach were tested together, so the numbers cannot attribute a separate saving to cleanup. The measurements cover the working bot returning from weather and do not establish panel scanout timing.
+
+### Intermediate bot refreshes (2026-12-29)
+
+On a page wipe, draw the first visible eyes, then hold ordinary pose changes until the end of the reveal. Mood, face, eye shape, sleep and lap changes bypass the hold, as do eye swaps, hops and chases. The glint clock keeps moving. The bot simulation continues during the wipe and the renderer samples the current pose when the hold ends.
+
+New USB timing spans group intermediate refreshes by the number of LVGL flush calls. `wipe_one` and `wipe_multi` measure the whole refresh in each group. `wipe_io` sums flush callback and flush-wait time. `wipe_cpu` is elapsed refresh time outside those intervals and can include preemption. The display buffers are double buffered and DMA can overlap other work. Neither span measures the wire time. `wipe_gap` measures intervals between intermediate pixel-bearing refresh completions, excluding the first and last strips.
+
+Each batch used five weather → bot returns at 80 MHz, 1.1 s dwell per page and a timing reset between switches. Each row covers 50 intermediate refreshes and 45 gaps in milliseconds.
+
+| Build | Bot | Mean refresh | Peak refresh | Peak gap | Multi-flush count |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Instrumented baseline `00cae6e5` | Waiting | 8.34 | 24.95 | 41.05 | 7 |
+| Hold ordinary poses `41898d64` | Working | 7.77 | 15.61 | 31.23 | 36 |
+| Same, repeat | Working | 7.88 | 17.19 | 31.57 | 34 |
+| Also hold the glint and fill solid eye spans directly `79f15851` | Working | 7.14 | 22.35 | 38.30 | 5 |
+| Same, repeat | Working | 5.65 | 12.86 | 35.49 | 6 |
+
+Restored `41898d64` for its smaller worst gaps in both working-bot runs. The live mood changed after the baseline, so the baseline cannot isolate the pose hold's effect. The third trial combined two changes and did not isolate either. Reducing flush count improved the mean but left a long gap. The first two working-bot batches spent at most 1.92 ms per intermediate refresh in flush and wait calls. Profile time between refreshes and the eye reveal before considering hand-written assembly.
+
+After restoring the exact second image, alternate weather and bot with dwell times of 0.8, 1.25, 0.9, 1.4, 1.05, 0.85, 1.3, 1, 1.15 and 0.95 seconds per pair. Each pass gave 100 intermediate bot refreshes. The first pass averaged 8.72 ms, peaked at 28.12 ms and had a 40.53 ms maximum gap. The warm repeat averaged 7.90 ms, peaked at 16.17 ms and still had a 35.05 ms maximum gap. The spike after reboot coincided with a multi-flush refresh. Time outside flush callbacks and waits reached 25.94 ms. This does not isolate an instruction-level bottleneck or establish a sustained 60 fps.
+
+### Animation preparation and refresh scheduling (2026-12-29)
+
+The bot reports whether it needs an immediate refresh or a glint refresh. After the page tick, the frame callback schedules the display once. A wipe takes priority. Glint-only updates outside wipes keep their 9 ms target from frame start. USB `wipe_prep` covers frame start through the page tick and `wipe_wait` covers the interval from there to LVGL refresh start. Both sample intermediate pixel-bearing wipe frames. Worker activity can overlap these spans. Peaks in different columns may belong to different frames.
+
+Trial one delayed intermediate refreshes until at least 5 ms from frame start. Trial two removed the delay and queued both eyes on the existing worker while the wipe covered them. Trial three also checked for completion without blocking on each covered tick, letting LVGL attach the canvases before reveal.
+
+Five weather → working bot returns per row, 1.1 s per page, 80 MHz, 50 intermediate refreshes and 45 gaps. Values in ms.
+
+| Build | Peak prep | Peak wait | Mean refresh | Peak refresh | Mean gap | Peak gap |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Fixed delay `b11fe2d8` | 10.85 | 2.98 | 11.29 | 28.12 | 19.53 | 39.43 |
+| Repeat | 11.15 | 3.62 | 7.70 | 17.14 | 17.65 | 34.86 |
+| Prepare under cover `b7b0a026` | 8.95 | 0.17 | 10.14 | 23.78 | 17.80 | 34.17 |
+| Repeat | 7.08 | 0.15 | 8.05 | 16.39 | 16.84 | 32.25 |
+| Apply under cover `fe75b85f` | 12.11 | 0.17 | 9.47 | 19.01 | 16.64 | 32.16 |
+| Repeat | 7.96 | 0.25 | 7.60 | 13.73 | 15.83 | 23.87 |
+
+During a wipe, hold the ordinary pose from the opening tick so that the worker can start before the eyes appear. The same pose exceptions as above still apply. The worker takes a copy of the stroke coordinates and rasterizes into the unused half of each RGB565A8 buffer when both old and new bounds fit. Only the LVGL task updates the actual canvases. It checks both strokes, widths and lid parameters before accepting a result. If the eyes become visible first, finish any outstanding job and use the normal parallel draw for a mismatch or oversized pose. The host eye test compares finished pixels with the reference, including a gaze change between queueing and reveal.
+
+Kept `fe75b85f`. With the varied dwell sequence above, the previous build's warm run averaged 17.22 ms between completions and peaked at 35.05 ms. Trial two averaged 16.74 ms and peaked at 29.81 ms. Its slowest opening took 43.01 ms, including 33.38 ms before pose work. Trial three's two warm passes averaged 15.79 and 15.72 ms and peaked at 21.89 and 20.65 ms. Each pass had 100 intermediate bot refreshes and 90 measured gaps. Refresh work peaked at 14.50 and 11.00 ms respectively. All 20 returns still had at least one gap above 16.67 ms. The first fixed-dwell batch after reboot also had a 32.16 ms gap. These counters cannot identify which wipe strip missed its deadline or detect panel tearing.
+
+### Wipe strip deadlines (2026-12-29)
+
+The first twelve intermediate pixel-bearing refreshes are numbered in reveal order, starting at 01 after the opening redraw. `frame_NN` measures the interval between frame timestamps, `prep_NN` the work before scheduling refresh and `draw_NN` the LVGL refresh itself. `gap_NN` measures the interval from the previous intermediate completion. It starts at 02 to exclude initial artwork waits. The final strip is separate (`wipe_last`). Read and reset USB timing before and after each switch to keep these measurements correlated. Longer runs aggregate by ordinal, which may correspond to different rows when frames arrive late or artwork is still loading.
+
+With the varied dwell sequence above, the instrumented baseline missed 16.67 ms at strip 5 on 19 of 20 working bot returns. Strip 9 missed on 13 of 20. On the warm pass strip 5 started 16.01 ms after strip 4 on average. Preparation changed from 2.36 to 2.57 ms and drawing from 6.61 to 9.30 ms. The completion gap averaged 18.91 ms as the wipe crossed the eyes. Strip 2 had a 10.86 ms average gap as the preparation cost fell after strip 1.
+
+The first adjustment spent more time after strip 1 and started strips 5 and 9 earlier. On the warm pass, strip 5 met the deadline ten times but strip 6 missed eight times. The next adjustment distributed the lead across adjacent strips. When a short tick would repeat the working glint, it can sample the next step up to 12 ms early during a wipe. The chase and lap clocks stay independent.
+
+Each row covers ten weather → working bot returns at 80 MHz. A miss means a completion interval over 16,667 µs. The interval excludes panel scanout.
+
+| Build | Batch | Misses / gaps | Strip 5 misses | Strip 9 misses | Mean gap (ms) | Peak gap (ms) | Mean reveal (ms) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Baseline `86bfa69b` | First | 37 / 90 | 9 | 7 | 16.05 | 21.39 | 202.31 |
+| | Warm | 29 / 90 | 10 | 6 | 15.70 | 21.40 | 194.43 |
+| Early starts `67939bea` | First | 25 / 90 | 1 | 1 | 15.50 | 23.28 | 196.04 |
+| | Warm | 21 / 90 | 0 | 1 | 15.36 | 21.18 | 192.83 |
+| Distributed lead and glint `7ad7eb4e` | First | 17 / 95 | 3 | 4 | 15.16 | 22.72 | 200.53 |
+| | Warm | 9 / 94 | 1 | 1 | 14.83 | 19.59 | 189.52 |
+| | Warm repeat | 10 / 94 | 1 | 1 | 14.87 | 18.63 | 192.94 |
+
+Kept `7ad7eb4e`. The bot uses the revealed distance to choose the next frame period. For normal 44-row steps the periods after strips 1 through 10 are 19, 15, 15, 13, 14, 16, 16, 14, 15 and 16 ms. The elapsed-time easing can now leave one extra intermediate strip near the end. The two warm passes had 95th percentile gaps of 17.52 and 18.26 ms, down from 20.26 ms on the warm baseline. Final refresh work peaked at 11.82 and 12.80 ms. The first batch had a worse single peak than baseline. This experiment changed both pacing and glint sampling, so it cannot isolate their individual effects. Other pages retain their usual scheduling.
+
+A separate 41.40 ms opening in the last pass spent 30.03 ms in `bot_setup`, 0.55 ms in `bot_pose`, 1.51 ms in `bot_tick` and 9.12 ms in `first_draw`. Investigate the page switch and setup before pose work separately from strip pacing.
+
+### Bot setup and page indicators (2026-12-29)
+
+The prior 41.40 ms opening included 30.03 ms of setup. To separate the stages, run USB `timing.py --reset` before and after a single page step. `pre_nav` covers the start of the frame through input handling, `nav` covers switching pages and updating the dots, and `fx` covers the initial wipe step. Weather cleanup records `wx_hide`, `wx_detach` and `wx_free` inside navigation when the worker can release immediately. The latter includes unbinding the shared canvases. On opening ticks, `poll`, `dispatch`, `moments`, `pose_calc` and `bot_bind` split the remaining work through entry into the pose update. The timing response buffer is now 8 KiB.
+
+Keep the page indicator objects hidden after their one-second timeout and reuse them on the next switch. Only recolor the old and new selection. Discard the objects on a page-list change or OTA pause. A hidden indicator stays hidden across list changes. The host page test exercises timeout, reuse, page count changes and OTA cleanup.
+
+Three batches of ten weather → bot returns per build used the same varied dwell sequence at 80 MHz, including the first run after reboot. Times in ms.
+
+| Build | Mean navigation | Mean / peak setup | Mean / peak opening | Openings over 16.67 ms | Mean reveal |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Instrumented baseline `2c3a4224` | 4.35 | 6.24 / 10.40 | 15.09 / 20.30 | 3 / 30 | 188.33 |
+| Reuse dots `16de0f16` | 1.73 | 3.62 / 4.93 | 10.93 / 13.53 | 0 / 30 | 190.20 |
+
+Kept `16de0f16`. Navigation saved 2.62 ms on average and first refresh work fell from 6.76 to 5.23 ms. The mean full reveal was 1.87 ms longer. The largest intermediate gap rose from 22.65 to 24.17 ms across the matched batches. A further 30 returns with dwell times from 0.48 to 1.4 s averaged 3.66 ms of setup and 10.93 ms to first redraw, peaking at 4.57 and 12.40 ms respectively. The earlier 30 ms setup outlier did not recur in the instrumented baseline either, so its cause remains unconfirmed. One separate strip 6 gap reached 30.60 ms during the extended test. That frame took 21.87 ms to prepare and 7.59 ms to draw, after a 3.71 ms opening setup. The opening spans do not identify the source of a mid-wipe preparation stall.
+
+### Intermediate animation preparation (2026-12-29)
+
+To investigate a 21.87 ms preparation on strip 6, repeat the dwell sequence 1.15, 1.4, 0.54, 0.62, 1.03, 0.71, 0.48, 1.16, 0.9 and 0.53 seconds three times per batch, alternating bot → weather → bot at 80 MHz. Reset after every switch. The new USB `mid_*` spans measure stages of intermediate preparation. They cover the frame before the page tick, polling, input, moments, pose calculation, host state, pose rendering, view tick and effects. `host_label` covers label rendering in any phase. Each span reports elapsed time, including preemption. Compare by switch because maxima within one switch can come from different strips.
+
+The instrumented baseline exposed two host-binding stalls of 19.40 and 24.07 ms on opening. On trial two a 10.71 ms label redraw coincided with 10.87 ms of host binding during a wipe. Strip 9 took 13.11 ms to prepare in that return and its gap reached 27.88 ms. A separate return included first-use glint masks costing up to 9.79 ms. The original strip 6 spike did not recur in the baseline, so its exact cause is unknown.
+
+- Render prepared eyes directly from the alternate half of each existing buffer. For larger poses the normal rasterizer can reclaim the whole allocation. Remove the extra 3 ms after the first intermediate step.
+- Find the label chase angle by searching precomputed degree slopes. A host test compares all 39,440 possible pixel centres with the previous double-precision angle calculation. Skip a subtitle-only redraw when the cached mood omits it.
+- Build all 180 packed glint masks from the renderer. Reuse their bounds for invalidation and unpack into the shared scratch buffer. The host tests compare every mask against the procedural renderer. The final image uses 2,675,424 bytes, leaving 36% of the app partition free. The dynamic cache previously held about 377 KB of packed pixels once warm.
+- During an ordinary working wipe, keep the opening label until the first tick after the wipe. This can delay a new working label by about 0.2 s. Host state still updates and mood changes and chases bypass the hold.
+
+All values below are milliseconds, with 30 returns per batch. The opening and intermediate preparation spans are separate.
+
+| Build | Mean / peak prep | Peak strip 6 prep | Peak view tick | Peak opening | Mean / peak gap | Peak final redraw |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Baseline `cc317e62` | 3.05 / 11.65 | 3.62 | 9.15 | 35.75 | 15.02 / 20.01 | 19.68 |
+| Eye buffers and label angles `3f5e3c9b` | 2.76 / 13.11 | 4.02 | 8.97 | 32.77 | 14.81 / 27.88 | 14.84 |
+| Prebuilt glint and working label hold `9611c127` | 2.83 / 10.03 | 3.59 | 1.41 | 13.14 | 14.85 / 22.70 | 24.46 |
+| Same, warm repeat | 2.70 / 6.31 | 3.81 | 1.08 | 13.45 | 14.60 / 20.64 | 12.75 |
+
+Kept `9611c127` for its lower preparation and opening peaks. All 657 intermediate preparations fit 16.67 ms. Completion gaps still exceeded that budget 49 times in 297 intervals in the first batch and 34 times in 300 on repeat. The baseline had 41 misses in 285 intervals. The single worst gap and final redraw were slower than baseline on the first batch. Live host changes vary across runs. This does not demonstrate a uniformly paced 60 fps or establish panel scanout timing.
+
+### Final wipe redraw (2026-12-29)
+
+The 24.46 ms working-bot final refresh on `9611c127` followed ten intermediate strips. In that batch, the three returns with ten intermediate strips averaged 13.00 ms for the final refresh. The 27 returns with eleven averaged 8.20 ms. The slow return also had slower intermediate refreshes. Those counters cannot establish which work caused the peak.
+
+The last wipe tick clears the wipe direction before the page callback. Keep ordinary eye motion and working label updates held through that tick, request an immediate bot refresh, then resume the current pose on the next tick. The glint remains animated. Mood changes, eye swaps, chases and hops retain their existing exceptions. The hold can add one frame of latency to ordinary gaze and working label changes.
+
+The host LVGL test combines an 18-row final strip, a moving glint and a small gaze change. It compares that redraw with the same work split across two frames and checks the resulting pixels against a full redraw. The combined frame submitted 29,260 pixels. With the hold the last strip submitted 17,736 and the resumed gaze submitted 11,524. The test measures submitted pixels, not device latency.
+
+On the knob, reset USB timing around each isolated page change. Compare `wipe_last` with `last_prep`, `last_wait`, `last_io` and `last_gap`. Group final refreshes by pose update (`last_pose`, `last_plain`) and flush count (`last_one`, `last_multi`). Check `next_draw` and `next_gap` for work shifted into the following pixel refresh. The latter interval includes idle time on quiet pages.
+
+On the paired knob, each batch alternated weather and the working bot 30 times with the same sequence of dwell times. Verify weather bake on entry and weather hide plus bot setup on return. Exclude the run that started on the printer page. Numbers below are mean / max in ms. Gaps measure LVGL refresh completions. The pair spans the last intermediate completion through the first pixel refresh after the wipe.
+
+| Build | Final redraw | Final gap | Following gap | Pair | Pairs ≤33.33 ms | Both gaps ≤16.67 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Instrumented baseline `b3f4e671` | 6.43 / 13.18 | 19.89 / 28.87 | 16.74 / 23.67 | 36.63 / 43.97 | 5/30 | 0/30 |
+| Hold through final tick `ef2832db` | 2.40 / 5.71 | 12.42 / 19.87 | 26.18 / 30.00 | 38.60 / 45.37 | 1/30 | 0/30 |
+| Early resume `fa3eb198` | 3.00 / 8.78 | 12.41 / 18.89 | 19.94 / 33.73 | 32.35 / 45.25 | 20/30 | 10/30 |
+| Early resume repeat | 2.55 / 6.50 | 12.42 / 18.87 | 17.62 / 27.32 | 30.04 / 41.18 | 22/30 | 14/30 |
+
+Keep `fa3eb198`. For the working bot the final tick sets the next animation timer period to 6 ms once and requests immediate refresh on both ticks. Normal scheduling resumes on the following callback. The baseline averaged 8.43 ms for 20 final draws with pose changes and 2.43 ms for ten without. The earlier 24.46 ms peak did not recur on the baseline. Across the two early resume batches 58/60 final gaps met 16.67 ms, but only 26/60 following gaps did. The longest following gap exceeded the baseline. Measure preparation, timer wake and refresh wait on that resumed frame next. The live bot state varies between runs and these timings cannot verify panel scanout.
+
+### First animation frame after the wipe (2026-12-29)
+
+The one-shot 6 ms callback could run before either the eyes or glint changed. The next glint then used the ordinary 9 ms refresh target. In nine baseline returns without a pose update, the next pixel frame began over 12 ms after the last wipe refresh and waited another 6–7 ms after preparation. The immediate refresh request had already been consumed.
+
+Use a 3 ms timer period once after the last working-bot wipe tick. If neither pose nor glint changes, retry at 5 ms intervals, at most twice. A new wipe or leaving the bot cancels retries. This adds up to two animation callbacks. Keep pose refreshes immediate. The second build also refreshed glints immediately. In its complete batch all ten returns without a pose update then missed the second frame deadline. The third build gives those glints a refresh target 14 ms from the final wipe tick, capped at the normal 9 ms from the current callback.
+
+USB timing on the paired knob at 80 MHz, 30 weather → working bot returns per complete batch. Mean / maximum in ms. The first gap runs from the final wipe refresh completion to the next pixel refresh completion. The second ends at the following pixel refresh. Both on time means each gap fits 16.67 ms. Exclude two partial batches interrupted by USB acknowledgment timeouts after 28 and three returns respectively.
+
+| Build | First gap | First late | Second gap | Both on time | Combined gap |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Instrumented baseline `1a8f9f0e` | 20.49 / 30.94 | 21 | 15.76 / 24.62 | 4 | 36.24 / 49.85 |
+| Immediate retries `7ada0a2c` | 15.27 / 28.38 | 10 | 17.37 / 23.94 | 10 | 32.64 / 41.74 |
+| Timed glint `b97fd99d` | 14.66 / 22.74 | 5 | 15.88 / 24.91 | 16 | 30.55 / 38.24 |
+| Timed glint repeat | 15.97 / 21.37 | 10 | 16.70 / 24.78 | 11 | 32.67 / 41.46 |
+
+Keep `b97fd99d`. Across 60 returns all 18 first refreshes without a pose update met budget. The 15 remaining late first frames involved a pose update. The second gap still missed on 22/60 returns, including 14/18 after a first frame without a pose change. Live gaze and label activity vary. These are LVGL completion intervals, not scanout measurements.
+
+USB `next_idle` includes elapsed time up to the callback preparing the first pixel refresh, including intervening callbacks. `next_prep` and `next_wait` time that callback and the subsequent wait for refresh start. `next_empty` only counts prepared refreshes reaching the ready event with no pixels. `next_pose` and `next_plain` group draw durations. `after_gap` ends at the next pixel refresh after `next_gap`.
+
+### Eye preparation and drawing (2026-12-29)
+
+For one stroke with a prefilled color or an alpha-only target, clear the opacity mask, fill the solid part of each row and calculate antialiasing only at the edges. Keep the general union rasterizer for multiple segments. The second trial uses A8 eye canvases with the same fixed eye color supplied by LVGL. This removes the RGB565 fill on size changes and reduces the two 220 × 260 allocations from 343,200 to 114,400 bytes of PSRAM. The worker and LVGL task still use opposite halves for covered preparation. Large poses can reclaim the full buffer. The third trial calculates the sides of rows between both rounded ends directly, retaining the general capsule intersection near either endpoint.
+
+Host checks compare the optimized opacity mask byte for byte with the general path and run the LVGL eye visibility, blink, incremental redraw and page wipe tests. A separate local probe compared 20,000 random clipped masks, including vertical, horizontal and degenerate strokes, with zero differences.
+
+Each batch attempted 30 weather → working bot returns at 80 MHz. Only include windows with exactly one next_gap and one after_gap. Short weather dwells sometimes left a weather refresh in the bot sample. The repeated 50 ms maxima at 0.48 s were in mixed windows. The 1.05 s batches isolate the return. Prep and draw are means for the first pixel frame with a pose update immediately after the wipe, excluding returns where the first refresh had no pose update. Both include other frame work. Gap and late counts include all retained returns. Times are in ms. The first gap ends at that first refresh completion, the second ends one refresh later. Late means over 16.67 ms.
+
+| Build | Weather dwell | Pose frames / returns | Prep | Draw | First gap mean / max | First late | Second late |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Single stroke `3ce5e543` | varied | 16 / 21 | 7.00 | 10.34 | 17.09 / 32.01 | 8 | 10 |
+| A8 `d8533b9b` | varied | 15 / 21 | 6.42 | 7.08 | 14.78 / 23.62 | 6 | 7 |
+| A8 `d8533b9b` | 1.05 s | 19 / 30 | 6.58 | 7.11 | 14.27 / 22.48 | 3 | 11 |
+| Straight sides `0fee156d` | varied | 18 / 22 | 6.27 | 8.69 | 15.66 / 27.45 | 9 | 11 |
+| Straight sides `0fee156d` | 1.05 s | 24 / 30 | 6.43 | 8.67 | 15.84 / 31.23 | 13 | 7 |
+
+Restored `d8533b9b`. With a 1.05 s weather dwell, both gaps fit 16.67 ms on 17/30 returns versus 15/30 for straight sides. The second gap alone did better with straight sides. The last two builds used the temporary working mood for five returns at a time while Ember's live activity varied. Exclude a separate waiting-face batch. Do not infer a controlled before/after speedup from the earlier `b97fd99d` batches. Their weather artwork averaged about 29 ms versus about 300 ms during this test. The LVGL refresh spans do not measure physical panel scanout.
+
+[Working bot on the paired knob after restoring `d8533b9b`](images/working-bot-d8533b9b.png). This framebuffer snapshot shows the eye masks and glint. It cannot show scanout tearing.

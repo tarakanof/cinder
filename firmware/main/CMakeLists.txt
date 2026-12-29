@@ -18,3 +18,12 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
 endif()
 
 set_source_files_properties(temp_face.c room_page.c PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
+
+set(bot_dir "${CMAKE_CURRENT_SOURCE_DIR}/../components/bot")
+set(glint_art "${CMAKE_CURRENT_BINARY_DIR}/glint_art.h")
+add_custom_command(OUTPUT "${glint_art}"
+    COMMAND sh "${bot_dir}/gen_glint.sh" "${CMAKE_CURRENT_BINARY_DIR}"
+    DEPENDS "${bot_dir}/gen_glint.sh" "${bot_dir}/gen_glint.c" "${bot_dir}/ring_glint.c" "${bot_dir}/include/ring_glint.h"
+    VERBATIM)
+target_sources(${COMPONENT_LIB} PRIVATE "${glint_art}")
+target_include_directories(${COMPONENT_LIB} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")

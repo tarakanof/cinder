@@ -7,7 +7,7 @@
 #include "bot_shape.h"
 #include "arc_text.h"
 #include "tool_marks.h"
-#include "ring_glint.h"
+#include "glint_art.h"
 #include "glint_chase.h"
 #include "label_wipe.h"
 #include "offline_glyph.h"
@@ -291,7 +291,7 @@ static int compare_raster(const float *xs, const float *ys, int npts, float hw, 
 {
     static uint16_t a[BOT_RASTER_MAX_W * 200], b[BOT_RASTER_MAX_W * 200];
     static uint8_t aa[BOT_RASTER_MAX_W * 200], ab[BOT_RASTER_MAX_W * 200];
-    int segs[BOT_RASTER_MAX_SEGS];
+    int segs[BOT_RASTER_MAX_SEGS] = {0};
     float minx = 1e9f, miny = 1e9f, maxx = -1e9f, maxy = -1e9f;
     for (int i = 0; i < npts; i++) {
         minx = fminf(minx, xs[i]); maxx = fmaxf(maxx, xs[i]); miny = fminf(miny, ys[i]); maxy = fmaxf(maxy, ys[i]);
@@ -304,6 +304,18 @@ static int compare_raster(const float *xs, const float *ys, int npts, float hw, 
     static bot_raster_scratch_t scratch;
     bot_raster_stroke(&scratch, a, alpha_mode ? aa : NULL, w, h, ox, oy, xs, ys, npts - 1, segs, hw, 0xF4F4F2, 1.0f);
     bot_raster_stroke_ref(b, alpha_mode ? ab : NULL, w, h, ox, oy, xs, ys, npts - 1, segs, hw, 0xF4F4F2, 1.0f);
+    if (alpha_mode && npts == 2) {
+        uint8_t *mask = (uint8_t *)b;
+        memset(mask, 123, w * h);
+        bot_raster_stroke(&scratch, NULL, mask, w, h, ox, oy, xs, ys, 1, segs, hw, 0xF4F4F2, 1.0f);
+        CHECK(!memcmp(mask, aa, w * h), "single stroke alpha differs from general path");
+        int dx = w / 4, dy = h / 4, cw = w - 2 * dx, ch = h - 2 * dy;
+        memset(mask, 123, cw * ch + 1);
+        bot_raster_stroke(&scratch, NULL, mask, cw, ch, ox + dx, oy + dy, xs, ys, 1, segs, hw, 0xF4F4F2, 1.0f);
+        for (int y = 0; y < ch; y++)
+            CHECK(!memcmp(mask + y * cw, aa + (dy + y) * w + dx, cw), "clipped alpha differs at row %d", y);
+        CHECK(mask[cw * ch] == 123, "clipped alpha overran its buffer");
+    }
     int bad = 0;
     for (int i = 0; i < w * h; i++) {
         int d = alpha_mode ? abs((int)aa[i] - (int)ab[i]) : (a[i] != b[i]);
@@ -348,6 +360,26 @@ static void test_ring_glint(void)
 {
     const ring_glint_t g = {.cx = 236, .cy = 233, .r = 195.72f, .hw = 6, .tail_deg = 40};
     static uint8_t a[240 * 240];
+    static uint8_t packed[242 * 240], decoded[240 * 240];
+    int total = 0;
+    for (int i = 0; i < 180; i++) {
+        float head = i * 2 - 90;
+        ring_glint_box_t box;
+        ring_glint_box(&g, head, &box);
+        CHECK(box.w * box.h <= 14 * 1024, "glint scratch at %g", head);
+        ring_glint_raster(&g, head, &box, a);
+        int bytes = ring_glint_pack(&box, a, NULL);
+        CHECK(bytes > 0 && bytes == ring_glint_pack(&box, a, packed), "packed size at %g", head);
+        ring_glint_unpack(&box, packed, decoded);
+        CHECK(!memcmp(a, decoded, box.w * box.h), "glint cache at %g", head);
+        const glint_step_t *step = &GLINT_ART[i];
+        CHECK(step->box.x == box.x && step->box.y == box.y && step->box.w == box.w && step->box.h == box.h,
+              "generated glint bounds at %g", head);
+        ring_glint_unpack(&step->box, step->packed, decoded);
+        CHECK(!memcmp(a, decoded, box.w * box.h), "generated glint pixels at %g", head);
+        total += bytes;
+    }
+    CHECK(total + 14 * 1024 < 430940, "glint cache budget: %d bytes", total);
     float heads[] = {-90, -40, 0, 45, 90, 135, 180, 225, 269.9f};
     int max_w = 0, max_h = 0;
     for (unsigned k = 0; k < sizeof heads / sizeof heads[0]; k++) {
@@ -728,6 +760,11 @@ static void test_chase_orbit(void)
 
 static void test_label_wipe(void)
 {
+    lw_angles_t angles;
+    lw_angles_init(&angles);
+    for (int y = 79; y < 195; y++)
+        for (int x = -170; x < 170; x++)
+            CHECK(lw_label_bin(&angles, x, y) == lw_bin(x + 0.5, y + 0.5), "label bin at %d,%d", x, y);
     CHECK(lw_bin(10, 0) == 0 && lw_bin(0, 10) == 90 && lw_bin(-10, 0) == 180 && lw_bin(0, -10) == 270 &&
               lw_bin(10, -0.01) == 359,
           "bins: 0 = 3 o'clock, clockwise (y down)");

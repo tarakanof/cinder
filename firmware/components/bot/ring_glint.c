@@ -82,6 +82,34 @@ void ring_glint_raster(const ring_glint_t *g, float head_deg, const ring_glint_b
     }
 }
 
+int ring_glint_pack(const ring_glint_box_t *b, const uint8_t *alpha, uint8_t *packed)
+{
+    if (b->w > UINT8_MAX) return 0;
+    int n = 0;
+    for (int y = 0; y < b->h; y++, alpha += b->w) {
+        int start = 0, end = b->w;
+        while (start < end && !alpha[start]) start++;
+        while (end > start && !alpha[end - 1]) end--;
+        if (packed) {
+            packed[n] = start;
+            packed[n + 1] = end - start;
+            memcpy(packed + n + 2, alpha + start, end - start);
+        }
+        n += 2 + end - start;
+    }
+    return n;
+}
+
+void ring_glint_unpack(const ring_glint_box_t *b, const uint8_t *packed, uint8_t *alpha)
+{
+    memset(alpha, 0, b->w * b->h);
+    for (int y = 0; y < b->h; y++, alpha += b->w) {
+        int start = packed[0], len = packed[1];
+        memcpy(alpha + start, packed + 2, len);
+        packed += 2 + len;
+    }
+}
+
 uint32_t ring_glint_color(uint32_t rgb, float mix)
 {
     uint32_t out = 0;

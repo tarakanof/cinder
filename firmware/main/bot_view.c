@@ -11,7 +11,7 @@
 #include "bot_raster.h"
 #include "bot_shape.h"
 #include "rim_slots.h"
-#include "ring_glint.h"
+#include "glint_art.h"
 #include "timing.h"
 #include "tool_marks.h"
 #include "usage.h"
@@ -36,15 +36,22 @@
 
 typedef struct {
     lv_obj_t *canvas;
-    uint16_t *buf;
+    uint8_t *buf, *base;
     int w, h;
     int x, y;
 } canvas_t;
 
+#define EYE_HALF_PIXELS (EYE_BUF_W * EYE_BUF_H / 2)
 static canvas_t s_eye[2];
 static SemaphoreHandle_t s_eye_go, s_eye_done;
 static void eye_task(void *arg);
+typedef struct {
+    int x, y, w, h;
+    uint16_t pixels[SCREEN_W * SCREEN_H];
+} rim_image_t;
+
 static lv_obj_t *s_rim_canvas;
+static const rim_image_t *s_rim_image;
 static rim_slots_t s_slots;
 static TaskHandle_t s_rim_task;
 static int s_rim_want = -1, s_rim_face = -1;
@@ -81,6 +88,7 @@ static bool s_opt_label = true, s_opt_glint = true;
 #define LABEL_WIPE_R 150.0
 static uint8_t *s_label_alpha0;
 static uint16_t *s_label_bin;
+static lw_angles_t s_angles;
 static int s_label_w, s_label_h;
 typedef struct {
     int16_t x0, y0, x1, y1;
@@ -90,25 +98,27 @@ static label_wipe_t s_wipe;
 static bool s_merge, s_wipe_on;
 static double s_r;
 
-#define GLINT_HW 6.0f
 #define GLINT_TAIL_DEG 40.0f
 #define GLINT_MIX 0.85f
-#define GLINT_PERIOD_S 3.0
-#define GLINT_FPS 15
+#define GLINT_PERIOD_S 3
+#define GLINT_FPS 60
 #define GLINT_STEP_S (1.0 / GLINT_FPS)
-#define GLINT_STEPS 45
-#define GLINT_PIECES 1
-#define GLINT_MAX_DEFER 4
-typedef struct {
-    ring_glint_box_t box;
-    uint8_t *mask;
-} glint_step_t;
+#define GLINT_STEPS (GLINT_PERIOD_S * GLINT_FPS)
+static EXT_RAM_BSS_ATTR uint8_t s_glint_mask[14 * 1024];
+_Static_assert(GLINT_STEPS == sizeof GLINT_ART / sizeof GLINT_ART[0], "glint frame count");
 static lv_obj_t *s_glint;
-static glint_step_t *s_glint_cache;
 static lv_image_dsc_t s_glint_img;
 static int s_glint_idx = -1;
+static int s_drawn_glint = -1;
+static bool s_glint_changed;
+
+bool bot_view_take_glint_draw(void)
+{
+    bool changed = s_glint_changed;
+    s_glint_changed = false;
+    return changed;
+}
 static int s_glint_dy;
-static int s_glint_defer;
 static void glint_draw_cb(lv_event_t *e);
 
 static EXT_RAM_BSS_ATTR struct {
@@ -180,7 +190,7 @@ typedef struct {
     bot_raster_scratch_t scratch;
 } rim_work_t;
 
-static void rim_raster(uint16_t *buf, int shape, int tone, float sx, float sy, rim_work_t *wk)
+static void rim_raster(rim_image_t *img, int shape, int tone, float sx, float sy, rim_work_t *wk)
 {
     double *bx = wk->bx, *by = wk->by;
     float *rx = wk->rx, *ry = wk->ry;
@@ -188,16 +198,26 @@ static void rim_raster(uint16_t *buf, int shape, int tone, float sx, float sy, r
     int64_t t0 = timing_now();
     bot_pose_t pose = {.scale_x = sx, .scale_y = sy};
     bot_body_ring(shape, bx, by);
+    int x0 = SCREEN_W, y0 = SCREEN_H, x1 = 0, y1 = 0;
+    int pad = (int)ceil(RIM_PX / 2) + 1;
     for (int i = 0; i < BOT_RING_POINTS; i++) {
         double px, py;
         to_screen(&pose, bx[i], by[i], &px, &py);
+        if ((int)px - pad < x0) x0 = (int)px - pad;
+        if ((int)py - pad < y0) y0 = (int)py - pad;
+        if ((int)px + pad > x1) x1 = (int)px + pad;
+        if ((int)py + pad > y1) y1 = (int)py + pad;
         rx[i] = (float)px;
         ry[i] = (float)py;
         segs[i] = i;
     }
     rx[BOT_RING_POINTS] = rx[0];
     ry[BOT_RING_POINTS] = ry[0];
-    bot_raster_stroke(&wk->scratch, buf, NULL, SCREEN_W, SCREEN_H, 0, 0, rx, ry, BOT_RING_POINTS, segs,
+    img->x = x0 < 0 ? 0 : x0 & ~1;
+    img->y = y0 < 0 ? 0 : y0 & ~1;
+    img->w = (x1 >= SCREEN_W ? SCREEN_W : (x1 | 1) + 1) - img->x;
+    img->h = (y1 >= SCREEN_H ? SCREEN_H : (y1 | 1) + 1) - img->y;
+    bot_raster_stroke(&wk->scratch, img->pixels, NULL, img->w, img->h, img->x, img->y, rx, ry, BOT_RING_POINTS, segs,
                       (float)(RIM_PX / 2), mood_rgb(bot_rim_mood(tone)), bot_rim_alpha(tone));
     timing_add(SPAN_RIM, timing_now() - t0);
 }
@@ -224,16 +244,15 @@ void bot_view_create(lv_obj_t *parent)
 {
     s_r = 233.0 * FILL;
     bot_shape_init();
+    lw_angles_init(&s_angles);
     void *bufs[RIM_SLOTS];
     for (int v = 0; v < RIM_SLOTS; v++) {
-        bufs[v] = heap_caps_malloc(SCREEN_W * SCREEN_H * 2, MALLOC_CAP_SPIRAM);
+        bufs[v] = heap_caps_malloc(sizeof(rim_image_t), MALLOC_CAP_SPIRAM);
         assert(bufs[v]);
     }
     rim_slots_init(&s_slots, bufs);
     s_rim_canvas = canvas_create(parent);
     lv_obj_add_flag(s_rim_canvas, LV_OBJ_FLAG_HIDDEN);
-    s_glint_cache = heap_caps_calloc(GLINT_STEPS, sizeof *s_glint_cache, MALLOC_CAP_SPIRAM);
-    assert(s_glint_cache);
     s_glint = lv_obj_create(parent);
     lv_obj_remove_style_all(s_glint);
     lv_obj_set_size(s_glint, SCREEN_W, SCREEN_H);
@@ -242,9 +261,11 @@ void bot_view_create(lv_obj_t *parent)
     s_badge_gap = circle_create(parent, lv_color_black());
     s_badge_dot = circle_create(parent, lv_color_hex(mood_rgb(BOT_IDLE)));
     for (int e = 0; e < 2; e++) {
-        s_eye[e].buf = heap_caps_malloc(EYE_BUF_W * EYE_BUF_H * 3, MALLOC_CAP_SPIRAM);
+        s_eye[e].buf = heap_caps_malloc(EYE_BUF_W * EYE_BUF_H, MALLOC_CAP_SPIRAM);
         assert(s_eye[e].buf);
+        s_eye[e].base = s_eye[e].buf;
         s_eye[e].canvas = canvas_create(parent);
+        lv_obj_set_style_image_recolor(s_eye[e].canvas, lv_color_hex(0xF4F4F2), 0);
     }
     s_label_buf = heap_caps_malloc(LABEL_W * LABEL_H * 3, MALLOC_CAP_SPIRAM);
     s_label_scratch = heap_caps_malloc(LABEL_W * LABEL_H * 4, MALLOC_CAP_SPIRAM);
@@ -330,7 +351,7 @@ static void label_bins(uint8_t *alpha, int w, int h)
                 s_label_bin[i] = UINT16_MAX;
                 continue;
             }
-            int b = lw_bin(LABEL_X + s_label_cx + x + 0.5 - CX, LABEL_Y + s_label_cy + y + 0.5 - CY);
+            int b = lw_label_bin(&s_angles, LABEL_X + s_label_cx + x - (int)CX, LABEL_Y + s_label_cy + y - (int)CY);
             s_label_bin[i] = (uint16_t)b;
             bin_box_t *bb = &s_bin_box[b];
             if (x < bb->x0) bb->x0 = (int16_t)x;
@@ -448,6 +469,7 @@ static void arc_line(lv_layer_t *layer, const lv_font_t *font, const char *text,
 
 static void label_draw(void)
 {
+    int64_t started = timing_now();
     uint32_t mood_c = mood_rgb(s_rim_mood);
     uint32_t text_c = s_host.color >= 0 ? (uint32_t)s_host.color : mood_c;
     uint8_t body[8], feat[8];
@@ -491,6 +513,7 @@ static void label_draw(void)
     lv_canvas_finish_layer(tmp, &layer);
     lv_obj_delete(tmp);
     label_crop(scratch);
+    timing_add(SPAN_HOST_LABEL, timing_now() - started);
     s_label_mood = (int)s_rim_mood;
     s_label_dirty = false;
 }
@@ -508,10 +531,11 @@ static void host_sync(void)
 
 void bot_view_set_host(const ember_host_info_t *host)
 {
-    if (strcmp(host->text, s_host.text) == 0 && strcmp(host->sub, s_host.sub) == 0 && host->color == s_host.color &&
-        host->tool == s_host.tool)
-        return;
+    bool changed = strcmp(host->text, s_host.text) || host->color != s_host.color || host->tool != s_host.tool;
+    bool sub_changed = strcmp(host->sub, s_host.sub);
+    if (!changed && !sub_changed) return;
     s_host = *host;
+    if (!changed && s_label_mood != BOT_WAITING && s_label_mood != BOT_DONE) return;
     s_label_dirty = true;
     host_sync();
 }
@@ -605,12 +629,16 @@ static void glint_draw_cb(lv_event_t *e)
     if (s_tint.on) tint_draw(lv_event_get_layer(e));
     if (s_hint.on) hint_draw(lv_event_get_layer(e));
     if (s_glint_idx < 0) return;
-    const glint_step_t *st = &s_glint_cache[s_glint_idx];
+    if (s_drawn_glint != s_glint_idx) {
+        s_drawn_glint = s_glint_idx;
+        s_glint_changed = true;
+    }
+    const glint_step_t *st = &GLINT_ART[s_glint_idx];
     s_glint_img = (lv_image_dsc_t){
         .header = {.magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_A8, .w = st->box.w, .h = st->box.h,
                    .stride = st->box.w},
         .data_size = (uint32_t)(st->box.w * st->box.h),
-        .data = st->mask,
+        .data = s_glint_mask,
     };
     lv_draw_image_dsc_t d;
     lv_draw_image_dsc_init(&d);
@@ -622,34 +650,26 @@ static void glint_draw_cb(lv_event_t *e)
     lv_draw_image(lv_event_get_layer(e), &d, &a);
 }
 
-static const ring_glint_t *glint_geom(void)
-{
-    static ring_glint_t g;
-    g = (ring_glint_t){.cx = (float)CX, .cy = (float)CY, .r = (float)s_r, .hw = GLINT_HW, .tail_deg = GLINT_TAIL_DEG};
-    return &g;
-}
-
 static float glint_head(int idx) { return (float)idx * 360.0f / GLINT_STEPS - 90.0f; }
 
-static void glint_invalidate(float from_deg, float to_deg)
+static void glint_invalidate(int idx, int previous)
 {
-    float span = (to_deg - from_deg) / GLINT_PIECES;
     lv_point_t o = origin();
-    for (int i = 0; i < GLINT_PIECES; i++) {
-        ring_glint_box_t b;
-        ring_glint_span_box(glint_geom(), to_deg - span * (float)i, span, &b);
-        int x = b.x + o.x, y = b.y + s_glint_dy + o.y;
-        lv_area_t a = {x, y, x + b.w - 1, y + b.h - 1};
-        lv_obj_invalidate_area(s_glint, &a);
+    lv_area_t a;
+    bool any = false;
+    int steps[] = {idx, previous};
+    for (int i = 0; i < 2 && steps[i] >= 0; i++) {
+        const ring_glint_box_t *b = &GLINT_ART[steps[i]].box;
+        int x = b->x + o.x, y = b->y + s_glint_dy + o.y;
+        area_add(&a, &any, x, y, x + b->w - 1, y + b->h - 1);
     }
+    if (any) lv_obj_invalidate_area(s_glint, &a);
 }
 
 static void glint_hide(void)
 {
-    if (s_glint_idx >= 0) {
-        float h = glint_head(s_glint_idx);
-        glint_invalidate(h - GLINT_TAIL_DEG, h);
-    }
+    if (s_glint_idx >= 0) glint_invalidate(s_glint_idx, -1);
+    s_drawn_glint = -1;
     s_glint_idx = -1;   /* the object stays: hiding it would invalidate the whole screen */
 }
 
@@ -679,6 +699,13 @@ static bool glint_enabled(void)
 }
 
 static int glint_step(double t) { return (int)fmod(floor(t / GLINT_STEP_S), GLINT_STEPS); }
+
+int bot_view_glint_delay_ms(double t)
+{
+    double phase = fmod(t, GLINT_STEP_S);
+    int delay = (int)lround((GLINT_STEP_S - phase) * 1000) + 2;
+    return delay < 12 ? 12 : delay;
+}
 
 static int lap_step(double t)
 {
@@ -798,7 +825,7 @@ static bool tint_sync(void)
     return true;
 }
 
-bool bot_view_tick(double t, bool defer)
+bool bot_view_tick(double t, bool wiping)
 {
     rim_sync(t);
     bool hint = hint_sync();
@@ -811,28 +838,20 @@ bool bot_view_tick(double t, bool defer)
     }
     s_glint_dy = s_rim_dy;
     int idx = lap >= 0 ? lap : glint_step(t);
+    if (wiping && lap < 0 && s_glint_idx >= 0) {
+        int next = (idx + 1) % GLINT_STEPS;
+        if (s_glint_idx == next) return hint;
+        if (idx == s_glint_idx && glint_step(t + 0.012) == next) idx = next;
+    }
     if (idx == s_glint_idx) return hint;
-    if (defer && s_glint_idx >= 0 && s_glint_defer < GLINT_MAX_DEFER) {
-        s_glint_defer++;
-        return hint;
+    const glint_step_t *st = &GLINT_ART[idx];
+    ring_glint_unpack(&st->box, st->packed, s_glint_mask);
+    int previous = s_glint_idx;
+    if (previous >= 0 && (idx - previous + GLINT_STEPS) % GLINT_STEPS * 360 > GLINT_TAIL_DEG * GLINT_STEPS) {
+        glint_invalidate(previous, -1);
+        previous = -1;
     }
-    s_glint_defer = 0;
-    glint_step_t *st = &s_glint_cache[idx];
-    if (!st->mask) {
-        ring_glint_box(glint_geom(), glint_head(idx), &st->box);
-        uint8_t *m = heap_caps_malloc((size_t)(st->box.w * st->box.h), MALLOC_CAP_SPIRAM);
-        if (!m) return hint;
-        ring_glint_raster(glint_geom(), glint_head(idx), &st->box, m);
-        st->mask = m;
-    }
-    float step = 360.0f / GLINT_STEPS, to = glint_head(idx), from = to - GLINT_TAIL_DEG;
-    if (s_glint_idx >= 0) {
-        int d = (idx - s_glint_idx + GLINT_STEPS) % GLINT_STEPS;
-        float h0 = glint_head(s_glint_idx);
-        if (d <= GLINT_MAX_DEFER + 2) from = h0 - GLINT_TAIL_DEG, to = h0 + step * (float)d;
-        else glint_invalidate(h0 - GLINT_TAIL_DEG, h0);
-    }
-    glint_invalidate(from, to);
+    glint_invalidate(idx, previous);
     s_glint_idx = idx;
     return true;
 }
@@ -840,7 +859,10 @@ bool bot_view_tick(double t, bool defer)
 static void rim_canvas_show(void *ctx, void *buf)
 {
     (void)ctx;
-    lv_canvas_set_buffer(s_rim_canvas, buf, SCREEN_W, SCREEN_H, LV_COLOR_FORMAT_RGB565);
+    rim_image_t *img = buf;
+    s_rim_image = img;
+    lv_canvas_set_buffer(s_rim_canvas, img->pixels, img->w, img->h, LV_COLOR_FORMAT_RGB565);
+    lv_obj_set_pos(s_rim_canvas, img->x, img->y + s_rim_dy);
     lv_obj_invalidate(s_rim_canvas);
 }
 
@@ -870,7 +892,7 @@ static void rim_sync(double t)
     if (v != s_slots.shown) rim_slots_show(&s_slots, v, &RIM_OPS);
     if (s_rim_pose_dy != s_rim_dy) {
         s_rim_dy = s_rim_pose_dy;
-        lv_obj_set_pos(s_rim_canvas, 0, s_rim_dy);
+        if (s_rim_image) lv_obj_set_pos(s_rim_canvas, s_rim_image->x, s_rim_image->y + s_rim_dy);
     }
     label_place();
 }
@@ -914,6 +936,9 @@ typedef struct {
 } eye_job_t;
 
 static eye_job_t s_eye_job[2];
+static bool s_pair_pending;
+static canvas_t s_back[2];
+static double s_back_x[2][BOT_STROKE_MAX], s_back_y[2][BOT_STROKE_MAX];
 
 static void eye_raster(bot_raster_scratch_t *scratch, eye_job_t *j)
 {
@@ -923,24 +948,24 @@ static void eye_raster(bot_raster_scratch_t *scratch, eye_job_t *j)
     float lid_y = (float)bot_lid_line_y(j->ys, j->n, j->width, j->lid, j->keep);
     bot_raster_lid_box(lid_y, &j->oy, &j->h);
     int w = j->w, h = j->h;
+    if (w * h > EYE_HALF_PIXELS && eye->buf != eye->base) {
+        eye->buf = eye->base;
+        eye->w = 0;
+    }
     float fx[BOT_STROKE_MAX], fy[BOT_STROKE_MAX];
     int segs[BOT_STROKE_MAX];
     for (int i = 0; i < j->n; i++) { fx[i] = (float)j->xs[i]; fy[i] = (float)j->ys[i]; }
     for (int i = 0; i + 1 < j->n; i++) segs[i] = i;
-    if (w != eye->w || h != eye->h) {
-        const uint16_t white = (uint16_t)(((0xF4 >> 3) << 11) | ((0xF4 >> 2) << 5) | (0xF2 >> 3));
-        for (int i = 0; i < w * h; i++) eye->buf[i] = white;
-        eye->w = w;
-        eye->h = h;
-    }
-    bot_raster_stroke_below(scratch, NULL, (uint8_t *)(eye->buf + w * h), lid_y, w, h, j->ox, j->oy, fx, fy, j->n - 1, segs,
+    eye->w = w;
+    eye->h = h;
+    bot_raster_stroke_below(scratch, NULL, eye->buf, lid_y, w, h, j->ox, j->oy, fx, fy, j->n - 1, segs,
                             hw, 0xF4F4F2, 1.0f);
 }
 
 static void eye_show(const eye_job_t *j)
 {
     canvas_t *eye = j->eye;
-    lv_canvas_set_buffer(eye->canvas, eye->buf, j->w, j->h, LV_COLOR_FORMAT_RGB565A8);
+    lv_canvas_set_buffer(eye->canvas, eye->buf, j->w, j->h, LV_COLOR_FORMAT_A8);
     lv_obj_set_pos(eye->canvas, j->ox, j->oy);
     lv_obj_invalidate(eye->canvas);
     eye->x = j->ox;
@@ -953,20 +978,77 @@ static void eye_task(void *arg)
     static bot_raster_scratch_t scratch;
     for (;;) {
         xSemaphoreTake(s_eye_go, portMAX_DELAY);
+        if (s_pair_pending) eye_raster(&scratch, &s_eye_job[0]);
         eye_raster(&scratch, &s_eye_job[1]);
         xSemaphoreGive(s_eye_done);
     }
 }
 
-static void eyes_draw(const double ex[2][BOT_STROKE_MAX], const double ey[2][BOT_STROKE_MAX], const bot_stroke_t st[2],
-                      const double width[2])
+static void eyes_wait(void)
+{
+    if (xSemaphoreTake(s_eye_done, pdMS_TO_TICKS(1000)) != pdTRUE) esp_system_abort("bot_view: eye raster task stalled 1 s");
+}
+
+static void eyes_prepare(const double ex[2][BOT_STROKE_MAX], const double ey[2][BOT_STROKE_MAX],
+                         const bot_stroke_t st[2], const double width[2])
+{
+    if (s_pair_pending) return;
+    const int half = EYE_HALF_PIXELS;
+    for (int e = 0; e < 2; e++) {
+        int x, y, w, h;
+        eye_box(ex[e], ey[e], st[e].n, width[e], &x, &y, &w, &h);
+        if (w * h > half || s_eye[e].w * s_eye[e].h > half) return;
+        uint8_t *base = s_eye[e].base;
+        s_back[e] = (canvas_t){.buf = s_eye[e].buf == base ? base + half : base};
+        memcpy(s_back_x[e], ex[e], st[e].n * sizeof(double));
+        memcpy(s_back_y[e], ey[e], st[e].n * sizeof(double));
+        s_eye_job[e] = (eye_job_t){.eye = &s_back[e], .xs = s_back_x[e], .ys = s_back_y[e], .n = st[e].n,
+                                   .width = width[e], .lid = st[e].lid, .keep = st[e].keep};
+    }
+    s_pair_pending = true;
+    xSemaphoreGive(s_eye_go);
+}
+
+static bool eyes_accept(const double ex[2][BOT_STROKE_MAX], const double ey[2][BOT_STROKE_MAX],
+                        const bot_stroke_t st[2], const double width[2], bool visible)
+{
+    if (!s_pair_pending) return false;
+    if (visible) eyes_wait();
+    else if (xSemaphoreTake(s_eye_done, 0) != pdTRUE) return false;
+    s_pair_pending = false;
+    for (int e = 0; e < 2; e++) {
+        const eye_job_t *j = &s_eye_job[e];
+        if (j->n != st[e].n || j->width != width[e] || j->lid != st[e].lid || j->keep != st[e].keep ||
+            memcmp(j->xs, ex[e], j->n * sizeof(double)) || memcmp(j->ys, ey[e], j->n * sizeof(double))) return false;
+    }
+    for (int e = 0; e < 2; e++) {
+        eye_job_t *j = &s_eye_job[e];
+        j->eye = &s_eye[e];
+        j->eye->w = j->w;
+        j->eye->h = j->h;
+        j->eye->buf = s_back[e].buf;
+    }
+    return true;
+}
+
+static bool eyes_draw(const double ex[2][BOT_STROKE_MAX], const double ey[2][BOT_STROKE_MAX], const bot_stroke_t st[2],
+                      const double width[2], bool visible)
 {
     static bot_raster_scratch_t scratch;
-    for (int e = 0; e < 2; e++) s_eye_job[e] = (eye_job_t){.eye = &s_eye[e], .xs = ex[e], .ys = ey[e], .n = st[e].n, .width = width[e], .lid = st[e].lid, .keep = st[e].keep};
-    xSemaphoreGive(s_eye_go);
-    eye_raster(&scratch, &s_eye_job[0]);
-    if (xSemaphoreTake(s_eye_done, pdMS_TO_TICKS(1000)) != pdTRUE) esp_system_abort("bot_view: eye raster task stalled 1 s");
+    if (!eyes_accept(ex, ey, st, width, visible)) {
+        if (!visible) {
+            eyes_prepare(ex, ey, st, width);
+            return false;
+        }
+        for (int e = 0; e < 2; e++)
+            s_eye_job[e] = (eye_job_t){.eye = &s_eye[e], .xs = ex[e], .ys = ey[e], .n = st[e].n,
+                                       .width = width[e], .lid = st[e].lid, .keep = st[e].keep};
+        xSemaphoreGive(s_eye_go);
+        eye_raster(&scratch, &s_eye_job[0]);
+        eyes_wait();
+    }
     for (int e = 0; e < 2; e++) eye_show(&s_eye_job[e]);
+    return true;
 }
 
 void bot_view_chase(bool merge, bool wipe)
@@ -1019,6 +1101,11 @@ static void eyes_merged(const double ex[2][BOT_STROKE_MAX], const double ey[2][B
 
 void bot_view_update(const bot_pose_t *p, double t)
 {
+    bot_view_update_rows(p, t, 0, SCREEN_H - 1);
+}
+
+bool bot_view_update_rows(const bot_pose_t *p, double t, int y1, int y2)
+{
     /* Static, not stack: large locals overflowed the BSP's 8 KB LVGL task stack. */
     static bot_stroke_t st[2];
     static double ex[2][BOT_STROKE_MAX], ey[2][BOT_STROKE_MAX], width[2];
@@ -1038,8 +1125,18 @@ void bot_view_update(const bot_pose_t *p, double t)
         for (int i = 0; i < st[e].n; i++) to_screen(p, st[e].x[i], st[e].y[i], &ex[e][i], &ey[e][i]);
         width[e] = st[e].width * k;
     }
-    if (s_merge) eyes_merged(ex, ey, st, width);
-    eyes_draw(ex, ey, st, width);
+    bool visible = y1 <= 0 && y2 >= SCREEN_H - 1;
+    if (!visible) {
+        int dy = origin().y;
+        for (int e = 0; e < 2 && !visible; e++) {
+            int x, y, w, h;
+            eye_box(ex[e], ey[e], st[e].n, width[e], &x, &y, &w, &h);
+            int old = s_eye[e].y + dy;
+            visible = (y + dy <= y2 && y + dy + h > y1) || (s_eye[e].h > 0 && old <= y2 && old + s_eye[e].h > y1);
+        }
+    }
+    if (visible && (s_merge || glint_enabled())) eyes_merged(ex, ey, st, width);
+    bool drawn = (visible || !s_wipe_on) && eyes_draw(ex, ey, st, width, visible);
 
     if (p->badge > 0.01) {
         double cx, cy;
@@ -1057,6 +1154,7 @@ void bot_view_update(const bot_pose_t *p, double t)
         lv_obj_add_flag(s_badge_gap, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(s_badge_dot, LV_OBJ_FLAG_HIDDEN);
     }
+    return drawn;
 }
 
 void bot_view_rim_hold(bool hold)

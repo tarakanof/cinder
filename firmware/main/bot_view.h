@@ -14,6 +14,8 @@
 void bot_view_create(lv_obj_t *parent);
 /* LVGL task only; t: the frame's time, bot_pose's clock. */
 void bot_view_update(const bot_pose_t *p, double t);
+/* Retry on false. Covered eyes can finish early, visible eyes always finish in this call. */
+bool bot_view_update_rows(const bot_pose_t *p, double t, int y1, int y2);
 double bot_view_radius_px(void);
 /* LVGL task only; text "" hides the label. */
 void bot_view_set_host(const ember_host_info_t *host);
@@ -31,7 +33,9 @@ void bot_view_set_offline(bool on);
 /* LVGL task only: how old Ember's last answer is, under the link glyph. Shown only while the glyph is; "" or NULL hides it. */
 void bot_view_set_age(const char *age);
 /* t in seconds; LVGL task only. Returns true when it invalidated a step. */
-bool bot_view_tick(double t, bool defer);
+bool bot_view_tick(double t, bool wiping);
+bool bot_view_take_glint_draw(void);
+int bot_view_glint_delay_ms(double t);
 /* LVGL task only: a demo's chase shows the glint in any mood with the round outline, working ring setting or not. */
 void bot_view_glint_force(bool on);
 /* Screen degrees, 0 = 3 o'clock, clockwise. */

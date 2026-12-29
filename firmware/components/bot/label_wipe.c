@@ -15,6 +15,25 @@ int lw_bin(double dx, double dy)
     return wrap_bin((int)floor(deg));
 }
 
+void lw_angles_init(lw_angles_t *angles)
+{
+    for (int i = 0; i < 90; i++) angles->slope[i] = (float)tan(i * M_PI / 180);
+}
+
+int lw_label_bin(const lw_angles_t *angles, int x, int y)
+{
+    int dx = x < 0 ? -x - 1 : x;
+    if (dx == y) return x < 0 ? 135 : 45;
+    float slope = (y + 0.5f) / (dx + 0.5f);
+    int lo = 0, hi = 90;
+    while (hi - lo > 1) {
+        int mid = (hi + lo) / 2;
+        if (slope < angles->slope[mid]) hi = mid;
+        else lo = mid;
+    }
+    return x < 0 ? 179 - lo : lo;
+}
+
 static double unwrap(double deg, double ref)
 {
     while (deg - ref > 180) deg -= 360;

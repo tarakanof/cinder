@@ -196,46 +196,76 @@ static void test_page_go(lv_obj_t *wipe)
     CHECK(dots && wipe->invalid == 1, "a step starts the wipe and the dots");
     CHECK(dots && dots->kids[1]->bg == 0xFFFFFF && dots->kids[0]->bg == 0x4A4A4A, "the page's dot is white");
     CHECK(drawn(wipe) > 0, "the wipe draws");
-    page_fx_frame(10.1);
+    lv_area_t full = {0, 0, 471, 465}, areas[2] = {full};
+    uint8_t joined[2] = {0, 1};
+    CHECK(page_fx_clip_areas(areas, joined, 1, 2) == 2 && areas[0].y1 == 442 && !joined[1]
+          && areas[1].x1 == 442 && areas[1].x2 == 449 && areas[1].y1 == 212 && areas[1].y2 == 251,
+          "show the entire dot column over the first strip");
+    CHECK(page_fx_clip_areas(areas, joined, 1, 2) == 1, "unchanged dots need no extra transfer");
+    int32_t lo = 0, hi = 465;
+    CHECK(page_fx_clip_rows(&lo, &hi) && lo == 442 && hi == 465, "first forward strip %d..%d", lo, hi);
+    lo = 100;
+    hi = 129;
+    CHECK(!page_fx_clip_rows(&lo, &hi), "a covered update waits for the edge");
+    page_fx_frame(10.05, false);
+    lo = 0;
+    hi = 465;
+    CHECK(page_fx_clip_rows(&lo, &hi) && lo == 398, "late page step fits one 60-row buffer with the fade");
     CHECK(wipe->invalid == 2, "the wipe invalidates the rows it moved over");
+    for (int i = 1; i <= 8; i++) page_fx_frame(10.05 + i * 0.016, false);
     CHECK(drawn(wipe) > 0, "and draws on");
     int forward_y1 = s_last_y1;
     CHECK(forward_y1 < 100, "a forward step wipes from the top, y1 %d", forward_y1);
-    page_fx_frame(10.1);
-    CHECK(wipe->invalid == 2, "no move, no invalidate");
+    int same = wipe->invalid;
+    page_fx_frame(10.05 + 8 * 0.016, false);
+    CHECK(wipe->invalid == same, "no move, no invalidate");
 
     nav.pos = 2;
     page_go(&nav, 1, 10.5);
     CHECK(top_with(3, 3) == dots && dots->kids[2]->bg == 0xFFFFFF && dots->kids[1]->bg == 0x4A4A4A, "a second step recolours the same dots");
-    page_fx_frame(11.49);
+    page_fx_frame(10.58, true);
+    areas[0] = full;
+    CHECK(page_fx_clip_areas(areas, joined, 1, 2) == 2 && areas[0].y1 == 442 && areas[1].y1 == 212,
+          "recoloured dots update even while waiting for weather");
+    page_fx_frame(11.49, false);
     CHECK(top_with(3, 3), "dots stay TS_DOTS_S after the last step");
-    page_fx_frame(11.5);
-    CHECK(!top_with(3, 3), "then they go");
-    page_fx_frame(30);
+    page_fx_frame(11.5, false);
+    CHECK(dots && dots->hidden, "expired dots hide without freeing");
+    page_fx_frame(30, false);
     int inv = wipe->invalid;
     CHECK(!drawn(wipe), "a wipe that ended draws nothing");
-    page_fx_frame(40);
+    page_fx_frame(40, false);
     CHECK(wipe->invalid == inv, "and stops invalidating");
 
     nav.pos = 0;
     page_go(&nav, -1, 50);
+    CHECK(top_with(3, 3) == dots && dots && !dots->hidden, "show cached dots again");
     CHECK(wipe->invalid == inv + 1, "back wipes too");
-    page_fx_frame(50.1);
+    lo = 0;
+    hi = 465;
+    CHECK(page_fx_clip_rows(&lo, &hi) && lo == 0 && hi == 23, "first reverse strip %d..%d", lo, hi);
+    areas[0] = full;
+    CHECK(page_fx_clip_areas(areas, joined, 1, 1) == 1 && areas[0].y2 == 465, "full invalidation buffer keeps the original damage");
+    for (int i = 1; i <= 9; i++) page_fx_frame(50 + i * 0.016, false);
     CHECK(drawn(wipe) > 0 && s_last_y1 > 100, "back wipes from the bottom, y1 %d", s_last_y1);
     nav.n = 2;
     dots_refresh(&nav);
     CHECK(!top_with(3, 3) && top_with(2, 3), "a new page list rebuilds the dots");
-    page_fx_frame(50.5);
+    CHECK(page_fx_clip_areas(areas, joined, 1, 2) == 2 && areas[1].y1 == 212 && areas[1].y2 == 251,
+          "shrinking the list clears the old column too");
+    page_fx_frame(50.5, false);
     CHECK(top_with(2, 3), "a rebuild keeps the time left");
-    page_fx_frame(51);
-    CHECK(!top_with(2, 3), "no more than that");
+    page_fx_frame(51, false);
+    CHECK(top_with(2, 3) && top_with(2, 3)->hidden, "no more than that");
+    dots_refresh(&nav);
+    CHECK(!top_with(2, 3), "changing the list while hidden does not show dots");
     page_go(&nav, -1, 60);
-    page_fx_frame(60.5);
+    page_fx_frame(60.5, false);
     nav.n = 1;
     dots_refresh(&nav);
     CHECK(!top_with(2, 3) && !top_with(1, 3), "one page: no dots");
     dots_refresh(&nav);
-    page_fx_frame(90);
+    page_fx_frame(90, false);
 }
 
 static void test_page_jump(lv_obj_t *wipe)
@@ -249,27 +279,27 @@ static void test_page_jump(lv_obj_t *wipe)
     s_goto_ok = true;
     page_jump(&nav, 3, 210);
     CHECK(s_goto_pos == 3 && nav.pos == 3 && wipe->invalid == inv + 1 && top_with(4, 3), "a jump ahead starts the wipe and the dots");
-    CHECK(drawn(wipe) > 0 && s_last_y1 < 100, "forward: from the top, y1 %d", s_last_y1);
+    CHECK(drawn(wipe) > 0 && s_last_y1 >= 442, "forward: first strip at the bottom, y1 %d", s_last_y1);
     lv_obj_t *dots = top_with(4, 3);
     CHECK(dots && dots->kids[3]->bg == 0xFFFFFF && dots->kids[1]->bg == 0x4A4A4A, "the jump's page has the white dot");
-    page_fx_frame(230);
+    page_fx_frame(230, false);
 
     page_jump(&nav, 2, 300);
-    page_fx_frame(300.1);
+    for (int i = 1; i <= 9; i++) page_fx_frame(300 + i * 0.016, false);
     CHECK(drawn(wipe) > 0 && s_last_y1 > 100, "one back: from the bottom, y1 %d", s_last_y1);
-    page_fx_frame(330);
+    page_fx_frame(330, false);
 
     nav.pos = 3;
     page_jump(&nav, 0, 400);
-    page_fx_frame(400.1);
+    for (int i = 1; i <= 9; i++) page_fx_frame(400 + i * 0.016, false);
     CHECK(drawn(wipe) > 0 && s_last_y1 < 100, "last to first is one step round the list: from the top, y1 %d", s_last_y1);
-    page_fx_frame(430);
+    page_fx_frame(430, false);
 
     nav.pos = 0;
     page_jump(&nav, 3, 500);
-    page_fx_frame(500.1);
+    for (int i = 1; i <= 9; i++) page_fx_frame(500 + i * 0.016, false);
     CHECK(drawn(wipe) > 0 && s_last_y1 > 100, "first to last is one step back round the list: from the bottom, y1 %d", s_last_y1);
-    page_fx_frame(530);
+    page_fx_frame(530, false);
 }
 
 static void test_fx_pause(lv_obj_t *wipe)
@@ -281,7 +311,9 @@ static void test_fx_pause(lv_obj_t *wipe)
     page_fx_pause();
     CHECK(!top_with(3, 3), "the OTA face drops the dots");
     CHECK(!drawn(wipe), "and stops the wipe");
-    page_fx_frame(100.1);
+    int32_t lo = 0, hi = 465;
+    CHECK(page_fx_clip_rows(&lo, &hi) && lo == 0 && hi == 465, "OTA is never clipped");
+    page_fx_frame(100.1, false);
     CHECK(wipe->invalid == inv, "which no longer moves");
     page_fx_pause();
 }
@@ -467,6 +499,53 @@ int main(void)
     test_page_go(wipe);
     test_page_jump(wipe);
     test_fx_pause(wipe);
+    wipe_start(1, 600);
+    int32_t lo = 0, hi = 465;
+    page_fx_frame(600.4, true);
+    CHECK(page_fx_clip_rows(&lo, &hi) && lo == 442, "weather waits for first paint");
+    page_fx_frame(600.416, false);
+    lo = 0;
+    CHECK(page_fx_clip_rows(&lo, &hi) && lo > 0 && lo < 442, "weather reveals from the waiting strip");
+    int prev = lo;
+    page_fx_frame(600.51, false);
+    lo = 0;
+    CHECK(page_fx_clip_rows(&lo, &hi) && lo == prev - 44, "late weather frame advances one bounded strip");
+    for (int i = 0; i < 10; i++) page_fx_frame(600.6 + i * 0.016, false);
+    CHECK(!page_fx_wipe_start(), "weather reaches the last strip");
+    wipe_start(-1, 610);
+    page_fx_frame(610.4, true);
+    page_fx_frame(610.8, true);
+    CHECK(!page_fx_wipe_start(), "a stalled bake cannot hold the wipe indefinitely");
+    for (int dir = -1; dir <= 1; dir += 2) {
+        wipe_start(dir, 615);
+        double tick = 615;
+        int period = page_fx_bot_period_ms(16);
+        CHECK(period == 16, "bot opening keeps normal cadence");
+        for (int strip = 1; strip <= 14 && page_fx_wipe_start(); strip++) {
+            tick += period * 0.001;
+            page_fx_frame(tick, false);
+            period = page_fx_bot_period_ms(16);
+            CHECK(period >= 10 && period <= 21, "bounded frame period %d", period);
+            if (strip == 4 || strip == 8) CHECK(period < 16, "start expensive strip %d early", strip + 1);
+        }
+        CHECK(!page_fx_wipe_start() && tick >= 615.17 && tick <= 615.21, "bot reveal duration %.3f", tick - 615);
+        CHECK(page_fx_finishing(tick) && !page_fx_finishing(tick + 0.016), "only the last frame finishes the bot wipe");
+        CHECK(page_fx_resume_budget_ms(tick + 0.003) == 9 && page_fx_resume_budget_ms(tick + 0.010) == 4 &&
+              page_fx_resume_budget_ms(tick + 0.016) == 0, "glint wait shrinks with time since the final tick");
+        wipe_start(dir, 620);
+        CHECK(!page_fx_finishing(620), "new wipe resets the final frame");
+        CHECK(page_fx_resume_budget_ms(620) == 0, "a new wipe cancels the glint wait");
+        int frames = 0;
+        while (page_fx_wipe_start() && frames < 14) {
+            int before = wipe->invalid;
+            page_fx_frame(620 + ++frames * 0.022, false);
+            CHECK(page_fx_finishing(620 + frames * 0.022) == !page_fx_wipe_start(), "late final strip in direction %d", dir);
+            if (before == wipe->invalid) continue;
+            lv_area_t a = wipe->dirty;
+            CHECK(a.y2 - a.y1 + 1 <= 60 && !(a.y1 & 1) && (a.y2 & 1), "one aligned strip %d..%d", a.y1, a.y2);
+        }
+        CHECK(!page_fx_wipe_start() && frames >= 10, "late frames reveal in bounded steps in direction %d", dir);
+    }
     test_reset(reset);
     test_hold(hold);
     test_pomo_page();

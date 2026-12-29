@@ -52,10 +52,48 @@ static bool capsule_span(float ax, float ay, float bx, float by, float cy, float
     return l <= h;
 }
 
+static void capsule_alpha(uint8_t *alpha, int w, int h, int ox, int oy, float ax, float ay, float bx, float by, float hw)
+{
+    float outer = hw + 0.5f, inner = hw - 0.5f;
+    memset(alpha, 0, (size_t)w * h);
+    for (int y = 0; y < h; y++) {
+        float cy = oy + y + 0.5f, lo, hi;
+        if (!capsule_span(ax, ay, bx, by, cy, outer, &lo, &hi)) continue;
+        int start = (int)ceilf(lo - ox - 0.5f), end = (int)floorf(hi - ox - 0.5f);
+        if (start < 0) start = 0;
+        if (end >= w) end = w - 1;
+        if (start > end) continue;
+        uint8_t *row = alpha + y * w;
+        int left = end + 1, right = end;
+        if (inner > 0 && capsule_span(ax, ay, bx, by, cy, inner, &lo, &hi)) {
+            left = (int)ceilf(lo - ox - 0.5f);
+            right = (int)floorf(hi - ox - 0.5f);
+            if (left < start) left = start;
+            if (right > end) right = end;
+            if (left <= right) memset(row + left, 255, (size_t)(right - left + 1));
+        }
+        for (int x = start; x <= end; x++) {
+            if (x == left && left <= right) {
+                x = right;
+                continue;
+            }
+            float d2 = seg_dist2(ox + x + 0.5f, cy, ax, ay, bx, by);
+            if (d2 >= outer * outer) continue;
+            float cov = hw - sqrtf(d2) + 0.5f;
+            row[x] = cov <= 0 ? 0 : (cov >= 1 ? 255 : (uint8_t)(cov * 255));
+        }
+    }
+}
+
 void bot_raster_stroke(bot_raster_scratch_t *scratch, uint16_t *buf, uint8_t *alpha, int w, int h, int ox,
                        int oy, const float *xs, const float *ys, int nseg, const int *segs, float hw, uint32_t rgb,
                        float gain)
 {
+    if (!buf && alpha && nseg == 1) {
+        int i = segs[0];
+        capsule_alpha(alpha, w, h, ox, oy, xs[i], ys[i], xs[i + 1], ys[i + 1], hw);
+        return;
+    }
     int *row_segs = scratch->row_segs;
     uint8_t *state = scratch->state;
     const float r_out = hw + 0.5f, r_in = hw - 0.5f, out2 = r_out * r_out;
