@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Cinder • Motion prototype</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --ink: var(--foreground, #f4f4f2);
+        --dim: var(--muted-foreground, #abaeb7);
+        --line: var(--border, #383940);
+        --mint: #8df0bf;
+      }
+      body {
+        margin: 0;
+        color: var(--ink);
+        font: 14px/1.45 var(--font-sans, system-ui);
+      }
+      @media (prefers-color-scheme: light) {
+        :root {
+          color-scheme: light;
+          --ink: var(--foreground, #171b20);
+          --dim: var(--muted-foreground, #565b61);
+          --line: var(--border, #dadce0);
+        }
+      }
+      main {
+        width: min(96%, 850px);
+        margin: 14px auto;
+      }
+      header,
+      nav,
+      .row,
+      .switch,
+      footer {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      header {
+        border-bottom: 1px solid var(--line);
+        padding-bottom: 14px;
+      }
+      small,
+      output,
+      .tag {
+        font: 12px var(--font-mono, monospace);
+        color: var(--dim);
+      }
+      button,
+      select {
+        font: inherit;
+        font-weight: 500;
+        color: inherit;
+        cursor: pointer;
+        border: 1px solid var(--line);
+        background: transparent;
+        border-radius: 9px;
+        padding: 7px 11px;
+      }
+      select {
+        background: var(--background, Canvas);
+      }
+      button:hover {
+        background: #8882;
+      }
+      button[aria-pressed="true"],
+      .switch {
+        color: #101d19;
+        background: var(--mint);
+        border-color: transparent;
+      }
+      nav {
+        justify-content: start;
+        margin: 14px 0;
+      }
+      .stage {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 4%;
+        text-align: center;
+      }
+      canvas {
+        display: block;
+        width: 94%;
+        max-width: 466px;
+        aspect-ratio: 1;
+        margin: 12px auto 16px;
+        border-radius: 50%;
+        background: black;
+        box-shadow:
+          0 0 0 3px #33363a,
+          0 0 0 5px #15161a,
+          0 7px 15px #0002;
+      }
+      strong {
+        font-size: 17px;
+        letter-spacing: -0.4px;
+      }
+      .track {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin: 20px 0 12px;
+      }
+      input {
+        flex: 1;
+        min-width: 40px;
+        accent-color: #42b989;
+      }
+      p {
+        margin: 6px 0;
+        color: var(--dim);
+      }
+      footer {
+        border-top: 1px solid var(--line);
+        margin-top: 16px;
+        padding-top: 12px;
+      }
+      .switch {
+        position: sticky;
+        bottom: 8px;
+        border-radius: 24px;
+        width: fit-content;
+        margin: 16px auto 10px;
+        box-shadow: 0 4px 18px #0002;
+        flex-wrap: nowrap;
+      }
+      .switch button {
+        border: none;
+        font-size: 18px;
+        border-radius: 24px;
+        padding: 8px 15px;
+      }
+      .switch b {
+        min-width: 110px;
+        text-align: center;
+      }
+      #note {
+        min-height: 3em;
+      }
+      @media (max-width: 520px) {
+        button,
+        select {
+          padding: 6px;
+          font-size: 12px;
+        }
+        small,
+        .tag,
+        output {
+          font-size: 11px;
+        }
+        .stage {
+          gap: 6%;
+        }
+        main {
+          width: 95%;
+        }
+        nav {
+          gap: 4px;
+        }
+        strong {
+          font-size: 15px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <small>CINDER &nbsp; / &nbsp; MOTION PROTOTYPE</small>
+        <div class="row">
+          <label
+            ><select id="fps" aria-label="Simulated frames per second">
+              <option>60</option>
+              <option>50</option>
+              <option>45</option>
+              <option>40</option>
+            </select>
+            fps</label
+          >
+          <select id="speed" aria-label="Playback speed">
+            <option value="1">1× speed</option>
+            <option value=".5">½ speed</option>
+            <option value=".25">¼ speed</option>
+          </select>
+        </div>
+      </header>
+      <nav id="clips" aria-label="Motion clips"></nav>
+      <section class="stage">
+        <div>
+          <strong>Current</strong><canvas id="left" width="466" height="466"></canvas
+          ><small id="lstat"></small>
+        </div>
+        <div>
+          <strong id="name"></strong><canvas id="right" width="466" height="466"></canvas
+          ><small id="rstat"></small>
+        </div>
+      </section>
+      <div class="track">
+        <button id="play">Pause</button><button id="reset" aria-label="Replay">↺</button
+        ><input type="range" min="0" value="0" id="time" aria-label="Clip time" /><output
+          id="clock"
+        ></output>
+      </div>
+      <div class="row">
+        <div class="row" id="choices"></div>
+        <small id="budget"></small>
+      </div>
+      <p id="note"></p>
+      <footer>
+        <small>466 px visible · simulated cadence</small
+        ><label><input type="checkbox" id="reverse" /> Reverse swipe</label>
+      </footer>
+      <div class="switch">
+        <button id="prev" aria-label="Previous design">←</button><b id="which"></b
+        ><button id="next" aria-label="Next design">→</button>
+      </div>
+    </main>
+    <script src="motion.js"></script>
+    <script src="player.js"></script>
+  </body>
+</html>
