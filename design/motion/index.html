@@ -79,9 +79,13 @@
       }
       .stage {
         display: grid;
-        grid-template-columns: 1fr 1fr;
+        grid-template-columns: repeat(var(--count), minmax(0, 1fr));
         gap: 4%;
         text-align: center;
+      }
+      .stage small {
+        display: block;
+        min-height: 2.6em;
       }
       canvas {
         display: block;
@@ -190,16 +194,7 @@
         </div>
       </header>
       <nav id="clips" aria-label="Motion clips"></nav>
-      <section class="stage">
-        <div>
-          <strong>Current</strong><canvas id="left" width="466" height="466"></canvas
-          ><small id="lstat"></small>
-        </div>
-        <div>
-          <strong id="name"></strong><canvas id="right" width="466" height="466"></canvas
-          ><small id="rstat"></small>
-        </div>
-      </section>
+      <section class="stage" id="stage"></section>
       <div class="track">
         <button id="play">Pause</button><button id="reset" aria-label="Replay">↺</button
         ><input type="range" min="0" value="0" id="time" aria-label="Clip time" /><output

@@ -1,6 +1,9 @@
 const $ = (id) => document.getElementById(id);
 const { variants, wipe, pose, smooth, clamp } = Motion;
-const designs = ["blink", "feather", "iris"];
+const trio = ["soft", "living", "reverse"];
+const designs = ["wake", "all", ...trio, "iris", "blink", "feather"];
+const title = (id) => (id === "all" ? "All three" : variants[id].name);
+let panels = [];
 const clips = {
   tour: ["Round trip", 3000],
   out: ["Leave", 1120],
@@ -10,8 +13,8 @@ const clips = {
   pages: ["Pages", 1300],
 };
 const requested = new URLSearchParams(location.search).get("variant");
-let design = designs.includes(requested) ? requested : "blink",
-  clip = "tour",
+let design = designs.includes(requested) ? requested : "wake",
+  clip = design === "wake" ? "enter" : "tour",
   fps = 60,
   t = 0,
   running = true,
@@ -103,20 +106,21 @@ function page(c, kind, p, ms) {
     c.fillText("16:04", 233, 273);
   }
 }
-function composite(c, id, f, down) {
+function composite(c, id, f, down, inward) {
   const { band } = variants[id],
-    d = f.pos;
+    d = inward ? 233 + band - f.pos : f.pos;
   c.drawImage(old.canvas, 0, 0);
   c.save();
-  if (id === "iris") {
+  if (variants[id].radial) {
     const r = Math.max(0, d - band);
     if (!d) {
       c.restore();
       return;
     }
     const g = c.createRadialGradient(233, 233, r, 233, 233, d);
-    g.addColorStop(0, "black");
-    g.addColorStop(1, "transparent");
+    const alpha = Math.min(1, d / band);
+    g.addColorStop(0, "rgba(0,0,0," + (inward ? 1 - alpha : alpha) + ")");
+    g.addColorStop(1, inward ? "black" : "transparent");
     fresh.globalCompositeOperation = "destination-in";
     fresh.fillStyle = g;
     fresh.fillRect(0, 0, 466, 466);
@@ -158,7 +162,7 @@ function draw(c, id, ms) {
   const cue = clip === "tour" ? (back ? 2100 : 600) : 300;
   const local = ms - Math.round(cue / dt) * dt;
   const leaving = !back && clip !== "pages";
-  const { age, p, frame } = Motion.transition(id, local, dt, end, leaving, back);
+  const { age, p, frame, inward } = Motion.transition(id, local, dt, end, leaving, back);
   const a = leaving ? "bot" : "weather",
     b = back ? "bot" : leaving ? "weather" : "timer";
   if (frame < 0) {
@@ -178,9 +182,22 @@ function draw(c, id, ms) {
     return;
   }
   page(old, a, p, ms - age);
-  composite(c, id, seq[frame], back !== $("reverse").checked);
+  composite(c, id, seq[frame], back !== $("reverse").checked, inward);
 }
 const descriptions = {
+  wake: ["Both use the same 42 px edge and easing. On the right, the lids open together from 148 to 348 ms into the return."],
+  all: [
+    "Soft blends across a wide edge. Living opens its eyes during the reveal. Reverse closes around a goodbye blink.",
+    "Compare a glide, a firm stop and a small overshoot.",
+    "Compare staggered, synchronized and quick eyelids.",
+  ],
+  soft: [
+    "A 42 px feather softens the boundary. The aperture accelerates slowly and settles at the rim.",
+  ],
+  living: ["The eyes open 112 ms into the return, lift toward you and settle as the ring arrives."],
+  reverse: [
+    "The new page enters from the rim. The bot blinks goodbye inside the closing circle. Return opens from the centre.",
+  ],
   blink: [
     "Close before leaving. Return with eyes shut, then open one frame after the last strip. The 12 px edge leaves 48 rows for motion.",
     "A 108 ms glance lands without overshoot. The blink covers the jump back to the start of the line.",
@@ -199,8 +216,7 @@ const descriptions = {
 };
 function render() {
   const ms = (Motion.frameIndex(t, fps) * 1000) / fps;
-  draw($("left").getContext("2d"), "current", ms);
-  draw($("right").getContext("2d"), design, ms);
+  for (const { ctx, id } of panels) draw(ctx, id, ms);
   $("time").value = t;
   $("clock").textContent = Math.round(ms) + " ms";
 }
@@ -215,9 +231,23 @@ function buttons(container, keys, label, action) {
 }
 function setup() {
   fps = +$("fps").value;
-  for (const id of ["current", design]) plans[id] = wipe(id, fps);
-  $("name").textContent = variants[design].name;
-  $("which").textContent = "0" + (designs.indexOf(design) + 1) + " / " + variants[design].name;
+
+  const ids = design === "all" ? trio : [design === "wake" ? "soft" : "current", design];
+  $("stage").style.setProperty("--count", ids.length);
+  $("stage").replaceChildren();
+  panels = ids.map((id) => {
+    plans[id] = wipe(id, fps);
+    const box = document.createElement("div"),
+      canvas = document.createElement("canvas"),
+      stat = document.createElement("small"),
+      heading = document.createElement("strong");
+    heading.textContent = title(id);
+    canvas.width = canvas.height = 466;
+    box.append(heading, canvas, stat);
+    $("stage").append(box);
+    return { id, ctx: canvas.getContext("2d"), stat };
+  });
+  $("which").textContent = title(design);
   $("time").max = clips[clip][1];
   for (const b of document.querySelectorAll("[data-key]"))
     b.setAttribute("aria-pressed", String([clip, design].includes(b.dataset.key)));
@@ -225,23 +255,26 @@ function setup() {
   $("note").textContent =
     clip === "pages" && design === "blink"
       ? "Without a bot, use the same 12 px directional edge and skip the eyelid cue."
-      : descriptions[design][k];
+      : (descriptions[design][k] ?? descriptions[variants[design].style][k]);
+  if (!k && clip === "pages" && (design === "all" || trio.includes(design)))
+    $("note").textContent =
+      "Soft and Living expand from the centre. Reverse reveals the timer from the rim inward.";
   if (design === "blink" && (clip === "tour" || clip === "out"))
     $("note").textContent =
       "The eyes close for " +
       Math.round((Math.ceil(0.072 * fps) * 1000) / fps) +
       " ms before the wipe. On return they open one frame after the last strip.";
-  $("reverse").disabled = !!k;
-  for (const [id, stat] of [
-    ["current", "lstat"],
-    [design, "rstat"],
-  ]) {
+  if (design === "wake" && !["tour", "enter"].includes(clip))
+    $("note").textContent = "Both versions match in this clip. Select Return to compare the eye opening.";
+  $("reverse").disabled = !!k || design === "all" || design === "wake";
+  for (const { id, stat } of panels) {
+    const style = variants[id].style || id;
     const n = plans[id].length - 1;
-    $(stat).textContent =
+    stat.textContent =
       k === 1
-        ? { current: "39–42", blink: 108, feather: 185, iris: 92 }[id] + " ms per glance"
+        ? { current: "39–42", blink: 108, feather: 185, iris: 92 }[style] + " ms per glance"
         : k === 2
-          ? { current: 260, blink: 280, feather: 307, iris: 223 }[id] + " ms per eye"
+          ? { current: 260, blink: 280, feather: 307, iris: 223 }[style] + " ms per eye"
           : Math.round((n * 1000) / fps) + " ms reveal";
   }
   $("budget").textContent = (1000 / fps).toFixed(2) + " ms / frame";
@@ -267,7 +300,7 @@ function choose(id) {
   setup();
 }
 function cycle(d) {
-  choose(designs[(designs.indexOf(design) + 3 + d) % 3]);
+  choose(designs[(designs.indexOf(design) + designs.length + d) % designs.length]);
 }
 buttons(
   "clips",
@@ -278,7 +311,7 @@ buttons(
     restart();
   },
 );
-buttons("choices", designs, (key) => variants[key].name, choose);
+buttons("choices", designs, title, choose);
 $("prev").onclick = () => cycle(-1);
 $("next").onclick = () => cycle(1);
 $("reset").onclick = restart;
