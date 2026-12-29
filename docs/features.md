@@ -2575,3 +2575,78 @@ What the versions showed, worst interval leaving and returning:
 A stripe costs about 150 µs to send whatever its size, so fewer, larger rectangles beat a tighter ring.
 
 **Memory against `d50464d`**: PSRAM about 935 KB for life (two frames of 439,904 B and the map), 1,273 KB free afterwards on the bot. Internal static RAM -2,600 B, because the timing table moved to PSRAM. Image +9,248 B. The LVGL task's lowest free stack was 4,820 B of 10,496 (5,580 before). `stack_walk.py` did not finish on this build within 12 minutes, so there is no worst-case estimate.
+
+## Bot face selection (#339, 2026-12-30)
+
+Three faces on the bot page: **Classic** (the default, unchanged), **[Sol](bot-sol/README.md)** and **[Comet](bot-comet/README.md)**. Swipe left for the next one, right for the one before; they wrap. The name shows for 1.5 s.
+
+![Sol and Comet through LVGL, from the host test](images/bot-faces-host.png)
+
+Each block: working, error, asleep, offline; printer alert, room moment, print done while working, music moment.
+
+**The gesture was free.** `input_route.c` already counted sideways swipes, and on the bot page only an open usage screen used them. It still gets them first. Taps, pushes, turns, long pushes, page changes, wake suppression and the demo gate are as before.
+
+**Storage.** `bot_style` (u8) in the knob's own NVS namespace. 2 s after the last swipe the choice goes to the USB listener task, which writes it, because a flash write needs a stack in internal RAM. Swiping back to the stored face writes nothing. The OTA face saves at once. A missing, unknown or wrong-typed value is Classic. A factory reset clears it, Ember's settings and re-pairing do not. Ember is not told.
+
+**Drawing** (`main/bot_face.c`). Classic keeps its objects on a layer of their own, which is hidden while another face shows. Sol or Comet gets one layer with the face and two labels, created on the swipe and deleted with its memory on the next one. No face adds a task or a timer. Nothing of a hidden face is stepped or drawn. Classic's outline images are still prepared in the background when the mood changes, exactly as when another page shows, so a swipe back finds the right ring.
+
+- The renderer writes straight into LVGL's draw buffer. When LVGL has already queued something for that buffer, such as the black background beside a drifted page, the face first waits for it.
+- The burn-in drift, the panel dimming and the reveal work on the page, so all three faces share them. The arriving lids go to the renderer. During a reveal Sol updates only its face, not its corona.
+- State: Sol 7,592 B plus a 91,944 B lookup table in PSRAM, Comet 6,960 B. The state goes to internal RAM only when at least 40 KB stay free there, else to PSRAM. Without the table Sol draws the same picture more slowly. Without memory for the state Classic shows.
+
+**What the bot's behaviour drives.** Mood (`bot_pose_t.face`, so shapes change behind closed lids), gaze, blinks, taps and the arrival come from the same `bot_t` as Classic. The knob's angle also turns Sol's corona. Comet follows its comet only while working and only when no knob look or scripted act holds the gaze. Sol gets no sound level: there is no playback source, so it stays silent.
+
+**Text.** Straight, centred, up to two lines under raised eyes. `bot_msg_pick` chooses, highest first:
+
+1. A playing moment's text. The printer alert reads "Check the / printer" and calms the face. Others show their own words in the largest font that fits on one or two lines.
+2. "Offline" with the age of the last answer. The connection labels ("Can't join", "Not paired") keep their place and get a dark plate.
+3. "Working", "Waiting", "Error" or "Done" in Montserrat 48, with host and project below in 30, 24 or 18 px. With one host Ember sends the project alone. If both do not fit at 18 px the host goes. The `source_label` setting hides this second line.
+
+Idle and sleep show no text. Moment sprites play 30 px higher, above the eyes. The music moment takes the text away while the headphones are on. Comet moves its eyes for text behind a short blink of its own when no other closes them.
+
+**Not on Sol and Comet**: the glint, its chases and their USB and demo requests, hops, the usage-limit arc, the outline's print tint, tool marks and host colours. Sol has no happy eyes for scripted acts. The usage screens open with a tap as before. Sol lights most of the panel all the time, so expect more power use and more burn-in risk than Classic's black background; the drift is the same 4 px.
+
+**Fallback**: swipe back to Classic, or let the knob start without the stored value. Classic is also what remains when memory runs out.
+
+### Checks
+
+`firmware/test/host/run.sh` now also runs both renderer suites and:
+
+- `test_bot_style.c`: wrap, many swipes at once, unknown values, the delayed save, every message and its priority.
+- `test_config_store.c`: one write for many choices, a reboot, a wrong type, Ember's settings, nothing written after a factory reset.
+- `test_bot_face.c`, in LVGL with the real `bot_view`, `moment_view`, `music_view`, `iris_fx` and `page_fx`. Every incremental frame equals a full redraw through all moods, a push, a knob turn, offline, drift, moments and swipes in mid-moment (all moods also at 50, 45 and 40 fps). Reveals both ways at the four rates, a reversal, a swipe during a reveal, the OTA cancel and a sleeping face. 600 swipes return every allocation, layer and timer. Allocation failures. The longest texts against the real glyph widths, each renderer's text area and the round glass.
+- Classic: six moods are pixel for pixel the same as without a selector, before and after a tour of the other faces. The compiled `bot_view.c`, `temp_face.c`, `weather_client.c` and weather component are identical to `74db333`, debug data aside.
+
+`BOT_FACE_SHOTS=<directory>` writes the frames as PPM.
+
+### Measurements
+
+Pixels sent per frame by the host test at 60 fps, drawn as the firmware does. The half second starts 1 s after each mood change. Classic's waiting and done hop in that window, which moves its whole outline.
+
+| Mood | Classic mean / p95 | Sol mean / p95 | Comet mean / p95 |
+| --- | ---: | ---: | ---: |
+| Idle | 8,417 / 9,860 | 32,210 / 45,904 | 16,404 / 28,912 |
+| Working | 24,654 / 28,428 | 35,804 / 49,604 | 38,252 / 43,912 |
+| Waiting | 109,358 / 170,280 | 31,127 / 44,736 | 4,201 / 21,200 |
+| Done | 119,539 / 170,568 | 35,717 / 48,980 | 1,022 / 9,752 |
+| Error | 6,960 / 7,056 | 37,183 / 47,744 | 344 / 80 |
+| Asleep | 1,364 / 1,472 | 31,478 / 41,476 | 0 / 0 |
+
+- Transfers per frame: 2.0 for Sol, 2.4 for a working Comet, 2.0 for a working Classic.
+- Largest refresh in a reveal at 60 fps: 119,568 px returning to Sol, 137,692 px to Comet, 108,408 px leaving either.
+- Against `74db333`: image +36,704 B (2,687,408 to 2,724,112), static internal RAM +24 B, static PSRAM +560 B. The image fills 65% of a 4 MB OTA slot.
+- Peak heap for a face: Sol 99,536 B, Comet 6,960 B, plus LVGL's four objects and, for 1.5 s, the name. One face is in memory at a time.
+- LVGL task stack: the frames from `frame_cb` down to the renderer add up to about 4.0 KB for Comet and 3.8 KB for Sol, read from the compiled code. The task has 10,496 B.
+
+**Not measured: anything on the knob.** Flashing the paired knob needs the maintainer's approval, which this change did not have. So there is no evidence yet for 60 fps, p95, worst gaps, missed updates, tearing, real heap or how the faces look on the glass. The renderers' per-pixel float work has never run on the ESP32-S3; a full redraw (a swipe, a page change, a drift step every 2 minutes) is the likeliest slow frame. If 60 fps fails, first lower Sol's areas or Comet's eye steps, then try 50 or 45 fps, as their READMEs say, and get approval for any visible change.
+
+### Knob check, once approved
+
+1. Follow [Flash](workflow.md#maintainer-rules-live-device) with this branch's build. Set `port` to the knob's port.
+2. Let the bot work: post a demo session to Ember as in [Dev tools](workflow.md#dev-tools-firmwaretools).
+3. For each face run `python3 firmware/tools/timing.py --port "$port" --reset`, wait 30 s, run `python3 firmware/tools/timing.py --port "$port"` and keep the output. `python3 firmware/tools/input.py --port "$port" swipe_left` moves to the next face.
+4. Repeat step 3 with one `input.py push` and one `input.py turn -n 3` in the window, then with Ember's waiting mood for the text.
+5. For each face run the page-switch loop from [Display regression checks](workflow.md#display-regression-checks) and pass each log to `reveal_stats.py`. `check_display.py` judges Classic only.
+6. Compare `face_step`, `face_draw`, `large` and the reveal intervals with Classic. Read heap and stack from the last checkin.
+7. Look at the glass: tearing at the comet's head, text at normal desk distance, both faces dimmed.
+8. Swipe back to the face the maintainer had, wait 3 s and confirm a live checkin.

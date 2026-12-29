@@ -199,15 +199,15 @@ idf.py -B build-release -D SDKCONFIG=build-release/sdkconfig -p <port> flash
 
 ## Dev tools (`firmware/tools/`)
 
-The port tools open it with raw termios and leave DTR/RTS alone; their effects are RAM only.
+The port tools open it with raw termios and leave DTR/RTS alone; their effects are RAM only, except a sideways swipe on the bot page (it stores the face).
 
 | Tool | Use |
 |---|---|
 | `snapshot.py --out x.png` | Screen as PNG (show the user, PR evidence) |
 | `chase.py --style full\|half [--fps N] [--laps N]` | Start a glint chase now (needs working mood); `--fps` sets the chase eye rate until a reboot |
-| `timing.py [--reset]` | Wipe finish and two following refreshes (`last_*`, `next_*`, `after_gap`), wipe preparation stages (`mid_*`, `host_label`), per-strip intervals and work (`frame_NN`, `prep_NN`, `draw_NN`, `gap_NN`), display timings (`switch`, `first_draw`, `wipe`, `wipe_prep`, `wipe_wait`, `wipe_gap`, `wipe_one`, `wipe_multi`, `wipe_io`, `wipe_cpu`, `wipe_last`, `reveal`, `large`, `full`), bot opening (`bot_setup`, `bot_pose`, `bot_tick`), setup stages (`pre_nav`, `nav`, `fx`, `poll`, `dispatch`, `moments`, `pose_calc`, `bot_bind`), weather cleanup (`wx_hide`, `wx_detach`, `wx_free`), weather (`wx_bake`, `wx_ready`), bot rim and music-face spans. Reports counts, average and maximum µs since boot or the last reset. See `features.md`, “Page wipes and bot hops” |
+| `timing.py [--reset]` | Wipe finish and two following refreshes (`last_*`, `next_*`, `after_gap`), wipe preparation stages (`mid_*`, `host_label`), per-strip intervals and work (`frame_NN`, `prep_NN`, `draw_NN`, `gap_NN`), display timings (`switch`, `first_draw`, `wipe`, `wipe_prep`, `wipe_wait`, `wipe_gap`, `wipe_one`, `wipe_multi`, `wipe_io`, `wipe_cpu`, `wipe_last`, `reveal`, `large`, `full`), bot opening (`bot_setup`, `bot_pose`, `bot_tick`), setup stages (`pre_nav`, `nav`, `fx`, `poll`, `dispatch`, `moments`, `pose_calc`, `bot_bind`), weather cleanup (`wx_hide`, `wx_detach`, `wx_free`), weather (`wx_bake`, `wx_ready`), Sol and Comet (`face_step`, `face_draw` per drawn area, `face_px` pixels per step), bot rim and music-face spans. Reports counts, average and maximum µs since boot or the last reset. See `features.md`, “Page wipes and bot hops” |
 | `reveal_stats.py LOG...` | Interval mean, p95, worst and late counts, pixels and transfers of page reveals, from saved `timing.py --reset` output (no port) |
-| `input.py push\|long\|turn\|touch\|page\|swipe_up\|swipe_down` | Simulate knob input (needs `CONFIG_CINDER_DEV_INPUT`, default on) |
+| `input.py push\|long\|turn\|touch\|page\|swipe_up\|swipe_down\|swipe_left\|swipe_right` | Simulate knob input (needs `CONFIG_CINDER_DEV_INPUT`, default on). A sideways swipe on the bot page changes the face, which the knob stores 2 s later |
 | `measure_view_latency.py` | Mood latency and idle traffic against Ember |
 | `gen_tool_marks.py` | Regenerate `components/bot/tool_marks.c` (venv; no port) |
 | `gen_title_font.py [TTF]` | Regenerate `main/font_title_bold.c`, the OTA face's bold title glyphs (Pillow; no port) |

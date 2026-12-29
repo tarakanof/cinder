@@ -1,6 +1,6 @@
 # Comet bot face
 
-Comet is a violet night face with starlit eyes. While the bot works, a comet orbits the rim and the eyes follow it. This is the renderer only (#338): `firmware/components/bot_comet/` draws RGB565 pixels, and nothing in the firmware uses it yet. #339 adds the selector, labels, input and measurements on the knob.
+Comet is a violet night face with starlit eyes. While the bot works, a comet orbits the rim and the eyes follow it. The renderer (#338) is `firmware/components/bot_comet/`, which draws RGB565 pixels. `firmware/main/bot_face.c` puts it on the bot page (#339): [`features.md`](../features.md#bot-face-selection-339-2026-12-30) covers switching, text, fallback and what is still unmeasured.
 
 ![Idle, working, waiting, done, error, sleep, alert and the comet at the bottom](faces.png)
 
@@ -41,6 +41,8 @@ comet_draw(c, &dst, &clip);
 | `shut_l`, `shut_r` | Closure per eye, 0 open, 1 shut. `l` is on the left of the screen |
 | `lids` | Arrival lids over both eyes, 0 open, 1 shut. The larger closure wins |
 | `push` | `comet_push(seconds since the tap)`: smiling eyes for about 0.6 s, always back to 0 at 0.74 s |
+
+The firmware sets `gaze_on` for every mood but working, so idle and waiting keep the bot's own looks and peeks.
 
 With `gaze_on` false the renderer supplies the gaze: following the comet while working, up and to the right while waiting, a slow drift otherwise. Production gaze is always present in `bot_pose_t`, so set `gaze_on` only for a knob look, tracking or a scripted act. If it is always set, the eyes never follow the comet and waiting looks like idle with a label.
 
@@ -99,7 +101,7 @@ Host run (Apple silicon, `-O2`), four simulated seconds per row. **Dirty** is th
 | alert | 60 | 12% | 0.1 / 1 | 7 / 64 | 2 / 21 | 0 / 2 |
 
 - **Memory:** `comet_t` is 6,960 bytes including its three lookup tables (sky 3.4 KB, trail 1.5 KB, halo 1.7 KB). `comet_dirty_t` is 388 bytes. `comet_update` uses about 1.5 KB of stack. No frame buffer or sprite cache.
-- **Flash:** 15.8 KB of code and constants for the ESP32-S3, before the linker drops anything. The current image does not link it, since nothing calls it.
+- **Flash:** 15.8 KB of code and constants for the ESP32-S3, before the linker drops anything. Linked since #339.
 - **Dirty area:** the trail is a thin arc inside rectangles, so about six pixels are sent for each one that changes. Tighter rectangles would mean more transfers, and each costs far more than its pixels ([rendering rules](../face-design.md#rendering-rules-from-the-measurements)). `put_comet` merges 24-row bands until the merge wastes over 4,096 pixels or exceeds one 472 × 60 draw buffer.
 
 **Frame rate.** The target is 60 fps. These numbers do not show that the panel reaches it. At the link's nominal 80 MHz, the pixels alone take about 2.3 ms for the mean working frame and 3.3 ms for the worst (four data lines, 16 bits per pixel). Drawing time, transfer setup and LVGL are extra and unmeasured. Classic's glint-only refresh takes 3.7 ms for a smaller area. The risks for #339 to measure:
@@ -119,7 +121,7 @@ firmware/test/host/comet/run.sh /tmp/comet               # also PNG captures and
 python3 firmware/test/host/comet/compare.py /tmp/comet /tmp/comet/comparison.png   # needs Chrome
 ```
 
-`run.sh` runs standalone and is not part of `firmware/test/host/run.sh` or CI yet; #339 adds it. Without `managed_components` it skips only the text samples. It checks:
+`run.sh` runs standalone, and `firmware/test/host/run.sh` (so CI too) runs it with its own LVGL objects (`LV_OBJS`). Without `managed_components` it skips only the text samples. It checks:
 
 - Incremental frames against full redraws, pixel for pixel, at 60, 50, 45 and 40 fps: 1,500 frames each of random moods, alerts, gazes, blinks, pushes, lids and time jumps.
 - Orbit start, direction, wrap, restart and long jumps, and the same face at the same time at every rate.

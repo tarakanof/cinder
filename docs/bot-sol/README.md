@@ -1,6 +1,6 @@
 # Sol face renderer
 
-`firmware/components/bot_sol` draws the solar bot face: a warm disc, three corona layers and an expressive face on the 466 px round panel. It is a standalone C component (issue #337). Nothing links it yet, so the firmware behaves as before. Selection, input and live profiling belong to #339.
+`firmware/components/bot_sol` draws the solar bot face: a warm disc, three corona layers and an expressive face on the 466 px round panel. It is a standalone C component (issue #337). `firmware/main/bot_face.c` puts it on the bot page (#339): [`features.md`](../features.md#bot-face-selection-339-2026-12-30) covers switching, text, fallback and what is still unmeasured.
 
 | Prototype ([`reference.html`](reference.html)) | Renderer through LVGL |
 |---|---|
@@ -80,7 +80,7 @@ firmware/test/host/sol/run.sh              # all checks
 firmware/test/host/sol/run.sh <directory>  # also write moods.png, moods-dimmed.png, motion.png there
 ```
 
-It takes under a minute. It needs a C compiler, plus Python 3 for the images. `CC` picks the compiler. The LVGL part needs `firmware/managed_components` and is skipped with a warning without it (see [`workflow.md`](../workflow.md)). The shared `run.sh` and CI do not call it yet.
+It takes under a minute. It needs a C compiler, plus Python 3 for the images. `CC` picks the compiler. The LVGL part needs `firmware/managed_components` and is skipped with a warning without it (see [`workflow.md`](../workflow.md)). The shared `firmware/test/host/run.sh`, and so CI, runs it with its own LVGL objects (`LV_OBJS`).
 
 - Incremental frames equal full redraws, pixel for pixel: mood, label, alert, push, turn, arrival and sound sequences at 60, 50, 45 and 40 fps, 1,500 steps of random input, and the same through LVGL with stripes and real labels.
 - 1,500 random targets with odd strides, offsets and clips, checked for stray writes.
@@ -110,7 +110,7 @@ Host run, Apple M5 Pro, clang `-O2`, 10 s per row after a 1 s warm-up. The full 
 
 The test prints the remaining rows. The idle and working scenes use the prototype's constant gaze motion, more than the real bot makes.
 
-Memory: 7,592 bytes of state and an optional 91,944 byte cache (PSRAM is fine). The compiled objects hold 16.6 KB of code and constants, not linked into today's image.
+Memory: 7,592 bytes of state and an optional 91,944 byte cache (PSRAM is fine). The compiled objects hold 16.6 KB of code and constants, linked since #339.
 
 ### Frame rate risk
 

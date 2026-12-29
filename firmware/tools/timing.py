@@ -67,6 +67,9 @@ page in memory and iris_mix mixing one stripe. wipe_px, wipe_sends and iris_new_
 pixels sent, transfers and pixels drawn per refresh. reveal_stats.py summarises a log of single
 reveals.
 
+face_step is one step of Sol or Comet with its text, face_draw one area drawn, and face_px the pixels
+a step marked (not a time).
+
 The port is opened with raw termios and DTR/RTS left alone, so opening it does not reset
 the knob. A CINDER1 message lowers the knob's log level to WARN for 30 s.
 """
