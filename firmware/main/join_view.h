@@ -10,7 +10,7 @@
 void join_view_create(void);
 /* Shows l (hidden for JOIN_NONE); detail as in join_label_text: the SSID or the pairing code. */
 void join_view_show(join_label_t l, const char *detail);
-/* A dark plate under both lines, for a bright face behind them. */
+/* A dark plate under both lines, for a bright face behind them. Redraws only on a change, so every frame may call it. */
 void join_view_plate(bool on);
 /* The bot orbit's offset in px, applied to both lines. */
 void join_view_shift(int dx, int dy);

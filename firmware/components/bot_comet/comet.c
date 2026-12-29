@@ -90,7 +90,7 @@ static void step_gaze(comet_t *c, const comet_pose_t *p, bool orbit, float dt, c
     }
     bool follow = orbit && !p->gaze_on && p->eyes == COMET_EYES_AUTO;
     c->follow = unit(c->follow + (follow ? dt : -dt) / (float)FOLLOW_S);
-    if (p->alert) c->follow = 0;
+    if (p->alert || (p->arriving && p->gaze_on)) c->follow = 0;
     float k = smooth(c->follow);
     s->gx = (int8_t)lroundf(CM_LEVELS * (c->base_x + (c->orbit_x - c->base_x) * k));
     s->gy = (int8_t)lroundf(CM_LEVELS * (c->base_y + (c->orbit_y - c->base_y) * k));

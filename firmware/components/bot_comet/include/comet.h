@@ -34,6 +34,7 @@ typedef struct {
     bool alert;         /* the compact pose, eyes to the viewer, no comet, whatever the mood */
     bool gaze_on;       /* false: the renderer's own gaze (working follows the comet) */
     float gaze_x, gaze_y; /* -1..1, y down: bot_pose_t's gaze_y negated */
+    bool arriving;      /* the arrival's lids: the explicit gaze (with gaze_on) at once, not by the 160 ms glide */
     comet_eyes_t eyes;  /* not AUTO: a scripted costume, which also stops the eyes following the comet */
     float shut_l, shut_r; /* 0 open, 1 shut; l is the eye on the left of the screen */
     float lids;         /* 0 open, 1 shut: the arrival's lids, over both eyes */

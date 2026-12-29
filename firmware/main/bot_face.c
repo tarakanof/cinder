@@ -50,7 +50,6 @@ static EXT_RAM_BSS_ATTR struct {
     double shut;
     bot_msg_t msg;
     int opa;
-    uint32_t rgb[2];
 } F;
 
 static bot_sol_t *sol(void) { return F.state; }
@@ -182,7 +181,6 @@ static void use(bot_style_t style, double t)
     bool styled = style != BOT_STYLE_CLASSIC;
     hide(F.classic, styled);
     moment_view_look(styled ? SPRITE_DY : 0, styled);
-    join_view_plate(styled);
 }
 
 void bot_face_start(int stored, double t)
@@ -233,6 +231,7 @@ void bot_face_push(double t) { F.push_at = t; }
 void bot_face_tick(double t, bool now)
 {
     if (F.name && t >= F.name_until) bot_face_leave();
+    join_view_plate(bot_face_styled() && !lv_obj_has_flag(F.page, LV_OBJ_FLAG_HIDDEN));
     if (bot_style_save_due(&F.save, t, now)) config_store_want_bot_style((int)F.save.saved);
 }
 
@@ -326,9 +325,8 @@ static void ink(const bot_msg_t *m, bot_mood_t face)
         rgb[1] = !status ? INK_COMET : face == BOT_ERROR ? INK_CORAL : INK_GOLD;
     }
     for (int i = 0; i < 2; i++) {
-        if (rgb[i] == F.rgb[i] && !F.fresh) continue;
-        lv_obj_set_style_text_color(F.line[i], lv_color_hex(rgb[i]), 0);
-        F.rgb[i] = rgb[i];
+        lv_color_t c = lv_color_hex(rgb[i]);
+        if (!lv_color_eq(lv_obj_get_style_text_color(F.line[i], 0), c)) lv_obj_set_style_text_color(F.line[i], c, 0);
     }
 }
 
@@ -408,6 +406,7 @@ static __attribute__((noinline)) int comet_step(const bot_face_in_t *in, const b
         .gaze_on = in->gaze || in->lid > 0 || p->face != BOT_WORKING,
         .gaze_x = (float)p->gaze_x,
         .gaze_y = (float)-p->gaze_y,
+        .arriving = in->lid > 0,
         .eyes = in->act_eyes >= 0 && in->act_eyes <= BOT_EYES_ANGRY ? EYES[in->act_eyes] : COMET_EYES_AUTO,
         .shut_l = (float)p->lid_l,
         .shut_r = (float)p->lid_r,

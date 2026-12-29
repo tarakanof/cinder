@@ -2586,23 +2586,23 @@ Each block: working, error, asleep, offline; printer alert, room moment, print d
 
 **The gesture was free.** `input_route.c` already counted sideways swipes, and on the bot page only an open usage screen used them. It still gets them first. Taps, pushes, turns, long pushes, page changes, wake suppression and the demo gate are as before.
 
-**Storage.** `bot_style` (u8) in the knob's own NVS namespace. 2 s after the last swipe the choice goes to the USB listener task, which writes it, because a flash write needs a stack in internal RAM. Swiping back to the stored face writes nothing. The OTA face saves at once. A missing, unknown or wrong-typed value is Classic. A factory reset clears it, Ember's settings and re-pairing do not. Ember is not told.
+**Storage.** `bot_style` (u8) in the knob's own NVS namespace. 2 s after the last swipe the choice goes to the USB listener task, which writes it, because a flash write needs a stack in internal RAM. Swiping back to the stored face writes nothing. The OTA face saves at once. The choice stays pending until the commit succeeds: a failed read or write is tried again after 10 s, then at doubling waits, six times in all (about 5 minutes), and then dropped with a warning in the log. A newer choice replaces it at once and starts its own tries. Nothing pending survives a reboot or a factory reset. A missing, unknown or wrong-typed value is Classic. A factory reset clears it, Ember's settings and re-pairing do not. Ember is not told.
 
 **Drawing** (`main/bot_face.c`). Classic keeps its objects on a layer of their own, which is hidden while another face shows. Sol or Comet gets one layer with the face and two labels, created on the swipe and deleted with its memory on the next one. No face adds a task or a timer. Nothing of a hidden face is stepped or drawn. Classic's outline images are still prepared in the background when the mood changes, exactly as when another page shows, so a swipe back finds the right ring.
 
 - The renderer writes straight into LVGL's draw buffer. When LVGL has already queued something for that buffer, such as the black background beside a drifted page, the face first waits for it.
 - The burn-in drift, the panel dimming and the reveal work on the page, so all three faces share them. The arriving lids go to the renderer. During a reveal Sol updates only its face, not its corona.
-- State: Sol 7,592 B plus a 91,944 B lookup table in PSRAM, Comet 6,960 B. The state goes to internal RAM only when at least 40 KB stay free there, else to PSRAM. Without the table Sol draws the same picture more slowly. Without memory for the state Classic shows.
+- State: Sol 7,592 B plus a 91,944 B lookup table in PSRAM, Comet 6,960 B. The state goes to internal RAM only when at least 40 KB stay free there, else to PSRAM. Without the table Sol draws the same picture more slowly. Without memory for the state Classic shows. The LVGL objects after it are not covered: LVGL asserts on a failed allocation, here as in every other view (`CONFIG_LV_USE_ASSERT_MALLOC`).
 
 **What the bot's behaviour drives.** Mood (`bot_pose_t.face`, so shapes change behind closed lids), gaze, blinks, taps and the arrival come from the same `bot_t` as Classic. The knob's angle also turns Sol's corona. Comet follows its comet only while working and only when no knob look or scripted act holds the gaze. Sol gets no sound level: there is no playback source, so it stays silent.
 
 **Text.** Straight, centred, up to two lines under raised eyes. `bot_msg_pick` chooses, highest first:
 
 1. A playing moment's text. The printer alert reads "Check the / printer" and calms the face. Others show their own words in the largest font that fits on one or two lines.
-2. "Offline" with the age of the last answer. The connection labels ("Can't join", "Not paired") keep their place and get a dark plate.
+2. "Offline" with the age of the last answer. The connection labels ("Can't join", "Not paired") keep their place and get a dark plate, only while Sol or Comet is on screen: the labels lie over every page, and Weather and the others stay as they are (`bot_face_tick` sets it from the page's own hidden flag).
 3. "Working", "Waiting", "Error" or "Done" in Montserrat 48, with host and project below in 30, 24 or 18 px. With one host Ember sends the project alone. If both do not fit at 18 px the host goes. The `source_label` setting hides this second line.
 
-Idle and sleep show no text. Moment sprites play 30 px higher, above the eyes. The music moment takes the text away while the headphones are on. Comet moves its eyes for text behind a short blink of its own when no other closes them.
+Idle and sleep show no text. Moment sprites play 30 px higher, above the eyes. The music moment takes the text away while the headphones are on. The text colours are compared with the labels themselves, since each face change makes new ones. Comet moves its eyes for text behind a short blink of its own when no other closes them.
 
 **Not on Sol and Comet**: the glint, its chases and their USB and demo requests, hops, the usage-limit arc, the outline's print tint, tool marks and host colours. Sol has no happy eyes for scripted acts. The usage screens open with a tap as before. Sol lights most of the panel all the time, so expect more power use and more burn-in risk than Classic's black background; the drift is the same 4 px.
 
@@ -2613,8 +2613,8 @@ Idle and sleep show no text. Moment sprites play 30 px higher, above the eyes. T
 `firmware/test/host/run.sh` now also runs both renderer suites and:
 
 - `test_bot_style.c`: wrap, many swipes at once, unknown values, the delayed save, every message and its priority.
-- `test_config_store.c`: one write for many choices, a reboot, a wrong type, Ember's settings, nothing written after a factory reset.
-- `test_bot_face.c`, in LVGL with the real `bot_view`, `moment_view`, `music_view`, `iris_fx` and `page_fx`. Every incremental frame equals a full redraw through all moods, a push, a knob turn, offline, drift, moments and swipes in mid-moment (all moods also at 50, 45 and 40 fps). Reveals both ways at the four rates, a reversal, a swipe during a reveal, the OTA cancel and a sleeping face. 600 swipes return every allocation, layer and timer. Allocation failures. The longest texts against the real glyph widths, each renderer's text area and the round glass.
+- `test_config_store.c`: one write for many choices, a reboot, a wrong type, Ember's settings, nothing written after a factory reset. A failed open, write, commit or read, the waits between tries, giving up, and a newer choice or a reset while one waits.
+- `test_bot_face.c`, in LVGL with the real `bot_view`, `moment_view`, `music_view`, `iris_fx` and `page_fx`. Every incremental frame equals a full redraw through all moods, a push, a knob turn, offline, drift, moments and swipes in mid-moment (all moods also at 50, 45 and 40 fps). Reveals both ways at the four rates, a reversal, a swipe during a reveal, the OTA cancel and a sleeping face. The exact text colours, also after a lap of the faces while idle. The join label's plate at home, on another page (which equals the one under Classic pixel for pixel), through the iris and under the OTA face. Comet's steady gaze on a quick return. 600 swipes return every allocation, layer and timer. Allocation failures. The longest texts against the real glyph widths, each renderer's text area and the round glass.
 - Classic: six moods are pixel for pixel the same as without a selector, before and after a tour of the other faces. The compiled `bot_view.c`, `temp_face.c`, `weather_client.c` and weather component are identical to `74db333`, debug data aside.
 
 `BOT_FACE_SHOTS=<directory>` writes the frames as PPM.
@@ -2634,7 +2634,7 @@ Pixels sent per frame by the host test at 60 fps, drawn as the firmware does. Th
 
 - Transfers per frame: 2.0 for Sol, 2.4 for a working Comet, 2.0 for a working Classic.
 - Largest refresh in a reveal at 60 fps: 119,568 px returning to Sol, 137,692 px to Comet, 108,408 px leaving either.
-- Against `74db333`: image +36,704 B (2,687,408 to 2,724,112), static internal RAM +24 B, static PSRAM +560 B. The image fills 65% of a 4 MB OTA slot.
+- Against `74db333`: image +37,200 B (2,687,408 to 2,724,608), static internal RAM +40 B, static PSRAM +552 B. The image fills 65% of a 4 MB OTA slot.
 - Peak heap for a face: Sol 99,536 B, Comet 6,960 B, plus LVGL's four objects and, for 1.5 s, the name. One face is in memory at a time.
 - LVGL task stack: the frames from `frame_cb` down to the renderer add up to about 4.0 KB for Comet and 3.8 KB for Sol, read from the compiled code. The task has 10,496 B.
 

@@ -48,9 +48,11 @@ void join_view_show(join_label_t l, const char *detail)
 void join_view_plate(bool on)
 {
     lv_obj_t *l[] = {s_line, s_ssid};
+    lv_opa_t opa = on ? LV_OPA_80 : LV_OPA_TRANSP;
     for (int i = 0; i < 2; i++) {
+        if (lv_obj_get_style_bg_opa(l[i], 0) == opa) continue;
         lv_obj_set_style_bg_color(l[i], lv_color_black(), 0);
-        lv_obj_set_style_bg_opa(l[i], on ? LV_OPA_80 : LV_OPA_TRANSP, 0);
+        lv_obj_set_style_bg_opa(l[i], opa, 0);
     }
 }
 

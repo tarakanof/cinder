@@ -37,6 +37,7 @@ comet_draw(c, &dst, &clip);
 | `text` | The compact pose: eyes up, no smile, text boxes clear. Set it while a label shows |
 | `alert` | The compact pose with a level gaze and no comet, whatever the mood |
 | `gaze_on`, `gaze_x`, `gaze_y` | An explicit gaze, −1..1 with **y down**. `bot_pose_t.gaze_y` points up, so negate it |
+| `arriving` | The arrival's lids are closing the eyes: with `gaze_on` the gaze holds from the first frame, without the glide |
 | `eyes` | A scripted costume (open, happy, angry). It also stops the eyes following the comet |
 | `shut_l`, `shut_r` | Closure per eye, 0 open, 1 shut. `l` is on the left of the screen |
 | `lids` | Arrival lids over both eyes, 0 open, 1 shut. The larger closure wins |
@@ -46,7 +47,7 @@ The firmware sets `gaze_on` for every mood but working, so idle and waiting keep
 
 With `gaze_on` false the renderer supplies the gaze: following the comet while working, up and to the right while waiting, a slow drift otherwise. Production gaze is always present in `bot_pose_t`, so set `gaze_on` only for a knob look, tracking or a scripted act. If it is always set, the eyes never follow the comet and waiting looks like idle with a label.
 
-The eyes glide between following and an explicit gaze in 160 ms. An alert centres them at once. Blinks and lids apply on top of either.
+The eyes glide between following and an explicit gaze in 160 ms. An alert centres them at once, and with `arriving` an explicit gaze takes over at once. Blinks and lids apply on top of either.
 
 ### Text
 

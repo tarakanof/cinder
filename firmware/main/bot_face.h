@@ -24,7 +24,8 @@ void bot_face_swipe(int steps, double t);
 void bot_face_push(double t);
 /* The page hides: drops the name. */
 void bot_face_leave(void);
-/* Every frame on any page: ends the name and hands a rested choice to the config store; now: at once. */
+/* Every frame on any page, after the page changes of that frame: ends the name, puts the join label's plate on only over a shown Sol or
+   Comet, and hands a rested choice to the config store; now: at once. */
 void bot_face_tick(double t, bool now);
 
 typedef struct {

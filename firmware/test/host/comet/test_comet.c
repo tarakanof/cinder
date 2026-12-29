@@ -89,6 +89,7 @@ static void test_sequences(void)
                 if (rnd(5) == 0) p.eyes = (comet_eyes_t)rnd(4);
             }
             if (rnd(40) == 0) p.gaze_on = !p.gaze_on;
+            p.arriving = p.gaze_on && t - lids_at < 0.35;
             if (rnd(9) == 0) { p.gaze_x = (float)rnd(201) / 100 - 1; p.gaze_y = (float)rnd(201) / 100 - 1; }
             if (rnd(60) == 0) push_at = t;
             if (rnd(50) == 0) blink_at = t;
@@ -224,6 +225,29 @@ static void test_text_clear(void)
         }
     }
     CHECK(!bad, "%d px drawn in the text boxes", bad);
+}
+
+static void test_arrival_gaze(void)
+{
+    static comet_t c;
+    comet_dirty_t d;
+    comet_pose_t p = pose(BOT_WORKING);
+    comet_init(&c, 0);
+    comet_update(&c, &p, 0, &d);
+    comet_update(&c, &p, 2.7, &d);
+    p.arriving = true;
+    comet_update(&c, &p, 2.71, &d);
+    CHECK(c.scene.gx < -60, "arriving without a gaze changes nothing: %d", c.scene.gx);
+    p.gaze_on = true;
+    p.gaze_x = 0.5f;
+    p.gaze_y = -1;
+    for (int f = 1; f <= 20; f++) {
+        comet_update(&c, &p, 2.71 + f / 60.0, &d);
+        CHECK(c.scene.gx == 44 && c.scene.gy == -88, "arrival frame %d holds the gaze: %d %d", f, c.scene.gx, c.scene.gy);
+    }
+    p.arriving = p.gaze_on = false;
+    comet_update(&c, &p, 3.3, &d);
+    CHECK(c.scene.gx < 0, "and follows the comet again after it: %d", c.scene.gx);
 }
 
 static void test_gaze(void)
@@ -495,6 +519,7 @@ int main(void)
     test_leaving();
     test_text_clear();
     test_gaze();
+    test_arrival_gaze();
     test_alert_at_once();
     test_expressions();
     test_clips();

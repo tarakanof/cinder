@@ -446,6 +446,147 @@ static void test_reveal(const char *dir)
     bot_wake(&s_bot, s_t);
 }
 
+static uint32_t ink_of(int i)
+{
+    lv_color_t c = lv_obj_get_style_text_color(line(i), 0);
+    return (uint32_t)(c.red << 16 | c.green << 8 | c.blue);
+}
+
+static void inks(const char *what, uint32_t top, uint32_t sub)
+{
+    CHECK(line_shown(0) && ink_of(0) == top && ink_of(1) == sub, "%s, %s: text %d in %06x and %06x, not %06x and %06x", bot_style_name(bot_face_style()),
+          what, line_shown(0), (unsigned)ink_of(0), (unsigned)ink_of(1), (unsigned)top, (unsigned)sub);
+}
+
+static void test_ink(void)
+{
+    bot_style_t style = bot_face_style();
+    bool comet = style == BOT_STYLE_COMET;
+    uint32_t top = comet ? 0xFFFDF4 : 0x451B12, sub = comet ? 0xFFE490 : 0x451B12, error = comet ? 0xFF886A : 0x451B12;
+    bot_set_mood(&s_bot, BOT_WORKING, s_t);
+    run_for(1, "working");
+    inks("working", top, sub);
+    for (int dir = -1; dir <= 1; dir += 2) {
+        bot_set_mood(&s_bot, BOT_IDLE, s_t);
+        run_for(1.5, "idle");
+        CHECK(!line_shown(0), "idle has no text");
+        for (int i = 0; i < BOT_STYLES; i++) {
+            bot_face_swipe(dir, s_t);
+            run_for(0.2, "an idle tour");
+        }
+        CHECK(bot_face_style() == style, "a lap ends on the same face");
+        bot_set_mood(&s_bot, BOT_WORKING, s_t);
+        run_for(2.5, "working after the tour");
+        inks("working after an idle tour", top, sub);
+    }
+    bot_set_mood(&s_bot, BOT_ERROR, s_t);
+    run_for(1.5, "error");
+    inks("error", top, error);
+    bot_face_swipe(1, s_t);
+    bot_face_swipe(-1, s_t);
+    run_for(0.5, "error on new labels");
+    inks("error on new labels", top, error);
+    wxm_moment_t m;
+    CHECK(wxm_print_moment(WXM_PRINT_ATTENTION, false, "Printer needs you", &m) && moment_view_start(&m, s_t), "attention");
+    for (int i = 0; i < 3000 && moment_view_poll(s_t) < 0; i++) {
+        step(s_t += 1 / 60.0);
+        usleep(1000);
+    }
+    run_for(1.5, "attention");
+    inks("the printer alert", top, comet ? 0xFFFDF4 : 0x451B12);
+    moment_view_stop();
+    bot_set_mood(&s_bot, BOT_IDLE, s_t);
+    run_for(1.5, "idle again");
+}
+
+static lv_obj_t *s_join[2];
+
+static void plate(const char *what, bool on)
+{
+    for (int i = 0; i < 2; i++) {
+        int opa = lv_obj_get_style_bg_opa(s_join[i], 0);
+        CHECK(opa == (on ? LV_OPA_80 : LV_OPA_TRANSP), "%s, %s: line %d has plate %d", bot_style_name(bot_face_style()), what, i, opa);
+    }
+}
+
+static void test_plate(void)
+{
+    bot_style_t style = bot_face_style();
+    static uint16_t other[W * H];
+    bot_set_mood(&s_bot, BOT_IDLE, s_t);
+    join_view_show(JOIN_CANT_JOIN, "Office");
+    CHECK(!strcmp(lv_label_get_text(s_join[0]), "Can't join") && !strcmp(lv_label_get_text(s_join[1]), "Office"), "the join label's lines");
+    to_style(BOT_STYLE_CLASSIC);
+    run_for(0.1, "Classic");
+    plate("at home", false);
+    show_page(1);
+    run_for(0.1, "another page");
+    plate("on another page", false);
+    memcpy(other, s_fb, sizeof other);
+    show_page(0);
+    to_style(style);
+    run_for(0.1, "home");
+    plate("at home", true);
+    show_page(1);
+    step(s_t += 1 / 60.0);
+    plate("on another page", false);
+    same("on another page", s_t);
+    int n = 0;
+    for (int i = 0; i < W * H; i++) n += other[i] != s_fb[i];
+    CHECK(!n, "%s changes %d px of another page", bot_style_name(style), n);
+    show_page(0);
+    step(s_t += 1 / 60.0);
+    plate("back home", true);
+    same("back home", s_t);
+    reveal(1, 60, 0, "leave with a join label", NULL);
+    plate("after the iris left", false);
+    reveal(-1, 60, 0, "return with a join label", NULL);
+    plate("after the iris returned", true);
+    lv_obj_add_flag(s_page, LV_OBJ_FLAG_HIDDEN);
+    bot_face_tick(s_t, true);
+    plate("under the OTA face", false);
+    lv_obj_remove_flag(s_page, LV_OBJ_FLAG_HIDDEN);
+    step(s_t += 1 / 60.0);
+    plate("after the OTA face", true);
+    join_view_show(JOIN_NONE, "");
+    run_for(0.1, "joined");
+}
+
+static double eye_mid(void)
+{
+    double sum = 0, n = 0;
+    uint16_t c = lv_color_to_u16(lv_color_hex(0xEEEAFF));
+    for (int y = 100; y < 230; y++)
+        for (int x = 90; x < 382; x++)
+            if (s_fb[y * W + x] == c) sum += x, n++;
+    return n ? sum / n : -1;
+}
+
+static void test_arrival_gaze(void)
+{
+    bot_pose_t p = {.mood = BOT_WORKING, .face = BOT_WORKING, .scale_x = 1, .scale_y = 1};
+    bot_face_in_t in = {.pose = &p, .act_eyes = -1, .host = &s_host, .show_host = true};
+    s_t += 1;
+    double far = 0;
+    for (int i = 0; i < 60 * 4; i++) {
+        in.t = s_t += 1 / 60.0;
+        bot_face_frame(&in);
+        lv_refr_now(s_disp);
+        far = eye_mid() - W / 2.0;
+        if (i > 60 && far > 8) break;
+    }
+    CHECK(far > 8, "the eyes follow the comet (%.1f px)", far);
+    double first = 0;
+    for (int i = 0; i < 20; i++) {
+        in.t = s_t += 1 / 60.0;
+        in.lid = 0.6;
+        bot_face_frame(&in);
+        lv_refr_now(s_disp);
+        if (!i) first = eye_mid();
+        CHECK(first > 0 && fabs(eye_mid() - first) < 0.6 && fabs(first - W / 2.0) < 1, "arrival frame %d: the eyes are at %.1f, first %.1f", i, eye_mid(), first);
+    }
+}
+
 static void test_text(void)
 {
     static const char *const PLACE[][2] = {{"", "WWWWWWWWWW"}, {"WWWWWWWWWW", "WWWWWWW... +99"}, {"macbook-p", "investorl..."}, {"M4", "cinder"},
@@ -682,6 +823,7 @@ int main(int argc, char **argv)
     lv_obj_add_flag(s_other, LV_OBJ_FLAG_HIDDEN);
     page_fx_create();
     join_view_create();
+    for (int i = 0; i < 2; i++) s_join[i] = lv_obj_get_child(lv_layer_top(), i - 2);
     bot_style_t style = !strcmp(what, "sol") ? BOT_STYLE_SOL : !strcmp(what, "comet") ? BOT_STYLE_COMET : BOT_STYLE_CLASSIC;
     bot_face_start(style ? (int)style : 77, s_t);
     CHECK(bot_face_style() == style, "%s from boot", bot_style_name(style));
@@ -700,6 +842,9 @@ int main(int argc, char **argv)
         test_drift();
         test_moments(arg);
         test_reveal(arg);
+        test_ink();
+        test_plate();
+        if (style == BOT_STYLE_COMET) test_arrival_gaze();
         test_text();
     } else {
         return 2;
