@@ -272,6 +272,19 @@ static void test_gaze(void)
     CHECK(comet_push(-1) == 0 && comet_push(0) == 0 && comet_push(COMET_PUSH_S) == 0 && comet_push(NAN) == 0 && comet_push(0.37) > 0.99f, "push bounds");
 }
 
+static void test_alert_at_once(void)
+{
+    static comet_t c;
+    comet_dirty_t d;
+    comet_pose_t p = pose(BOT_WORKING);
+    comet_init(&c, 0);
+    comet_update(&c, &p, 0, &d);
+    comet_update(&c, &p, 0.9, &d);
+    p.alert = true;
+    comet_update(&c, &p, 0.916, &d);
+    CHECK(!c.scene.comet && !c.scene.gx && !c.scene.gy, "the first alert frame looks aside: %d %d", c.scene.gx, c.scene.gy);
+}
+
 static void test_expressions(void)
 {
     static uint16_t shot[7][N * N];
@@ -320,6 +333,8 @@ static void test_clips(void)
     comet_draw(&c, &(comet_dst_t){&one, 1, {N, 0, 1, 1}}, NULL);
     comet_draw(&c, &(comet_dst_t){&one, 1, {0, 0, 1, 0}}, NULL);
     comet_draw(&c, &(comet_dst_t){&one, 1, {0, 0, 1, 1}}, &(comet_rect_t){0, 0, 0, 1});
+    comet_draw(&c, &(comet_dst_t){&one, 1, {0, 0, 1, 1}}, &(comet_rect_t){-16777216, 0, 16777216, 1});
+    comet_draw(&c, &(comet_dst_t){&one, 1, {0, 0, 1, 1}}, &(comet_rect_t){INT32_MAX, 0, INT32_MAX, 1});
     CHECK(one == GUARD, "an empty or bad destination is written");
 }
 
@@ -480,6 +495,7 @@ int main(void)
     test_leaving();
     test_text_clear();
     test_gaze();
+    test_alert_at_once();
     test_expressions();
     test_clips();
     test_refusals();

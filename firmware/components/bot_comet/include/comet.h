@@ -48,7 +48,7 @@ typedef struct {
 } comet_scene_t;
 typedef struct { uint16_t r, g, b; uint8_t a, hw; } comet_ink_t;
 
-/* Caller-owned, about 8 KB, no pointers and nothing to free. One task at a time. */
+/* Caller-owned, about 7 KB, no pointers and nothing to free. One task at a time. */
 typedef struct {
     bool ready, fresh, orbiting;
     double t, orbit_at;

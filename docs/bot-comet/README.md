@@ -44,7 +44,7 @@ comet_draw(c, &dst, &clip);
 
 With `gaze_on` false the renderer supplies the gaze: following the comet while working, up and to the right while waiting, a slow drift otherwise. Production gaze is always present in `bot_pose_t`, so set `gaze_on` only for a knob look, tracking or a scripted act. If it is always set, the eyes never follow the comet and waiting looks like idle with a label.
 
-The eyes glide between following and an explicit gaze in 160 ms. Blinks and lids apply on top of either.
+The eyes glide between following and an explicit gaze in 160 ms. An alert centres them at once. Blinks and lids apply on top of either.
 
 ### Text
 
@@ -57,7 +57,7 @@ The application draws the text. While `text` or `alert` is set, only the sky gra
 
 "Check the / printer" uses Montserrat 48 centred on y 263 and 317. `shots.c` checks that every sample's ink fits, and that is where to try longer strings. Colours: text `#FFFDF4`, second line `#FFE490`, in error `#FF886A`.
 
-**Pose handoff:** set `text` or `alert` in the update that shows the label and clear it in the one that hides it. The eyes move 60 px at once, so do this behind shut lids. That update repaints one 368 × 316 px box. The label must be redrawn with it.
+**Pose handoff:** set `text` or `alert` in the update that shows the label and clear it in the one that hides it. The eyes move 60 px at once, so do this behind shut lids. That update repaints one 370 × 318 px box. The label must be redrawn with it.
 
 ## Behaviour
 

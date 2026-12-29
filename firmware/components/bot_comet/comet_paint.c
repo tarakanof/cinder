@@ -172,6 +172,7 @@ static void trail_run(const comet_t *c, const view_t *v, int y, int x0, int x1, 
     float mx = hx * mc + hy * ms, my = hy * mc - hx * ms, fy = (float)y + 0.5f - CM_C;
     if (x0 < v->x0) x0 = v->x0;
     if (x1 > v->x1) x1 = v->x1;
+    if (x0 >= x1) return;
     uint16_t *d = at(v, x0, y);
     for (int x = x0; x < x1; x++, d++) {
         float fx = (float)x + 0.5f - CM_C;
@@ -321,18 +322,21 @@ static void draw_smile(const comet_t *c, const view_t *view)
     }
 }
 
+static bool crop(view_t *v, const comet_rect_t *r)
+{
+    int64_t x1 = (int64_t)r->x + r->w, y1 = (int64_t)r->y + r->h;
+    if (r->x > v->x0) v->x0 = r->x;
+    if (r->y > v->y0) v->y0 = r->y;
+    if (x1 < v->x1) v->x1 = x1 < 0 ? 0 : (int)x1;
+    if (y1 < v->y1) v->y1 = y1 < 0 ? 0 : (int)y1;
+    return r->w > 0 && r->h > 0 && v->x0 < v->x1 && v->y0 < v->y1;
+}
+
 void comet_draw(const comet_t *c, const comet_dst_t *dst, const comet_rect_t *clip)
 {
-    if (!c || !c->ready || !dst || !dst->px || dst->at.w <= 0 || dst->at.h <= 0 || dst->stride < dst->at.w) return;
-    const comet_rect_t *r = &dst->at;
-    view_t face = {.px = dst->px, .stride = dst->stride, .ox = r->x, .oy = r->y, .x0 = 0, .y0 = 0, .x1 = COMET_SIZE, .y1 = COMET_SIZE}, v;
-    if (!meet(&face, (float)(r->x - CM_C), (float)(r->y - CM_C), (float)(r->x - CM_C) + (float)r->w, (float)(r->y - CM_C) + (float)r->h, &v)) return;
-    if (clip) {
-        if (clip->w <= 0 || clip->h <= 0) return;
-        view_t whole = v;
-        if (!meet(&whole, (float)(clip->x - CM_C), (float)(clip->y - CM_C), (float)(clip->x - CM_C) + (float)clip->w,
-                  (float)(clip->y - CM_C) + (float)clip->h, &v)) return;
-    }
+    if (!c || !c->ready || !dst || !dst->px || dst->stride < dst->at.w) return;
+    view_t v = {.px = dst->px, .stride = dst->stride, .ox = dst->at.x, .oy = dst->at.y, .x1 = COMET_SIZE, .y1 = COMET_SIZE};
+    if (!crop(&v, &dst->at) || (clip && !crop(&v, clip))) return;
     draw_sky(c, &v);
     for (int i = 0; i < COMET_STARS; i++)
         if (cm_star_shown(c, i, c->scene.text)) draw_dot(&v, c->star_x[i], c->star_y[i], CM_TWINKLE_R, INK(0xCABFFF), c->star[i]);
