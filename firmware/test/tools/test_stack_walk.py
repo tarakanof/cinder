@@ -100,7 +100,7 @@ class StackWalk(unittest.TestCase):
                 stack_walk.main()
         return {line.split()[0]: int(line.split()[3]) for line in out.getvalue().splitlines() if line[:2] in ("a ", "b ")}
 
-    def test_every_task_with_a_fixed_stack_is_in_the_config(self):
+    def test_tasks_in_main_c_files_with_numeric_stacks_match_the_config(self):
         tools = os.path.dirname(os.path.abspath(stack_walk.__file__))
         with open(os.path.join(tools, "stack_walk.json")) as fh:
             listed = {t: (spec["entry"], spec["stack"]) for t, spec in json.load(fh)["tasks"].items()}

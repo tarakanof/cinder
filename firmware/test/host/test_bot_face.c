@@ -488,7 +488,6 @@ static void test_beats(void)
     }
 }
 
-/* Prints, checks nothing: the most work in one frame of a return over many more starting points than test_beats takes. */
 static void sweep_beats(int starts)
 {
     static const int FPS[] = {60, 50, 45, 40};

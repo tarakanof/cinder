@@ -573,7 +573,6 @@ static void test_demo_music_moment(void)
     np_client_feed(&none, false);
 }
 
-/* PSRAM in bytes. The reading is Classic on the bot page with the Soft iris, before the faces (docs/features.md, Memory beside other pages). */
 enum {
     PSRAM_READ = 1273 * 1024,
     PSRAM_STATIC_SINCE = 203020 - 198524,
