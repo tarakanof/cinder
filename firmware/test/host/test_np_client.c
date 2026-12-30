@@ -573,6 +573,14 @@ static void test_demo_music_moment(void)
     np_client_feed(&none, false);
 }
 
+/* PSRAM in bytes. The reading is Classic on the bot page with the Soft iris, before the faces (docs/features.md, Memory beside other pages). */
+enum {
+    PSRAM_READ = 1273 * 1024,
+    PSRAM_STATIC_SINCE = 203020 - 198524,
+    PSRAM_HEAP_SINCE = (16 - 8) * 1024 + (4096 - 2560),
+    PSRAM_FREE = PSRAM_READ - PSRAM_STATIC_SINCE - PSRAM_HEAP_SINCE
+};
+
 static void test_cover_change_memory(void)
 {
     static const struct { const char *face; long held; bool fits; } FACES[] = {
@@ -587,7 +595,7 @@ static void test_cover_change_memory(void)
         CHECK(take(&old) && old.cover, "%s: the first cover", FACES[i].face);
         np_client_feed(&b, false);
         for (int n = 0; n < (FACES[i].fits ? 1 : 6); n++) {
-            s_room = 1273 * 1024L - FACES[i].held - shown - moments;
+            s_room = PSRAM_FREE - FACES[i].held - shown - moments;
             service_at(60000);
             bool got = take(&set);
             CHECK(got == FACES[i].fits && (!got || (set.cover && set.avatar)), "%s: try %d of the next cover, %ld B left", FACES[i].face, n, s_room);
