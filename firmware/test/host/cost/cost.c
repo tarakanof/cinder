@@ -114,6 +114,7 @@ int main(int argc, char **argv)
     static const scene_t SCENES[] = {
         {"Comet working, 60 fps", false, 16667, 2, 1, 7.6, 2.8}, {"Comet working, knob's 19 fps", false, 52000, 2, 1, 8.8, 3.3},
         {"Comet idle", false, 16667, 0, 0, 2.4, 1.4},            {"Comet done", false, 16667, 5, 1, 5.1, 1.0},
+        {"Comet arriving, 60 fps", false, 16667, 2, 2, 8.2, 17},  {"Comet arriving, 45 fps", false, 22222, 2, 2, 8.2, 17},
         {"Sol working, 60 fps", true, 16667, 2, 1, 7.1, 2},      {"Sol working, knob's 31 fps", true, 32300, 2, 1, 6.6, 2},
         {"Sol idle", true, 16667, 0, 0, 7.1, 2},                 {"Sol error", true, 16667, 4, 1, 8.5, 2},
         {"Sol arriving, 60 fps", true, 16667, 2, 2, 7.1, 1},

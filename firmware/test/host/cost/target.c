@@ -37,6 +37,10 @@ void comet_start(void)
 int comet_step(int us, int mood, int text)
 {
     comet_pose_t p = {.mood = (bot_mood_t)mood, .text = text};
+    if (text == ARRIVING) p.arriving = p.gaze_on = true, p.lids = 0.4f + 0.38f * sinf(us * 9e-6f);
+#ifndef COMET_NO_FINE
+    p.fine = text == ARRIVING;
+#endif
     comet_update(&s_comet, &p, us * 1e-6, &s_comet_dirty);
     return s_comet_dirty.n;
 }

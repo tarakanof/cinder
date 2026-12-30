@@ -98,6 +98,7 @@ static void test_sequences(void)
             if (rnd(150) == 0) lids_at = t;
             if (rnd(300) == 0) comet_invalidate(&c);
             p.push = comet_push(t - push_at);
+            p.fine = f / 90 & 1;
             double b = (t - blink_at) / 0.25;
             p.shut_l = p.shut_r = b < 1 ? (float)sin(3.14159265 * b) : 0;
             if (b < 1 && f % 3 == 0) p.shut_r *= 0.5f;

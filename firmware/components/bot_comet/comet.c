@@ -15,8 +15,11 @@
 #define ROWS 24
 #define BANDS ((COMET_SIZE + ROWS - 1) / ROWS)
 #define AREA_COST 16384
+#define FINE_MAX (COMET_MAX_RECTS - 4)
 #define AREA_MAX (472 * 60)
 #define TRAIL_STEPS 50
+#define EYES_X 104
+#define EYES_GAP 24
 
 _Static_assert(COMET_ORBIT_IN <= CM_ORBIT_R - CM_HALO_R - 1, "the comet's redrawn boxes stay outside COMET_ORBIT_IN");
 
@@ -144,7 +147,10 @@ static float area(const span_t *s) { return (s->x1 - s->x0) * (s->y1 - s->y0); }
 static float lower(float a, float b) { return a < b ? a : b; }
 static float upper(float a, float b) { return a > b ? a : b; }
 
-static void cover_disc(span_t band[BANDS], float x, float y, float r)
+/* A band array of cover_disc: only what lies from lo to hi counts. */
+typedef struct { float lo, hi; span_t band[BANDS]; } cover_t;
+
+static void cover_disc(cover_t *c, float x, float y, float r)
 {
     int b = cm_floor((y - r + CM_C) * (1.0f / ROWS)), last = cm_floor((y + r + CM_C) * (1.0f / ROWS));
     if (b < 0) b = 0;
@@ -152,23 +158,24 @@ static void cover_disc(span_t band[BANDS], float x, float y, float r)
     for (; b <= last; b++) {
         float top = (float)(b * ROWS - CM_C), end = top + ROWS, dy = y < top ? top - y : y > end ? y - end : 0, in = r * r - dy * dy;
         if (in <= 0) continue;
-        float hx = in * cm_rsqrt(in);
-        span_t *s = &band[b];
-        s->x0 = lower(s->x0, x - hx);
-        s->x1 = upper(s->x1, x + hx);
+        float hx = in * cm_rsqrt(in), x0 = upper(x - hx, c->lo), x1 = lower(x + hx, c->hi);
+        if (x0 >= x1) continue;
+        span_t *s = &c->band[b];
+        s->x0 = lower(s->x0, x0);
+        s->x1 = upper(s->x1, x1);
         s->y0 = lower(s->y0, upper(top, y - r));
         s->y1 = upper(s->y1, lower(end, y + r));
     }
 }
 
-static void cover_comet(span_t band[BANDS], const comet_scene_t *s)
+static void cover_comet(cover_t *c, const comet_scene_t *s)
 {
     if (!s->comet) return;
     const float tc = cosf(CM_SPAN / TRAIL_STEPS), ts = sinf(CM_SPAN / TRAIL_STEPS), sc = cosf(CM_STAR_STEP), ss = sinf(CM_STAR_STEP);
     float q = s->q * CM_TAU / 65536, hx = sinf(q), hy = -cosf(q), x = hx, y = hy;
-    cover_disc(band, CM_ORBIT_R * hx, CM_ORBIT_R * hy, CM_HALO_R + 1);
+    cover_disc(c, CM_ORBIT_R * hx, CM_ORBIT_R * hy, CM_HALO_R + 1);
     for (int i = 0; i <= TRAIL_STEPS; i++) {
-        cover_disc(band, CM_ORBIT_R * x, CM_ORBIT_R * y, 9);
+        cover_disc(c, CM_ORBIT_R * x, CM_ORBIT_R * y, 9);
         float nx = x * tc + y * ts;
         y = y * tc - x * ts;
         x = nx;
@@ -179,18 +186,14 @@ static void cover_comet(span_t band[BANDS], const comet_scene_t *s)
         float nx = x * sc + y * ss;
         y = y * sc - x * ss;
         x = nx;
-        cover_disc(band, CM_STAR_R * x, CM_STAR_R * y, (float)(9 - k));
+        cover_disc(c, CM_STAR_R * x, CM_STAR_R * y, (float)(9 - k));
     }
 }
 
-static void put_comet(comet_dirty_t *d, const comet_scene_t *was, const comet_scene_t *is)
+static void put_bands(comet_dirty_t *d, const span_t band[BANDS])
 {
-    span_t band[BANDS];
     float best[BANDS + 1] = {0};
     uint8_t from[BANDS + 1] = {0};
-    for (int b = 0; b < BANDS; b++) band[b] = (span_t){1e6f, 1e6f, -1e6f, -1e6f};
-    cover_comet(band, was);
-    cover_comet(band, is);
     for (int end = 1; end <= BANDS; end++) {
         span_t run = band[end - 1];
         best[end] = best[end - 1];
@@ -223,7 +226,31 @@ static void put_comet(comet_dirty_t *d, const comet_scene_t *was, const comet_sc
     }
 }
 
-static span_t eyes_box(const comet_scene_t *s)
+static __attribute__((noinline)) bool put_side(comet_dirty_t *d, const comet_scene_t *was, const comet_scene_t *is, float lo, float hi, int most)
+{
+    cover_t c = {.lo = lo, .hi = hi};
+    for (int b = 0; b < BANDS; b++) c.band[b] = (span_t){1e6f, 1e6f, -1e6f, -1e6f};
+    cover_comet(&c, was);
+    cover_comet(&c, is);
+    if (!most) put_bands(d, c.band);
+    for (int b = 0; b < BANDS && most; b++) {
+        const span_t *s = &c.band[b];
+        if (s->x0 > s->x1) continue;
+        if (d->n >= most) return false;
+        put(d, s->x0, s->y0, s->x1, s->y1);
+    }
+    return true;
+}
+
+static void put_comet(comet_dirty_t *d, const comet_scene_t *was, const comet_scene_t *is, bool fine)
+{
+    int n = d->n;
+    if (fine && put_side(d, was, is, -1e6f, 0, FINE_MAX) && put_side(d, was, is, 0, 1e6f, FINE_MAX)) return;
+    d->n = n;
+    put_side(d, was, is, -1e6f, 1e6f, 0);
+}
+
+static span_t eyes_box(const comet_scene_t *s, float x0, float x1)
 {
     float x = cm_eye_x(s), y = cm_eye_y(s), up = 0, down = 0;
     for (int e = 0; e < 2; e++) {
@@ -231,12 +258,12 @@ static span_t eyes_box(const comet_scene_t *s)
         up = fmaxf(up, open ? cm_eye_h(s, e) + 1.5f : 27);
         down = fmaxf(down, open ? cm_eye_h(s, e) + 1.5f : 17);
     }
-    return (span_t){x - 104, y - up, x + 104, y + down};
+    return (span_t){x + x0, y - up, x + x1, y + down};
 }
 
-static void put_eyes(comet_dirty_t *d, const comet_scene_t *was, const comet_scene_t *is)
+static void put_eyes(comet_dirty_t *d, const comet_scene_t *was, const comet_scene_t *is, float x0, float x1)
 {
-    span_t a = eyes_box(was), b = eyes_box(is);
+    span_t a = eyes_box(was, x0, x1), b = eyes_box(is, x0, x1);
     put(d, fminf(a.x0, b.x0), fminf(a.y0, b.y0), fmaxf(a.x1, b.x1), fmaxf(a.y1, b.y1));
 }
 
@@ -298,12 +325,17 @@ void comet_update(comet_t *c, const comet_pose_t *p, double t, comet_dirty_t *ou
         out->r[0] = (comet_rect_t){0, 0, COMET_SIZE, COMET_SIZE};
         return;
     }
-    if (was.comet != s.comet || was.q != s.q) put_comet(out, &was, &s);
+    if (was.comet != s.comet || was.q != s.q) put_comet(out, &was, &s, p->fine);
     bool eyes = !eyes_same(&was, &s);
     if (was.text != s.text) {
         put(out, -184, -132, 184, 184);
     } else if (eyes) {
-        put_eyes(out, &was, &s);
+        if (p->fine) {
+            put_eyes(out, &was, &s, -EYES_X, -EYES_GAP);
+            put_eyes(out, &was, &s, EYES_GAP, EYES_X);
+        } else {
+            put_eyes(out, &was, &s, -EYES_X, EYES_X);
+        }
         if (!s.text && (was.gx != s.gx || was.gy != s.gy)) put_smile(out, &was, &s);
     }
 }

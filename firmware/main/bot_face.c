@@ -10,8 +10,11 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "iris.h"
+#include "iris_fx.h"
 #include "join_view.h"
+#include "misc/lv_area_private.h"
 #include "moment_view.h"
+#include "page_fx.h"
 #include "timing.h"
 #include "two_core.h"
 
@@ -33,6 +36,7 @@
 #define DRIFT_PX 6
 #define SHARE_PX 4000
 #define SHARE_ROWS 12
+#define PAINT_ROWS 24
 #define BULLET "\xE2\x80\xA2 "
 #define INK_SOL 0x451B12
 #define INK_COMET 0xFFFDF4
@@ -421,11 +425,77 @@ static void handoff(const bot_face_in_t *in, bool want, bool at_once, double dt)
     if (at_once) F.shut = 0;
 }
 
+typedef struct {
+    uint16_t *px;
+    lv_area_t at;
+    comet_rect_t dots;
+    comet_dirty_t d;
+} paint_t;
+
+static bool cross(const comet_rect_t *a, const comet_rect_t *b)
+{
+    return a->x < b->x + b->w && b->x < a->x + a->w && a->y < b->y + b->h && b->y < a->y + a->h;
+}
+
+/* Each core paints its own rows, so areas that overlap are never painted by both. */
+static void paint_rows(const void *job, int from, int end)
+{
+    const paint_t *p = job;
+    const comet_dst_t dst = {p->px, SCREEN_W, {-p->at.x1, -p->at.y1, SCREEN_W, SCREEN_H}};
+    for (int i = 0; i < p->d.n; i++) {
+        comet_rect_t r = p->d.r[i];
+        int y1 = r.y + r.h < end ? r.y + r.h : end;
+        if (r.y < from) r.y = from;
+        r.h = y1 - r.y;
+        if (r.h > 0) comet_draw(comet(), &dst, &r);
+    }
+}
+
+/* The page an iris draws ahead, when nothing but the face, its text and the page dots is on it. */
+static bool paint_start(paint_t *p, bool music)
+{
+    int open;
+    lv_area_t dots;
+    p->px = iris_fx_frame(&open);
+    if (!p->px || !open || F.name || music || moment_view_busy() || !page_fx_clear(&dots)) return false;
+    lv_obj_get_coords(F.face, &p->at);
+    p->dots = (comet_rect_t){dots.x1 - p->at.x1, dots.y1 - p->at.y1, lv_area_get_width(&dots), lv_area_get_height(&dots)};
+    return true;
+}
+
+static void paint(paint_t *p, int64_t *px)
+{
+    static const lv_area_t frame = {0, 0, SCREEN_W - 1, SCREEN_H - 1};
+    int64_t t0 = timing_now();
+    int n = 0;
+    for (int i = 0; i < p->d.n; i++) {
+        const comet_rect_t r = p->d.r[i];
+        if ((F.text || F.opa) && (cross(&r, &COMET_TEXT_TOP) || cross(&r, &COMET_TEXT_BOTTOM))) redraw(r.x, r.y, r.w, r.h, px);
+        else p->d.r[n++] = r;
+    }
+    p->d.n = n;
+    if (!n) return;
+    two_core_start(paint_rows, p, FACE_PX, PAINT_ROWS);
+    two_core_finish();
+    bool under = false;
+    for (int i = 0; i < n; i++) {
+        const comet_rect_t *r = &p->d.r[i];
+        lv_area_t a = {(p->at.x1 + r->x) & ~1, (p->at.y1 + r->y) & ~1, (p->at.x1 + r->x + r->w - 1) | 1, (p->at.y1 + r->y + r->h - 1) | 1};
+        *px += (int64_t)r->w * r->h;
+        under |= cross(r, &p->dots);
+        if (lv_area_intersect(&a, &a, &frame)) iris_fx_painted(&a);
+    }
+    if (under) redraw(p->dots.x, p->dots.y, p->dots.w, p->dots.h, px);
+    timing_add(SPAN_FACE_DRAW, timing_now() - t0);
+}
+
 static __attribute__((noinline)) int comet_step(const bot_face_in_t *in, const bot_msg_t *m, int64_t *px)
 {
     static const comet_eyes_t EYES[] = {[BOT_EYES_DASH] = COMET_EYES_OPEN, [BOT_EYES_ROUND] = COMET_EYES_OPEN,
                                         [BOT_EYES_HAPPY] = COMET_EYES_HAPPY, [BOT_EYES_ANGRY] = COMET_EYES_ANGRY};
     const bot_pose_t *p = in->pose;
+    paint_t direct;
+    bool paints = paint_start(&direct, in->music);
     comet_pose_t c = {
         .mood = p->face,
         .text = F.text,
@@ -440,11 +510,14 @@ static __attribute__((noinline)) int comet_step(const bot_face_in_t *in, const b
         .lids = (float)fmax(in->lid, F.shut),
         .push = comet_push(in->t - F.push_at),
         .orbit_from = seen_at(in, COMET_ORBIT_IN),
+        .fine = paints,
     };
-    comet_dirty_t d;
-    comet_update(comet(), &c, in->t, &d);
-    for (int i = 0; i < d.n; i++) redraw(d.r[i].x, d.r[i].y, d.r[i].w, d.r[i].h, px);
-    return d.n;
+    comet_dirty_t *d = &direct.d;
+    comet_update(comet(), &c, in->t, d);
+    int n = d->n;
+    if (paints) paint(&direct, px);
+    else for (int i = 0; i < n; i++) redraw(d->r[i].x, d->r[i].y, d->r[i].w, d->r[i].h, px);
+    return n;
 }
 
 bool bot_face_frame(const bot_face_in_t *in)

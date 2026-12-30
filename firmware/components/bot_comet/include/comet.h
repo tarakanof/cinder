@@ -42,6 +42,7 @@ typedef struct {
     float shut_l, shut_r; /* 0 open, 1 shut; l is the eye on the left of the screen */
     float lids;         /* 0 open, 1 shut: the arrival's lids, over both eyes */
     float push;         /* 0..1, comet_push */
+    bool fine;          /* list more and smaller areas: the caller paints them itself, so one more costs little */
     double orbit_from;  /* nobody sees the orbit before this time: until then it is drawn, and rests, where it will be */
 } comet_pose_t;
 

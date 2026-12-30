@@ -148,7 +148,8 @@
   ],
   "take_rows": [
    "draw_rows",
-   "mix_rows"
+   "mix_rows",
+   "paint_rows"
   ],
   "lv_indev_read$part$0": [
    "tp_read"

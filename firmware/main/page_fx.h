@@ -29,6 +29,8 @@ double page_fx_drift_dt(double dt);
 int page_fx_bot_period_ms(int normal);
 int page_fx_resume_budget_ms(double t);
 uint32_t page_fx_clip_areas(lv_area_t *areas, uint8_t *joined, uint32_t count, uint32_t capacity);
+/* Whether nothing but the page dots lies over the page now. dots: where they show, x2 < x1 without any. */
+bool page_fx_clear(lv_area_t *dots);
 bool page_fx_clip_rows(int32_t *y1, int32_t *y2);
 /* The page list changed: rebuilds dots that show. */
 void dots_refresh(const pages_nav_t *nav);

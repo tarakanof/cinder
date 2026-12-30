@@ -47,6 +47,8 @@ static int s_new_px;
 static wx_shift_t s_drift;
 static int s_drifts;
 static char s_warned[200];
+static int s_ahead, s_face_px, s_face_draws, s_painted;
+static bool s_painted_ever;
 
 void esp_log_host(esp_log_level_t level, const char *tag, const char *fmt, ...)
 {
@@ -59,6 +61,8 @@ void esp_log_host(esp_log_level_t level, const char *tag, const char *fmt, ...)
 void timing_add(int span, int64_t us)
 {
     if (span == SPAN_FACE_STEP) s_steps++;
+    if (span == SPAN_FACE_PX) s_face_px = (int)us;
+    if (span == SPAN_FACE_DRAW) s_face_draws++;
     if (span == SPAN_IRIS_NEW_PX) s_new_px = (int)us;
 }
 void config_store_want_bot_style(int style) { s_wants++, s_want = style; }
@@ -170,7 +174,10 @@ static void step(double t)
         bot_face_in_t in = {.iris_at = page_fx_iris_at(), .t = t, .pose = &p, .lid = s_lids ? page_fx_lid(t) : 0, .revealing = page_fx_wipe_start() || page_fx_finishing(t), .turn = s_turn,
                             .gaze = s_bot.acting || s_bot.gaze_hold > t, .act_eyes = s_bot.acting ? s_bot.act_eyes : -1, .offline = s_offline,
                             .age = "5 min ago", .host = &s_host, .show_host = true, .music = music_view_busy()};
+        s_face_px = s_face_draws = 0;
         bot_face_frame(&in);
+        s_painted = s_face_draws ? s_face_px : 0;
+        s_painted_ever |= s_painted > 0;
     } else if (s_bot_shown) {
         classic_frame(&p, t);
     }
@@ -430,16 +437,36 @@ static void reveal(int dir, double fps, double stop, const char *what, const cha
     CHECK(!n, "%s at %.0f fps: the finished page equals a full redraw (%d px)", what, fps, n);
 }
 
+static bool within(int i, int r) { return hypot(i % W + 0.5 - 236, i / W + 0.5 - 233) < r; }
+
+/* What a running iris shows: the page drawn ahead equals a full redraw of the same moment, and the panel has it wherever the ring has passed. */
+static void ahead(const char *what)
+{
+    int open, at = -1, late = -1, n = 0, m = 0;
+    uint16_t *page = iris_fx_frame(&open);
+    if (!page || !open) return;
+    memcpy(s_inc, page, sizeof s_inc);
+    for (int i = 0; i < W * H; i++)
+        if (s_fb[i] != page[i] && within(i, open - IRIS_BAND - 1) && !m++) late = i;
+    lv_obj_invalidate(lv_screen_active());
+    lv_refr_now(s_disp);
+    for (int i = 0; i < W * H; i++)
+        if (s_inc[i] != page[i] && within(i, open) && !n++) at = i;
+    CHECK(!n, "%s, open %d: %d px differ from a full redraw of the new page, first %d,%d", what, open, n, at % W, at / W);
+    CHECK(!m, "%s, open %d: %d px of the panel are not the new page's, first %d,%d", what, open, m, late % W, late / W);
+    s_ahead++;
+}
+
 #define BEATS 40
 #define BAND_PX (W * 60)
 /* Refreshes that draw the new page ahead, from the centre outwards. */
 #define BANDS 8
 
 typedef struct {
-    int open, drawn, sent, sends;
+    int open, drawn, painted, sent, sends;
 } beat_t;
 
-/* One reveal, frame by frame: how far it is open, pixels drawn into the new page, pixels and transfers sent. The last two follow it. */
+/* One reveal, frame by frame: how far it is open, pixels LVGL draws and pixels the face paints into the new page, pixels and transfers sent. The last two follow it. */
 static int beats(int dir, double fps, beat_t b[BEATS])
 {
     double t0 = s_t += 1 / 60.0;
@@ -448,10 +475,10 @@ static int beats(int dir, double fps, beat_t b[BEATS])
     for (int after = 0; after < 2; n++) {
         s_t = t0 + n / fps;
         step(s_t);
-        b[n] = (beat_t){iris_radius(s_t - t0), s_new_px, s_px, s_sends};
+        b[n] = (beat_t){iris_radius(s_t - t0), s_new_px, s_painted, s_px, s_sends};
         if (getenv("BOT_FACE_BEATS"))
-            printf("beat %s %s %2.0f %2d: open %3d drawn %6d sent %6d in %2d\n", bot_style_name(bot_face_style()), dir > 0 ? "leave" : "return", fps, n,
-                   b[n].open, b[n].drawn, b[n].sent, b[n].sends);
+            printf("beat %s %s %2.0f %2d: open %3d drawn %6d painted %5d sent %6d in %2d\n", bot_style_name(bot_face_style()), dir > 0 ? "leave" : "return", fps, n,
+                   b[n].open, b[n].drawn, b[n].painted, b[n].sent, b[n].sends);
         after += !page_fx_wipe_start() && !page_fx_finishing(s_t);
         if (n == BEATS - 1) break;
     }
@@ -467,25 +494,150 @@ static void test_beats(void)
     for (int i = 0; i < 120; i++) step(s_t += 1 / 60.0);
     settle(s_t);
     for (int k = 0; k < 16; k++) {
-        int fps = FPS[k % 4], most_unseen = 0, most_drawn = 0, most_sent = 0, most_sends = 0;
+        int fps = FPS[k % 4], most_unseen = 0, most_painted = 0, most_wire = 0, most_drawn = 0, most_sent = 0, most_sends = 0;
         beats(1, fps, b);
         for (int i = 0; i < 7 * k; i++) step(s_t += 1 / 60.0);
         int n = beats(-1, fps, b);
         for (int i = 0; i < n - 2; i++) {
             int unseen = style == BOT_STYLE_COMET ? COMET_ORBIT_IN : BOT_SOL_AURA_IN;
-            if (i >= BANDS && b[i].open + 6 <= unseen && b[i].drawn > most_unseen) most_unseen = b[i].drawn;
+            if (i >= BANDS && b[i].open + 6 <= unseen && b[i].drawn + b[i].painted > most_unseen) most_unseen = b[i].drawn + b[i].painted;
+            if (b[i].painted > most_painted) most_painted = b[i].painted;
+            if (b[i].sent + b[i].sends * IRIS_SEND_PX > most_wire) most_wire = b[i].sent + b[i].sends * IRIS_SEND_PX;
             if (b[i].drawn > most_drawn) most_drawn = b[i].drawn;
             if (b[i].sent > most_sent) most_sent = b[i].sent;
             if (b[i].sends > most_sends) most_sends = b[i].sends;
         }
         if (k < 4)
-            printf("return to %s at %d fps: at most %d px drawn a frame (%d before the outer parts show), %d px sent in %d transfers\n", bot_style_name(style),
-                   fps, most_drawn, most_unseen, most_sent, most_sends);
+            printf("return to %s at %d fps: at most %d px drawn and %d painted a frame (%d before the outer parts show), %d px sent in %d transfers\n", bot_style_name(style),
+                   fps, most_drawn, most_painted, most_unseen, most_sent, most_sends);
         CHECK(most_unseen <= 16000, "%s at %d fps draws only the eyes before its outer parts show, not %d px", bot_style_name(style), fps, most_unseen);
-        CHECK(most_drawn <= (style == BOT_STYLE_COMET ? 72000 : BAND_PX), "%s at %d fps draws %d px in a frame", bot_style_name(style), fps, most_drawn);
-        CHECK(most_sent <= (style == BOT_STYLE_COMET ? 156000 : 136000) && most_sends <= (style == BOT_STYLE_COMET ? 20 : 18), "%s at %d fps sends %d px in %d transfers", bot_style_name(style), fps, most_sent, most_sends);
+        CHECK(most_drawn <= BAND_PX, "%s at %d fps draws %d px in a frame", bot_style_name(style), fps, most_drawn);
+        CHECK(most_painted <= (style == BOT_STYLE_COMET ? 40000 : 0), "%s at %d fps paints %d px in a frame", bot_style_name(style), fps, most_painted);
+        CHECK(most_sent <= (style == BOT_STYLE_COMET ? 148000 : 136000) && most_sends <= (style == BOT_STYLE_COMET ? 22 : 18), "%s at %d fps sends %d px in %d transfers", bot_style_name(style), fps, most_sent, most_sends);
+        CHECK(most_wire <= (style == BOT_STYLE_COMET ? 196000 : 190000), "%s at %d fps spends as much as %d px on sending", bot_style_name(style), fps, most_wire);
         for (int i = 0; i < 20 + 3 * k; i++) step(s_t += 1 / 60.0);
     }
+}
+
+typedef enum { CUT_NONE, CUT_PUSH, CUT_ERROR, CUT_IDLE, CUT_LOOK, CUT_SWIPE, CUT_JOIN, CUT_BACK, CUT_MOMENT, CUT_STALL, CUTS } cut_t;
+
+/* Returns to the working comet at many places of its orbit, checked in every frame, with something happening half way. */
+static void test_ahead(void)
+{
+    static const char *const CUT[] = {"a return", "a push", "an error", "going idle", "a look", "a swipe", "a join label", "a reversal", "a moment", "a stall"};
+    static const double FPS[] = {60, 50, 45, 40, 26};
+    int seen = s_ahead;
+    s_nav = (pages_nav_t){.order = {0, 1, 1, 1, 1, 1, 1}, .n = 7};
+    dots_refresh(&s_nav);
+    for (int k = 0; k < 160; k++) {
+        double fps = FPS[k % 5];
+        cut_t cut = k < 50 ? CUT_NONE : (cut_t)(k % CUTS);
+        bot_set_mood(&s_bot, BOT_WORKING, s_t);
+        for (int i = 0; i < 100 + 13 * (k % 17); i++) step(s_t += 1 / 60.0);
+        if (cut == CUT_MOMENT) {
+            wxm_moment_t m;
+            CHECK(wxm_print_moment(WXM_PRINT_DONE, true, "Print done", &m) && moment_view_start(&m, s_t), "a moment to return to");
+            for (int i = 0; i < 3000 && moment_view_poll(s_t) < 0; i++) step(s_t), usleep(1000);
+        }
+        page_go(&s_nav, 1, s_t);
+        for (int i = 0; i < 40; i++) step(s_t += 1 / 60.0);
+        if (cut != CUT_MOMENT) s_t += 0.06 * k;
+        CHECK(moment_view_busy() == (cut == CUT_MOMENT), "a moment plays only when asked");
+        double t0 = s_t += 1 / 60.0;
+        int before = failures, at = 9 + k % 11;
+        page_go(&s_nav, -1, t0);
+        for (int i = 0; i == 0 || page_fx_wipe_start(); i++) {
+            s_t = t0 + i / fps;
+            if (s_t - t0 > 0.016 * at && at > 0) {
+                at = 0;
+                if (cut == CUT_PUSH) bot_push(&s_bot, s_t), bot_face_push(s_t);
+                if (cut == CUT_ERROR) bot_set_mood(&s_bot, BOT_ERROR, s_t);
+                if (cut == CUT_IDLE) bot_set_mood(&s_bot, BOT_IDLE, s_t);
+                if (cut == CUT_LOOK) bot_look(&s_bot, 0.8, 0.3, s_t);
+                if (cut == CUT_SWIPE) bot_face_swipe(3, s_t);
+                if (cut == CUT_JOIN) join_view_show(JOIN_NOT_PAIRED, "123456");
+                if (cut == CUT_STALL) s_t += k / 10 & 1 ? 0.2 : 0.9, i += (int)((k / 10 & 1 ? 0.2 : 0.9) * fps);
+                if (cut == CUT_BACK) {
+                    page_go(&s_nav, 1, s_t);
+                    step(s_t);
+                    ahead(CUT[cut]);
+                    page_go(&s_nav, -1, s_t += 0.12);
+                    t0 = s_t, i = 0;
+                }
+            }
+            step(s_t);
+            ahead(CUT[cut]);
+        }
+        step(s_t += 1 / fps);
+        CHECK(!glass_diff(), "%s ends on the whole page", CUT[cut]);
+        CHECK(failures == before, "return %d at %.0f fps with %s", k, fps, CUT[cut]);
+        join_view_show(JOIN_NONE, "");
+        moment_view_stop();
+        bot_face_leave();
+        if (failures > 20) break;
+    }
+    s_nav = (pages_nav_t){.order = {0, 1}, .n = 2};
+    dots_refresh(&s_nav);
+    s_drift = (wx_shift_t){0};
+    lv_obj_set_style_translate_x(s_page, 0, 0);
+    lv_obj_set_style_translate_y(s_page, 0, 0);
+    step(s_t += 1 / 60.0);
+    CHECK(s_ahead - seen > 300, "%d frames compared", s_ahead - seen);
+    printf("ahead: %d frames of a new page equal a full redraw\n", s_ahead - seen);
+}
+
+/* Milliseconds of a frame on the knob, fitted to the 210 returns measured at 365c7cf (docs/features.md, Comet on the ring). Painting straight
+   into the new page has not run there: paint_ms per 1000 px is the caller's guess. */
+static double knob_ms(double paint_ms)
+{
+    double prep = 2.1 + (s_face_px ? 0.4 : 0) + (s_face_px > 20000 ? 0.6 : 0);
+    double draw = 0.26 + (s_new_px ? 0.75 : 0) + 0.245e-3 * s_new_px + 0.108e-3 * s_px + 0.133 * s_sends;
+    return prep + draw + paint_ms * 1e-3 * s_painted;
+}
+
+static int by_double(const void *a, const void *b) { return *(const double *)a < *(const double *)b ? -1 : 1; }
+
+/* Returns whose next frame begins when the knob would have finished this one, not at a fixed rate. */
+static void paced(int returns, double paint_ms)
+{
+    static double gap[40000];
+    static const double LATE[] = {1000 / 60.0, 20, 1000 / 45.0, 25, 1000 / 30.0, 40};
+    double sum = 0, slow[32] = {0};
+    int n = 0, seen[32] = {0}, over[6] = {0}, bad = 0;
+    bot_set_mood(&s_bot, BOT_WORKING, s_t);
+    for (int i = 0; i < 120; i++) step(s_t += 1 / 60.0);
+    settle(s_t);
+    for (int j = 0; j < returns; j++) {
+        page_go(&s_nav, 1, s_t += 1 / 60.0);
+        for (int i = 0; i < 40; i++) step(s_t += 1 / 60.0);
+        s_t += 3.6 * j / returns;
+        page_go(&s_nav, -1, s_t += 1 / 60.0);
+        step(s_t);
+        double end = 0, worst = 0;
+        s_t += 0.085;
+        for (int i = 0; i < 32; i++) {
+            step(s_t);
+            double done = s_t + knob_ms(paint_ms) / 1000, ms = (done - end) * 1000;
+            if (i && n < 40000) {
+                gap[n++] = ms;
+                sum += ms, slow[i] += ms, seen[i]++;
+                if (ms > worst) worst = ms;
+                for (int k = 0; k < 6; k++) over[k] += ms > LATE[k] + 0.01;
+            }
+            end = done;
+            if (!page_fx_wipe_start()) break;
+            s_t = fmax(s_t + 0.016, done + 0.001);
+        }
+        bad += worst > 40;
+        for (int i = 0; i < 30; i++) step(s_t += 1 / 60.0);
+    }
+    qsort(gap, (size_t)n, sizeof *gap, by_double);
+    printf("paced %s, %d returns, painting at %.2f ms per 1000 px: gap mean %.2f, p95 %.2f, max %.2f ms; over 60/50/45/40/30/25 Hz", bot_style_name(bot_face_style()),
+           returns, paint_ms, sum / n, gap[n * 95 / 100], gap[n - 1]);
+    for (int k = 0; k < 6; k++) printf(" %.1f%%", 100.0 * over[k] / n);
+    printf("; %d returns over 40 ms\n  by frame:", bad);
+    for (int i = 1; i < 32 && seen[i]; i++) printf(" %.1f", slow[i] / seen[i]);
+    printf("\n");
 }
 
 static void sweep_beats(int starts)
@@ -497,19 +649,22 @@ static void sweep_beats(int starts)
     settle(s_t);
     for (int k = 0; k < 4; k++) {
         beat_t most = {0};
+        int wire = 0;
         for (int j = 0; j < starts; j++) {
             beats(1, FPS[k], b);
             for (int i = 0; i < j % 60; i++) step(s_t += 1 / 60.0);
             int n = beats(-1, FPS[k], b);
             for (int i = 0; i < n - 2; i++) {
                 if (b[i].drawn > most.drawn) most.drawn = b[i].drawn, most.open = b[i].open;
+                if (b[i].painted > most.painted) most.painted = b[i].painted;
+                if (b[i].sent + b[i].sends * IRIS_SEND_PX > wire) wire = b[i].sent + b[i].sends * IRIS_SEND_PX;
                 if (b[i].sent > most.sent) most.sent = b[i].sent;
                 if (b[i].sends > most.sends) most.sends = b[i].sends;
             }
             for (int i = 0; i < 20; i++) step(s_t += 1 / 60.0);
         }
-        printf("sweep %s at %d fps, %d returns: at most %d px drawn (open %d), %d px sent, %d transfers in a frame\n", bot_style_name(bot_face_style()),
-               FPS[k], starts, most.drawn, most.open, most.sent, most.sends);
+        printf("sweep %s at %d fps, %d returns: at most %d px drawn (open %d), %d painted, %d px sent, %d transfers, %d px with transfers in a frame\n", bot_style_name(bot_face_style()),
+               FPS[k], starts, most.drawn, most.open, most.painted, most.sent, most.sends, wire);
     }
 }
 
@@ -995,6 +1150,17 @@ int main(int argc, char **argv)
         test_leaks();
     } else if (!strcmp(what, "load")) {
         test_moods(60, NULL);
+    } else if (!strcmp(what, "ahead")) {
+        for (int i = 1; i < BOT_STYLES; i++) {
+            to_style(bot_style_step(bot_face_style(), 1));
+            test_ahead();
+        }
+    } else if (!strcmp(what, "paced")) {
+        for (int i = 1; i < BOT_STYLES; i++) {
+            to_style(bot_style_step(bot_face_style(), 1));
+            paced(arg ? atoi(arg) : 360, 0.15);
+            if (s_painted_ever) paced(arg ? atoi(arg) : 360, 0.31);
+        }
     } else if (!strcmp(what, "beats")) {
         for (int i = 0; i < BOT_STYLES; i++) {
             test_beats();
@@ -1015,6 +1181,7 @@ int main(int argc, char **argv)
         test_reveal(arg);
         test_beats();
         test_drift_waits();
+        test_ahead();
         test_ink();
         test_plate();
         if (style == BOT_STYLE_COMET) test_arrival_gaze();

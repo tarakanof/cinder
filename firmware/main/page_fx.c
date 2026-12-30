@@ -187,6 +187,19 @@ bool page_fx_clip_rows(int32_t *y1, int32_t *y2)
     return *y1 <= *y2;
 }
 
+bool page_fx_clear(lv_area_t *dots)
+{
+    lv_obj_t *top = lv_layer_top();
+    *dots = (lv_area_t){0, 0, -1, -1};
+    for (uint32_t i = 0; i < lv_obj_get_child_count(top); i++) {
+        lv_obj_t *o = lv_obj_get_child(top, (int32_t)i);
+        if (o == s_wipe || lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN)) continue;
+        if (o != s_dots) return false;
+        *dots = dots_area((int)lv_obj_get_child_count(s_dots));
+    }
+    return true;
+}
+
 uint32_t page_fx_clip_areas(lv_area_t *areas, uint8_t *joined, uint32_t count, uint32_t capacity)
 {
     int dots = s_dirty_dots;
