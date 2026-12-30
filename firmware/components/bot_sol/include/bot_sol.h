@@ -73,9 +73,10 @@ typedef struct {
     bool started, night;
     float energy, flare, crown, restless;
     float level, angle, compact, sleep, alert;
-    float sine[BOT_SOL_KNOTS];
+    float sine[BOT_SOL_KNOTS + BOT_SOL_KNOTS / 4];
     int16_t want[BOT_SOL_KNOTS][4];
     int16_t held[BOT_SOL_KNOTS + 1][4];
+    uint16_t calm[BOT_SOL_KNOTS]; /* pixels free of a contour per 1/64 px of distance to it, in 1/65536 */
     uint8_t age[BOT_SOL_SECTORS];
     uint32_t core[BOT_SOL_SIZE];
     uint16_t polar_off[BOT_SOL_SIZE / 2 + 1];
