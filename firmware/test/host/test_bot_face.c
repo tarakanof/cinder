@@ -12,6 +12,7 @@
 #include "bot_view.h"
 #include "comet.h"
 #include "config_store.h"
+#include "core/lv_refr_private.h"
 #include "display/lv_display_private.h"
 #include "esp_log.h"
 #include "iris.h"
@@ -213,18 +214,54 @@ static void painted_cb(const lv_area_t *a)
     page_fx_painted(a);
 }
 
+static bool s_paced;
+static double s_eyes_drawn;
+
+static void paced_eyes(const bot_pose_t *fresh, double t, double dt, bool revealing)
+{
+    static bot_pose_t last;
+    static double lids_at;
+    bot_pose_t shown = *fresh;
+    const bot_pose_t *p = &shown;
+    if (page_fx_wipe_start() == t) lids_at = 0;
+    bool caught_up = s_lids && page_fx_lid(t) <= 0;
+    bool still = revealing && !caught_up && p->face == last.face && p->mood == last.mood && p->eyes == last.eyes && p->asleep == last.asleep && p->lap == last.lap &&
+                 !p->hide && !last.hide && !p->hop_dy && !last.hop_dy;
+    if (still) shown = last;
+    if (s_lids) bot_arrive_lids(&shown, fresh, page_fx_lid(t) > 0 ? page_fx_lid(fabs(t - lids_at) < 0.006 ? lids_at : t) : 0);
+    bool pose = !s_drawn || !bot_pose_same(p, &last, bot_view_radius_px());
+    if (pose) {
+        int32_t y1 = 0, y2 = H - 1;
+        if (!page_fx_clip_rows(&y1, &y2)) y1 = 0, y2 = -1;
+        if (!s_drawn && page_fx_wipe_start()) s_drawn = bot_view_update_rows(p, t, y1, y2);
+        else bot_view_update(p, t), s_drawn = true;
+        last = *p;
+        s_eyes_drawn = t;
+    }
+    if (s_lids && still && s_drawn && page_fx_wipe_start()) {
+        bot_pose_t next = shown;
+        lids_at = t + fmin(dt, 0.03);
+        bot_arrive_lids(&next, fresh, page_fx_lid(lids_at));
+        if (!bot_pose_same(&next, p, bot_view_radius_px())) bot_view_prepare(&next);
+    }
+}
+
 static void classic_frame(const bot_pose_t *p, double t)
 {
     static bot_mood_t was;
+    static double last;
     int open;
+    double dt = t - last;
+    last = t;
     bool revealing = (page_fx_wipe_start() && page_fx_wipe_start() != t) || page_fx_finishing(t);
     if (!revealing || p->mood != BOT_WORKING || was != BOT_WORKING) bot_view_set_host(&s_host);
     was = p->mood;
     bot_view_set_offline(s_offline);
     bot_view_direct(iris_fx_frame(&open), open, painted_cb);
     bot_view_chase(moment_view_busy(), false);
-    bot_view_update(p, t);
-    bot_view_tick(t, false);
+    if (s_paced) paced_eyes(p, t, dt, revealing);
+    else bot_view_update(p, t);
+    bot_view_tick(t, s_paced && page_fx_wipe_start());
 }
 
 static void drift(double dt)
@@ -522,21 +559,46 @@ static void reveal(int dir, double fps, double stop, const char *what, const cha
 
 static bool within(int i, int r) { return hypot(i % W + 0.5 - 236, i / W + 0.5 - 233) < r; }
 
+static uint16_t s_whole[W * H];
+
+static void whole_draw(void)
+{
+    lv_display_t *refreshing = lv_refr_get_disp_refreshing();
+    lv_obj_t *canvas = lv_canvas_create(NULL);
+    lv_layer_t layer;
+    lv_canvas_set_buffer(canvas, s_whole, W, H, LV_COLOR_FORMAT_RGB565);
+    lv_canvas_init_layer(canvas, &layer);
+    lv_refr_set_disp_refreshing(s_disp);
+    lv_obj_redraw(&layer, lv_screen_active());
+    lv_obj_redraw(&layer, lv_layer_top());
+    lv_canvas_finish_layer(canvas, &layer);
+    lv_refr_set_disp_refreshing(refreshing);
+    lv_obj_delete(canvas);
+}
+
 static void ahead(const char *what)
 {
     int open, at = -1, late = -1, n = 0, m = 0;
     uint16_t *page = iris_fx_frame(&open);
     if (!page || !open) return;
-    memcpy(s_inc, page, sizeof s_inc);
-    for (int i = 0; i < W * H; i++)
+    whole_draw();
+    for (int i = 0; i < W * H; i++) {
         if (s_fb[i] != page[i] && within(i, open - IRIS_BAND - 1) && !m++) late = i;
-    lv_obj_invalidate(lv_screen_active());
-    lv_refr_now(s_disp);
-    for (int i = 0; i < W * H; i++)
-        if (s_inc[i] != page[i] && within(i, open) && !n++) at = i;
+        if (s_whole[i] != page[i] && within(i, open) && !n++) at = i;
+    }
     CHECK(!n, "%s, open %d: %d px differ from a full redraw of the new page, first %d,%d", what, open, n, at % W, at / W);
     CHECK(!m, "%s, open %d: %d px of the panel are not the new page's, first %d,%d", what, open, m, late % W, late / W);
     s_ahead++;
+}
+
+static int panel_diff(int *at)
+{
+    int n = 0;
+    *at = -1;
+    whole_draw();
+    for (int i = 0; i < W * H; i++)
+        if (in_glass(i) && s_whole[i] != s_fb[i] && !n++) *at = i;
+    return n;
 }
 
 #define BEATS 40
@@ -828,6 +890,7 @@ static void scene_places(void)
 {
     ember_host_lead_info("", "studio", 2, "ember", 1, 0, &s_place[0]);
     ember_host_lead_info("", "m4", 2, "cinder", 1, 0, &s_place[1]);
+    s_place[0].tool = s_place[1].tool = getenv("SCENES_ICON") ? EMBER_TOOL_CLAUDE : EMBER_TOOL_NONE;
     bot_style_t style = bot_face_style();
     to_style(BOT_STYLE_CLASSIC);
     step(s_t += 1 / 60.0);
@@ -936,6 +999,99 @@ static void drift_home(void)
     lv_obj_set_style_translate_x(s_page, 0, 0);
     lv_obj_set_style_translate_y(s_page, 0, 0);
     step(s_t += 1 / 60.0);
+}
+
+static void test_drift_step(void)
+{
+    static const bot_mood_t MOOD[] = {BOT_WORKING, BOT_WAITING, BOT_IDLE, BOT_DONE};
+    static const double FPS[] = {60, 50, 45};
+    int kept = 0, seen = s_ahead;
+    s_paced = true;
+    s_host = s_place[0];
+    for (int k = 0; k < 96 && failures < 20; k++) {
+        double fps = FPS[k % 3];
+        int at, before = failures;
+        bot_set_mood(&s_bot, MOOD[k % 4], s_t);
+        outline_wait();
+        for (int i = 0; i < 40 + 23 * (k % 9); i++) step(s_t += 1 / 60.0);
+        int drifts = s_drifts;
+        s_drift.t = WX_SHIFT_S - 0.001;
+        step(s_t += 1 / 60.0);
+        CHECK(s_drifts == drifts + 1, "one drift step on the page");
+        bool still = s_eyes_drawn < s_t;
+        kept += still;
+        page_go(&s_nav, 1, s_t += 1 / 60.0);
+        for (int i = 0; i < 40; i++) step(s_t += 1 / 60.0);
+        double t0 = s_t += 1 / 60.0;
+        page_go(&s_nav, -1, t0);
+        for (int i = 0; i == 0 || page_fx_wipe_start(); i++) {
+            step(s_t = t0 + i / fps);
+            ahead("a return after a drift step");
+        }
+        CHECK(s_drifts == drifts + 1, "no more drift steps");
+        for (int i = 0; i < 30; i++) step(s_t += 1 / 60.0);
+        int n = panel_diff(&at);
+        CHECK(!n, "%d px of the old eyes are still there half a second after the reveal, first %d,%d", n, at % W, at / W);
+        CHECK(failures == before, "drift return %d in mood %d at %.0f fps, eyes %s the step", k, MOOD[k % 4], fps, still ? "older than" : "drawn with");
+    }
+    s_paced = false;
+    CHECK(kept > 40, "%d pages left with eyes older than the drift step", kept);
+    printf("drift step: %d frames of 96 returns equal a full redraw, %d with eyes older than the step\n", s_ahead - seen, kept);
+    drift_home();
+}
+
+static void test_eyes_clear(void)
+{
+    static const bot_mood_t MOOD[][2] = {{BOT_IDLE, BOT_WORKING}, {BOT_IDLE, BOT_WAITING}, {BOT_IDLE, BOT_DONE}, {BOT_WAITING, BOT_DONE}, {BOT_WAITING, BOT_ERROR},
+                                         {BOT_DONE, BOT_WORKING}, {BOT_WORKING, BOT_WAITING}, {BOT_ERROR, BOT_WORKING}};
+    static const int OFF[][2] = {{0, 0}, {4, 4}, {-4, 2}, {2, -4}, {-4, -4}};
+    static const double FPS[] = {60, 50, 45};
+    static const char *const TEXT[] = {"ember", "gjpqy|[]Q@", "WWWWMMMM"};
+    int seen = s_ahead;
+    s_drift = (wx_shift_t){0};
+    for (int k = 0; k < 240 && failures < 20; k++) {
+        const bot_mood_t *mood = MOOD[k % 8];
+        double fps = FPS[k % 3], late = 0.3 * (k * 7 % 20) / 20, outline = 0.2 + 0.28 * (k * 3 % 11) / 11;
+        int before = failures, look = k / 8 % 3 ? 0 : k / 24 % 5;
+        s_paced = k / 8 % 3;
+        lv_obj_set_style_translate_x(s_page, OFF[k % 5][0], 0);
+        lv_obj_set_style_translate_y(s_page, OFF[k % 5][1], 0);
+        step(s_t += 1 / 60.0);
+        s_drawn = false;
+        step(s_t += 1 / 60.0);
+        page_go(&s_nav, 1, s_t += 1 / 60.0);
+        for (int i = 0; i < 40; i++) step(s_t += 1 / 60.0);
+        bot_set_mood(&s_bot, mood[0], s_t);
+        ember_host_lead_info("", k & 1 ? "studio" : "m4", 2, TEXT[k / 3 % 3], 1, 0, &s_host);
+        s_host.tool = (uint8_t)(k / 5 % 4);
+        outline_wait();
+        for (int i = 0; i < 5 + k * 31 % 200; i++) step(s_t += 1 / 60.0);
+        outlines_hold(true);
+        double t0 = s_t += 1 / 60.0, ready = 1e9;
+        bool stale = false;
+        page_go(&s_nav, -1, t0);
+        for (int i = 0; i == 0 || page_fx_wipe_start(); i++) {
+            s_t = t0 + i / fps;
+            if (i && ready > 1e8 && s_t - t0 >= late) {
+                stale = outline_begun(20);
+                bot_set_mood(&s_bot, mood[1], s_t);
+                ready = s_t + outline;
+            }
+            if (s_t >= ready && !stale) outline_pass(), ready += VARIANT_S;
+            if (i == 2 && look) bot_look(&s_bot, look & 1 ? 1 : -1, look & 2 ? 1 : -1, s_t);
+            step(s_t);
+            if (stale) outline_pass(), stale = false;
+            ahead("eyes beside the ring and the icon");
+        }
+        step(s_t += 1 / fps);
+        outlines_hold(false);
+        CHECK(failures == before, "return %d, mood %d to %d, tool %d, %.0f fps, eyes %s", k, mood[0], mood[1], s_host.tool, fps, s_paced ? "as on the knob" : "every frame");
+        for (int i = 0; i < 20; i++) step(s_t += 1 / 60.0);
+    }
+    s_paced = false;
+    s_host = s_place[0];
+    printf("eyes: %d frames of eyes beside the ring and the icon equal a full redraw\n", s_ahead - seen);
+    drift_home();
 }
 
 static void test_scenes(void)
@@ -1503,10 +1659,16 @@ int main(int argc, char **argv)
         settle(s_t);
         test_scenes();
         test_swaps();
+        test_eyes_clear();
+        test_drift_step();
         test_swipes();
         test_leaks();
     } else if (!strcmp(what, "swaps")) {
         test_swaps();
+    } else if (!strcmp(what, "eyes")) {
+        scene_places();
+        test_eyes_clear();
+        test_drift_step();
     } else if (!strcmp(what, "load")) {
         test_moods(60, NULL);
     } else if (!strcmp(what, "ahead")) {
