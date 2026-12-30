@@ -252,11 +252,20 @@ The checker reads saved text offline. It ignores weather-only windows and reject
 
 ## Drawing cost
 
-`firmware/test/host/cost/run.sh` estimates what Sol and Comet cost on the knob without a knob. It compiles both renderers with the ESP32-S3 compiler, turns the machine code into C (`s3_to_c.py`), runs that on the host and adds up cycles: one per instruction plus load, multiply, float, branch and call delays. It leaves out cache misses, LVGL and the display link. Source the ESP-IDF script first; without the compiler it skips. The host suite and CI run it, and it fails when a scene goes over its budget in `cost.c`. Raise a budget only with a reason in the PR.
+`firmware/test/host/cost/run.sh` estimates what Sol and Comet cost on the knob without a knob. It compiles both renderers with the ESP32-S3 compiler, turns the machine code into C (`s3_to_c.py`), runs that on the host and adds up cycles: one per instruction plus load, multiply, float, branch and call delays. It leaves out cache misses, PSRAM time, LVGL and the display link. Each picture is compared with the same code run natively, and a pixel more than three levels off fails the run: then the translation is wrong, and so are the cycles. `twins.c` checks the translator on two same-named functions and a long loop. Source the ESP-IDF script first; without the compiler it skips. The host suite and CI run it, and it fails when a scene goes over its budget in `cost.c`. Raise a budget only with a reason in the PR.
 
 ```sh
 firmware/test/host/cost/run.sh                                  # this checkout, against the budgets
 COST_FUNCTIONS=1 firmware/test/host/cost/run.sh                 # also the most expensive functions
 mkdir /tmp/old && git archive a9806b2 firmware/components | tar x -C /tmp/old
 firmware/test/host/cost/run.sh /tmp/old/firmware                # another version, no budgets
+```
+
+## Look against another version
+
+`firmware/test/host/look/run.sh <other firmware directory>` draws 84 poses a face (six moods and the alert, four lid positions, three gazes) with both versions on the host and prints how many pixels differ and by how many RGB565 levels. Sound, pushes and the knob's turn are not in it.
+
+```sh
+mkdir /tmp/old && git archive a9806b2 firmware/components | tar x -C /tmp/old
+firmware/test/host/look/run.sh /tmp/old/firmware
 ```

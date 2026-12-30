@@ -10,7 +10,7 @@ The same faces at 35% brightness. The renderer never dims itself; the panel does
 
 ## API
 
-Everything is in [`comet.h`](../../firmware/components/bot_comet/include/comet.h). The caller owns one `comet_t` (7,672 bytes on the knob, nothing to free) and an optional cache (454,084 bytes, PSRAM is fine), and calls the component from one task. The component allocates nothing and has no writable static data.
+Everything is in [`comet.h`](../../firmware/components/bot_comet/include/comet.h). The caller owns one `comet_t` (7,672 bytes on the knob, nothing to free) and an optional cache (47,324 bytes, PSRAM is fine), and calls the component from one task. The component allocates nothing and has no writable static data.
 
 ```c
 comet_t *c = heap_caps_malloc(sizeof *c, MALLOC_CAP_INTERNAL);
@@ -103,10 +103,10 @@ Host run (Apple silicon, `-O2`), four simulated seconds per row. **Dirty** is th
 | sleepy | 60 | 0% | 0.0 / 0 | 0 / 0 | 0 / 0 |
 | alert | 60 | 12% | 0.1 / 1 | 7 / 64 | 2 / 21 |
 
-- **Memory:** `comet_t` is 7,672 bytes including its lookup tables. The cache holds the sky as pixels (434,312 bytes) and, for a quarter of the orbit's ring, each pixel's angle and distance (19,772 bytes). No other buffer.
-- **How it stays cheap.** The sky is copied from the cache. The trail and halo use integers and inks already multiplied by their alpha. Eyes fill solid spans, and only edge pixels need a root. Without the cache the sky and the ring are computed per pixel, with the same result.
+- **Memory:** `comet_t` is 7,672 bytes including its lookup tables. The cache holds the sky's dithered colours by radius (27,552 bytes) and, for a quarter of the orbit's ring, each pixel's angle and distance (19,772 bytes). No other buffer.
+- **How it stays cheap.** Each sky pixel looks its colour up in the cache by its squared distance from the middle. The trail and halo use integers and inks already multiplied by their alpha. Eyes fill solid spans, and only edge pixels need a root. Without the cache the sky and the ring are computed per pixel, with the same result.
 - **Dirty area:** the trail is a thin arc inside rectangles, so about six pixels are sent for each one that changes. Each area costs the knob about 2 ms beside its pixels, so `put_comet` picks the split of its 24-row bands with the least pixels plus 16,384 per area. No joined area exceeds one 472 × 60 draw buffer.
-- **Against the renderer before the 2026-12-30 speed-up:** over 40 frames of all moods, blinks and pushes, 28 pixels a frame differ on average and 188 at most, nearly all by one RGB565 level and none by more than three.
+- **Against the renderer before the 2026-12-30 speed-up** (a9806b2): over 84 poses, 21 pixels a frame differ on average and 148 at most. 97% are off by one level of a channel, the largest by four. Another set of 84 poses in the PR review gave 32 on average, 726 at most and five levels. [How to compare](../workflow.md#look-against-another-version).
 
 **Frame rate.** The first version ran at 19.2 Hz on the knob while working. The current one has not run there yet: see [the measurements and the pending check](../features.md#drawing-cost-2026-12-30). There is no tear sync. The head is the most likely place to see a tear.
 

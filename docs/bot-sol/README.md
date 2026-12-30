@@ -115,7 +115,9 @@ The test prints the remaining rows. The idle and working scenes use the prototyp
 
 Memory: 8,312 bytes of state and an optional 91,944 byte cache (PSRAM is fine). The compiled objects hold 20.9 KB of code and constants, linked since #339.
 
-The areas and contour lag are those of the first version. Against it, over 42 frames of all moods, lids, sound and pushes, 743 pixels a frame differ on average and 960 at most: 97% by one RGB565 level, none by more than four, the largest at the ends of half-closed smiling eyes.
+The areas and contour lag are those of the first version. Against it (a9806b2), over 84 poses, 766 pixels a frame differ on average and 1,083 at most. 95% are off by one level of a channel, the largest by 11 of green's 64, at the ends of half-closed smiling eyes. Another set of 84 poses in the PR review gave 772 on average, 1,062 at most and 12 levels. [How to compare](../workflow.md#look-against-another-version).
+
+The large ones come from strokes: they now take 1 to 10 chords by their bend, where they always took 10. A chord stays within a quarter pixel of its curve, and `test_stroke.c` checks the drawn coverage against the exact curve at every bend.
 
 ### Frame rate
 

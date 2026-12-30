@@ -2592,9 +2592,18 @@ Each block: working, error, asleep, offline; printer alert, room moment, print d
 
 - The renderer writes straight into LVGL's draw buffer. When LVGL has already queued something for that buffer, such as the black background beside a drifted page, the face first waits for it.
 - The burn-in drift, the panel dimming and the reveal work on the page, so all three faces share them. The arriving lids go to the renderer. During a reveal Sol updates only its face, not its corona.
-- State: Sol 8,312 B plus a 91,944 B lookup table in PSRAM, Comet 7,672 B plus a 454,084 B cache in PSRAM (its sky as pixels and the orbit's ring). The state goes to internal RAM only when at least 40 KB stay free there, else to PSRAM. Without its table or cache either face draws the same picture more slowly. Without memory for the state Classic shows. The LVGL objects after it are not covered: LVGL asserts on a failed allocation, here as in every other view (`CONFIG_LV_USE_ASSERT_MALLOC`).
+- State: Sol 8,312 B plus a 91,944 B lookup table in PSRAM, Comet 7,672 B plus a 47,324 B cache in PSRAM (its sky's colours by radius and the orbit's ring). The state goes to internal RAM only when at least 40 KB stay free there, else to PSRAM. Without its table or cache either face draws the same picture more slowly, and the log warns with the size it wanted and the free and largest PSRAM. Without memory for the state Classic shows. The LVGL objects after it are not covered: LVGL asserts on a failed allocation, here as in every other view (`CONFIG_LV_USE_ASSERT_MALLOC`).
 
 **What the bot's behaviour drives.** Mood (`bot_pose_t.face`, so shapes change behind closed lids), gaze, blinks, taps and the arrival come from the same `bot_t` as Classic. The knob's angle also turns Sol's corona. Comet follows its comet only while working and only when no knob look or scripted act holds the gaze. Sol gets no sound level: there is no playback source, so it stays silent.
+
+**Memory beside other pages.** A face keeps its state and cache while other pages show, because building them again takes tens of milliseconds and would land in the reveal back to the bot. The tightest page is music: a track change holds the old and the new cover (434,312 B each) and the JPEG buffer (98,304 B), and a cover that gets no memory is retried without end while the old one stays on screen. So a face may hold at most `BOT_STYLE_HEAP_MAX`, 104 KB. Comet's first cache, a 434 KB copy of its sky, broke this (PR #344, finding 3.1). It is now a table of the sky's colours.
+
+| Free PSRAM, bytes | Classic | Sol | Comet | Comet's first cache |
+| --- | ---: | ---: | ---: | ---: |
+| On the bot page (Classic measured at d50464d, the others computed) | 1,303,552 | 1,203,296 | 1,248,556 | 841,796 |
+| During a cover change with its avatar, beside the moment arena and its task | 201,384 | 101,128 | 146,388 | −260,372 |
+
+This is arithmetic on one reading. It does not cover fragmentation: each cover needs one free block of 434,312 B. Skipping again while the fade still holds a third cover does not fit under Classic either, and then the retry 5 s later gets the memory.
 
 **Text.** Straight, centred, up to two lines under raised eyes. `bot_msg_pick` chooses, highest first:
 
@@ -2614,7 +2623,8 @@ Idle and sleep show no text. Moment sprites play 30 px higher, above the eyes. T
 
 - `test_bot_style.c`: wrap, many swipes at once, unknown values, the delayed save, every message and its priority.
 - `test_config_store.c`: one write for many choices, a reboot, a wrong type, Ember's settings, nothing written after a factory reset. A failed open, write, commit or read, the waits between tries, giving up, and a newer choice or a reset while one waits.
-- `test_bot_face.c`, in LVGL with the real `bot_view`, `moment_view`, `music_view`, `iris_fx` and `page_fx`. Every incremental frame equals a full redraw through all moods, a push, a knob turn, offline, drift, moments and swipes in mid-moment (all moods also at 50, 45 and 40 fps). Reveals both ways at the four rates, a reversal, a swipe during a reveal, the OTA cancel and a sleeping face. The exact text colours, also after a lap of the faces while idle. The join label's plate at home, on another page (which equals the one under Classic pixel for pixel), through the iris and under the OTA face. Comet's steady gaze on a quick return. 600 swipes return every allocation, layer and timer. Allocation failures. The longest texts against the real glyph widths, each renderer's text area and the round glass.
+- `test_bot_face.c`, in LVGL with the real `bot_view`, `moment_view`, `music_view`, `iris_fx` and `page_fx`. Every incremental frame equals a full redraw through all moods, a push, a knob turn, offline, drift, moments and swipes in mid-moment (all moods also at 50, 45 and 40 fps). Reveals both ways at the four rates, a reversal, a swipe during a reveal, the OTA cancel and a sleeping face. The exact text colours, also after a lap of the faces while idle. The join label's plate at home, on another page (which equals the one under Classic pixel for pixel), through the iris and under the OTA face. Comet's steady gaze on a quick return. 600 swipes return every allocation, layer and timer. Allocation failures, and the warning for a missing cache. What each face holds, against `BOT_STYLE_HEAP_MAX`, also on another page. The longest texts against the real glyph widths, each renderer's text area and the round glass.
+- `test_np_client.c`: the next cover arrives at the first try with only the PSRAM a face at the limit leaves, and never beside a 454 KB cache.
 - Classic: six moods are pixel for pixel the same as without a selector, before and after a tour of the other faces. The compiled `bot_view.c`, `temp_face.c`, `weather_client.c` and weather component are identical to `74db333`, debug data aside.
 
 `BOT_FACE_SHOTS=<directory>` writes the frames as PPM.
@@ -2634,8 +2644,8 @@ Pixels sent per frame by the host test at 60 fps, drawn as the firmware does. Th
 
 - Transfers per frame: 2.0 for Sol, 2.1 for a working Comet, 2.0 for a working Classic.
 - Largest refresh in a reveal at 60 fps: 119,568 px returning to Sol, 137,692 px to Comet, 108,408 px leaving either.
-- Against `74db333`: image +44,128 B (2,687,408 to 2,731,536), static internal RAM +40 B, static PSRAM +552 B. The image fills 65% of a 4 MB OTA slot.
-- Peak heap for a face: Sol 100,256 B, Comet 461,756 B, all but the state in PSRAM, plus LVGL's four objects and, for 1.5 s, the name. One face is in memory at a time.
+- Against `74db333`: image +44,928 B (2,687,408 to 2,732,336), static internal RAM +40 B, static PSRAM +552 B. The image fills 65% of a 4 MB OTA slot.
+- Peak heap for a face: Sol 100,256 B, Comet 54,996 B, all but the state in PSRAM, plus LVGL's four objects and, for 1.5 s, the name. One face is in memory at a time.
 - LVGL task stack: the frames from `frame_cb` down to the renderer added up to about 4.0 KB for Comet and 3.8 KB for Sol before the speed-up, read from the compiled code. Since then Comet's deepest step frame shrank by 1,008 B and Sol's step grew by 560 B. The task has 10,496 B and kept 4,688 B free on the knob before the change.
 
 ### Drawing cost (2026-12-30)
@@ -2644,24 +2654,28 @@ Pixels sent per frame by the host test at 60 fps, drawn as the firmware does. Th
 
 **The cause.** Per pixel, software calls for `sqrtf`, `floorf`, `hypotf` and float division, a division in every corona contour, and nothing reused between pixels.
 
-**The change.** The same pictures from less work, at the same animation rates. Comet copies its sky from a cache, looks the trail up by angle, fills the eyes in spans and joins areas by their real cost. Sol reuses a corona colour as far as no contour can reach. Details are in the two READMEs.
+**The change.** The same pictures from less work, at the same animation rates. Comet looks its sky up by radius and its trail by angle, fills the eyes in spans and joins areas by their real cost. Sol reuses a corona colour as far as no contour can reach. Details are in the two READMEs.
 
-**Modelled before and after.** `firmware/test/host/cost/run.sh` compiles the renderers for the ESP32-S3 and counts the cycles of that machine code on the host ([how](workflow.md#drawing-cost)). At the knob's own frame rates it gave 37.6 ms for the first Comet (40.2 measured) and 19.0 ms for the first Sol (22.9 measured), so read these as 7 to 20% low. Times are for 240 MHz.
+**Modelled before and after.** `firmware/test/host/cost/run.sh` compiles the renderers for the ESP32-S3 and counts the cycles of that machine code on the host ([how](workflow.md#drawing-cost)). At the knob's own frame rates it gave 37.6 ms for the first Comet (40.2 measured) and 19.0 ms for the first Sol (22.9 measured), so read these as 7 to 20% low. Times are for 240 MHz. PSRAM time is not in them.
 
 | Scene | Areas | Pixels a step | Step ms | Draw ms | Worst step + draw ms | Whole face ms |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Comet working, 60 fps | 2.96 → 2.64 | 45,553 → 46,891 | 0.99 → 0.16 | 31.37 → **4.70** | 42.72 → 6.61 | 35.1 → 3.1 |
-| Comet working, knob's 19 fps | 3.52 → 3.13 | 56,630 → 58,315 | 0.99 → 0.16 | 37.57 → **5.56** | 42.31 → 6.13 | 35.1 → 3.1 |
-| Comet idle | 1.25 → 1.25 | 16,264 → 16,264 | 0.03 → 0.03 | 10.29 → **1.16** | 20.78 → 2.41 | 42.0 → 3.5 |
-| Comet done | 0.62 → 0.62 | 4,858 → 4,858 | 0.03 → 0.03 | 10.63 → **4.36** | 21.68 → 8.96 | 45.5 → 10.2 |
-| Sol working, 60 fps | 2.00 → 2.00 | 36,606 → 36,606 | 1.23 → 0.65 | 19.96 → **6.16** | 25.10 → 8.22 | 82.6 → 24.5 |
-| Sol working, knob's 31 fps | 2.00 → 2.00 | 37,361 → 37,361 | 1.20 → 0.63 | 19.00 → **5.62** | 24.99 → 8.27 | 82.6 → 24.5 |
-| Sol idle | 2.00 → 2.00 | 36,610 → 36,610 | 1.22 → 0.65 | 19.26 → **5.88** | 23.21 → 7.68 | 84.9 → 24.9 |
-| Sol error | 2.00 → 2.00 | 36,566 → 36,566 | 1.27 → 0.68 | 20.31 → **7.75** | 25.81 → 9.89 | 82.8 → 30.0 |
+| Comet working, 60 fps | 2.96 → 2.64 | 45,553 → 46,891 | 0.99 → 0.16 | 31.37 → **6.77** | 42.72 → 9.23 | 35.1 → 7.2 |
+| Comet working, knob's 19 fps | 3.52 → 3.13 | 56,630 → 58,315 | 0.99 → 0.16 | 37.57 → **7.91** | 42.31 → 8.72 | 35.1 → 7.2 |
+| Comet idle | 1.25 → 1.25 | 16,264 → 16,264 | 0.03 → 0.03 | 10.29 → **2.10** | 20.78 → 4.29 | 42.0 → 8.8 |
+| Comet done | 0.62 → 0.62 | 4,858 → 4,858 | 0.03 → 0.03 | 10.63 → **4.48** | 21.68 → 9.22 | 45.5 → 14.3 |
+| Sol working, 60 fps | 2.00 → 2.00 | 36,606 → 36,606 | 1.23 → 0.65 | 19.96 → **6.30** | 25.10 → 8.27 | 82.6 → 25.0 |
+| Sol working, knob's 31 fps | 2.00 → 2.00 | 37,361 → 37,361 | 1.20 → 0.63 | 19.00 → **5.85** | 24.99 → 8.31 | 82.6 → 25.0 |
+| Sol idle | 2.00 → 2.00 | 36,610 → 36,610 | 1.22 → 0.65 | 19.26 → **6.04** | 23.21 → 7.68 | 84.9 → 25.4 |
+| Sol error | 2.00 → 2.00 | 36,566 → 36,566 | 1.27 → 0.68 | 20.31 → **7.79** | 25.81 → 9.89 | 82.8 → 30.2 |
 
-A frame has 16.67 ms at 60 Hz. Besides the drawing it pays about 2 ms per area and 2 to 3 ms for the frame timer and the text. That leaves both faces near 14 to 16 ms on average, so 60 Hz is within reach but not shown. Frames with four areas can still miss it.
+**Corrected.** Up to 0d4fb0d this table gave Comet 4.70 ms while working. That was wrong: the tool ran some long loops once per row, so it left out most of the halo and of the stars. The right figure for that version is 5.97 ms. The first version's figures and Sol's hardly change. The tool now compares its pictures with a native run and fails when they differ.
 
-**Not measured yet:** this version on the knob. Open points are the real refresh rate, both returns from Weather, the PSRAM reads of Comet's sky beside Wi-Fi, heap with the 454 KB cache, the first frame after a swipe to Comet (it fills the cache) and tearing.
+**The price of the small cache.** The colour table costs Comet about 1.4 ms more a step than the copied sky, and a faster halo loop wins 0.6 ms back: 5.97 → 6.77 ms while working, 3.3 → 7.2 ms for the whole face. In return a step no longer reads 94 KB of sky from PSRAM, or 434 KB for the whole face, which the model does not count. At the bus's peak of 160 MB/s that alone is 0.6 and 2.7 ms. Which one is faster on the knob is not known.
+
+A frame has 16.67 ms at 60 Hz. Besides the drawing it pays about 2 ms per area and 2 to 3 ms for the frame timer and the text. That leaves Sol near 13 to 15 ms and Comet near 14 to 17 ms on average, so 60 Hz is within reach but not shown. Comet's frames with four areas come to about 20 ms and miss it.
+
+**Not measured yet:** this version on the knob. Open points are the real refresh rate, both returns from Weather, PSRAM reads beside Wi-Fi, free and largest PSRAM through cover changes, the first frame after a swipe to Comet and tearing.
 
 ### Knob check, once approved
 
@@ -2670,6 +2684,7 @@ A frame has 16.67 ms at 60 Hz. Besides the drawing it pays about 2 ms per area a
 3. For each face run `python3 firmware/tools/timing.py --port "$port" --reset`, wait 30 s, run `python3 firmware/tools/timing.py --port "$port"` and keep the output. `python3 firmware/tools/input.py --port "$port" swipe_left` moves to the next face.
 4. Repeat step 3 with one `input.py push` and one `input.py turn -n 3` in the window, then with Ember's waiting mood for the text.
 5. For each face run the page-switch loop from [Display regression checks](workflow.md#display-regression-checks) and pass each log to `reveal_stats.py`. `check_display.py` judges Classic only.
-6. Compare `face_step`, `face_draw`, `large` and the reveal intervals with Classic and with the first version's numbers in [Drawing cost](#drawing-cost-2026-12-30). Expect about 5 to 7 ms of `face_draw` a step (`face_draw` average × its count / `face_step` count) and near 60 screen refreshes a second. If Comet's `face_draw` stays above 10 ms, its cache was not allocated or PSRAM is slower than assumed. Read heap, free PSRAM and stack from the last checkin and the stats log.
-7. Look at the glass: tearing at the comet's head, text at normal desk distance, both faces dimmed.
-8. Swipe back to the face the maintainer had, wait 3 s and confirm a live checkin.
+6. Compare `face_step`, `face_draw`, `large` and the reveal intervals with Classic and with the first version's numbers in [Drawing cost](#drawing-cost-2026-12-30). Expect about 6 to 9 ms of `face_draw` a step (`face_draw` average × its count / `face_step` count) and near 60 screen refreshes a second. If Comet's `face_draw` stays above 11 ms, look in the log for "draws slower without its cache": with that line the cache is missing, without it PSRAM is slower than assumed. Read heap, free PSRAM and stack from the last checkin and the stats log.
+7. Choose Comet, open the music page with a cover showing and note `psram_free`, `psram_largest` and `psram_min` from the checkin. Change the track, wait for the new cover, change it again. Each new cover should appear within a few seconds, with a "cover ...: cover yes" line in the log and no "JPEG decode failed". Note the three numbers again, then repeat with Sol.
+8. Look at the glass: tearing at the comet's head, text at normal desk distance, both faces dimmed.
+9. Swipe back to the face the maintainer had, wait 3 s and confirm a live checkin.
