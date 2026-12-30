@@ -34,6 +34,8 @@ static lv_obj_t *s_bot_page, *s_canvas_obj;
 static pages_nav_t s_nav = {.order = {BOT, WEATHER, POMO}, .n = PAGES_HERE};
 static const char *s_shots;
 
+bool bot_face_named(void) { return false; }
+
 void esp_log_host(esp_log_level_t level, const char *tag, const char *fmt, ...) { (void)level, (void)tag, (void)fmt; }
 static int s_sweeps;
 void timing_add(int span, int64_t us) {

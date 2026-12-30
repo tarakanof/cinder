@@ -1785,6 +1785,56 @@ static void test_swipes(void)
     same("home", s_t);
 }
 
+static void name_change(int k)
+{
+    static const bot_mood_t TO[] = {BOT_WORKING, BOT_ERROR, BOT_DONE};
+    if (k % 4 == 3) {
+        bot_push(&s_bot, s_t);
+        return;
+    }
+    bot_set_mood(&s_bot, TO[k % 4], s_t);
+    outline_wait();
+}
+
+static void test_name(void)
+{
+    int swept = 0, shown = 0, seen = s_ahead;
+    drift_home();
+    for (int k = 0; k < 16 && failures < 20; k++) {
+        bool reveal = k & 1;
+        int before = failures, at, n;
+        to_style(BOT_STYLE_COMET);
+        bot_set_mood(&s_bot, BOT_WAITING, s_t);
+        if (reveal) page_go(&s_nav, 1, s_t += 1 / 60.0);
+        for (int i = 0; i < 120 + 23 * k; i++) step(s_t += 1 / 60.0);
+        if (reveal) {
+            page_go(&s_nav, -1, s_t += 1 / 60.0);
+            for (int i = 0; i < 4; i++, s_t += 1 / 60.0) step(s_t);
+        }
+        bot_face_swipe(1, s_t);
+        double up = s_t + BOT_STYLE_NAME_S;
+        outline_wait();
+        CHECK(bot_face_style() == BOT_STYLE_CLASSIC && !page_fx_wipe_start() == !reveal, "Classic, swiped to %s", reveal ? "in a reveal" : "at rest");
+        for (int i = 0; s_t < up + 1; i++) {
+            if (i == (reveal ? 3 : 30)) name_change(k / 2);
+            if (s_t < up && s_t + 1 / 60.0 >= up) name_change(k / 2 + 1), swept -= s_sweeps;
+            step(s_t += 1 / 60.0);
+            if (page_fx_wipe_start()) {
+                ahead("a reveal under the name");
+                continue;
+            }
+            n = panel_diff(&at);
+            CHECK(!n, "%d px of the page differ %.2f s after the swipe, first %d,%d", n, s_t - up + BOT_STYLE_NAME_S, at % W, at / W);
+            shown += s_t < up;
+        }
+        swept += s_sweeps;
+        CHECK(failures == before, "swipe %d to Classic %s, change %d", k, reveal ? "in a reveal" : "at rest", k / 2 % 4);
+    }
+    CHECK(s_ahead - seen > 60 && shown > 600, "%d frames in a reveal, %d after it with the name up", s_ahead - seen, shown);
+    CHECK(swept > 0, "the outline is swept again once the name is gone");
+    printf("name: %d frames of a reveal and %d at rest keep the face's name, %d sweeps after it\n", s_ahead - seen, shown, swept);
+}
+
 static void test_leaks(void)
 {
     to_style(BOT_STYLE_CLASSIC);
@@ -1957,6 +2007,8 @@ int main(int argc, char **argv)
         test_late_label();
         test_text();
         if (style == BOT_STYLE_COMET) test_wire();
+    } else if (!strcmp(what, "name")) {
+        test_name();
     } else if (!strcmp(what, "phases")) {
         to_style(BOT_STYLE_COMET);
         test_phases();

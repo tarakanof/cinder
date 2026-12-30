@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "arc_text.h"
+#include "bot_face.h"
 #include "bot_paint.h"
 #include "two_core.h"
 #include "draw/sw/lv_draw_sw_mask_private.h"
@@ -1251,7 +1252,7 @@ static void sweep_paint(uint16_t *out, const iris_rect_t *r)
 
 static bool plain(void)
 {
-    return s_rim_image && s_label_opa == 255 && !s_merge && !s_wipe_on && !s_offline_on && !s_tint.on && lv_obj_is_visible(s_rim_canvas);
+    return !bot_face_named() && s_rim_image && s_label_opa == 255 && !s_merge && !s_wipe_on && !s_offline_on && !s_tint.on && lv_obj_is_visible(s_rim_canvas);
 }
 
 static bool sweep_begin(void)

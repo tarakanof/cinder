@@ -2897,7 +2897,7 @@ A constant Working could not be measured: a live session kept reporting Waiting.
 
 - **Comet: one job a frame.** The iris leaves its band for the next frame when 18,000 px or more are due anyway, twice a reveal at most and only while the drawn part is 48 px ahead of the circle. The hidden comet is painted at about 5,000 px a frame, none in the frame of a new text, and at once where the iris arrives. Boxes that wait and overlap become one: the eyes move behind the iris too, and c8ec0b2 painted their old boxes again, up to five times over ("The CI failure at 3513b93" below). Sol gains from the first rule.
 - **Classic: one painter for all its layers** (`bot_paint.c`): outline, usage arc, glint, badge, eyes, label, row by row on both cores, pixel for pixel what LVGL makes of the same objects. During a reveal LVGL draws nothing of Classic. Each row of an outline image is known to be empty outside a few columns, so the ring, the triangle, the squash steps and a hop cost their own pixels. Of a fading badge only the two rings that move are painted.
-- **After the reveal, and in every later mood change, the new outline is swept**: only the areas where the old or the new one has colour, composed in the draw buffers and sent top to bottom right after LVGL's refresh. LVGL's whole-box redraw stays for a hop, a moment, a chase, a print tint, the offline glyph and anything on top but the page dots, which the sweep cuts out.
+- **After the reveal, and in every later mood change, the new outline is swept**: only the areas where the old or the new one has colour, composed in the draw buffers and sent top to bottom right after LVGL's refresh. LVGL's whole-box redraw stays for a hop, a moment, a chase, a print tint, the offline glyph, the name of a swipe and anything on top but the page dots, which the sweep cuts out.
 - **The outline rasteriser** does the same arithmetic without the library calls and touches only the columns a stroke reaches. During a reveal the task draws the base and the two settle steps. The other eight, which only a hop shows, follow after it.
 - **The label's letters** are drawn four a frame instead of all at once (14.3 ms on average on the knob, in the page's first frame). A new host during a reveal can show up to about seven frames later.
 
@@ -2936,6 +2936,7 @@ Moods, colours, texts, the curve, lids, drift, settle and rates are as before.
 
 - **On Classic it reads high.** For 437680e it gives 56 / 63 ms (mean / max) in the frame of the swap where the knob had 41 / 54, and 78 / 84 for the triangle where it had 61 / 79. After the swap it fits: 35 / 41 against 28 to 38 / 41. Scaled by those ratios, today's 45.7 would be about 39 ms and the triangle's 49.3 about 46.
 - **On Comet it reads low** in the frame of a new status: 38 ms at worst, 44 measured.
+- **It does not see the late gaps after the reveal.** For 437680e it gives 0 of 70 first and 0 of 70 second gaps over 40 ms, where the knob had 31 and 8 on Working and 20 and 25 on Error. A zero for the new build is no evidence that they are gone. Only the retest can show that.
 - It changes the mood later than the knob run did, so more swaps fall beside the widest ring.
 - The price of composing a sweep is not in it.
 
@@ -2951,6 +2952,8 @@ Moods, colours, texts, the curve, lids, drift, settle and rates are as before.
 - **Neither the compiler nor the OS decided it, one frame did.** The tests waited for a moment's sprites with the test clock running. The slower runner needed one more poll, so every later scene began 1/60 s later in the bot's motion. One extra frame on the Mac gives CI's twelve pixel counts exactly.
 - **Fix.** `gather()` in `bot_face.c` joins a box with a waiting one when they overlap and the joined box is no larger than both. Over 112 start phases 88 broke a limit before, none does now. The most painted in a frame fell from 37,720 to 19,212 px, painted and drawn together from 57,152 to 48,720. No limit changed. The replay moves by 0.6 ms at most, up or down: Comet to Waiting or Error still passes 40 ms in it.
 - **Tests.** `test_bot_face phases` runs the scenes from six fixed phases, and c8ec0b2 fails six checks in it. `moment_begins()` holds the clock at the moment's planned start until the sprites are ready. Logs with a bake 0, 60 and 400 ms longer are byte for byte the same.
+
+**The name of a swipe** (review of c8ec0b2). The name is a child of the bot page, so `page_fx_clear` does not see it, and the painter drew a new outline over "Classic". `plain()` in `bot_view.c` now refuses while `bot_face_named()`, which holds back the sweep and the painting in a reveal alike: LVGL draws Classic for those 1.5 s. `test_bot_face name` changes the mood or hops under the name, at rest and in a reveal, and compares every frame with a full redraw. It fails with either path left open.
 
 **Memory.** Image 2,737,440 to 2,742,560 B, static internal RAM +1,088 B, static PSRAM +6,880 B, PSRAM heap +5,280 B. `test_np_client.c` counts both PSRAM figures. No new task, timer or per-frame allocation. `two_core` still needs an estimated 2,064 of 4,096 B.
 

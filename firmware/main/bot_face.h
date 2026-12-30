@@ -20,6 +20,8 @@ bot_style_t bot_face_style(void);
 bool bot_face_styled(void);
 /* steps > 0: swipes to the left. Shows the face and its name. */
 void bot_face_swipe(int steps, double t);
+/* The name of a swipe lies over the page: nothing may paint past LVGL. */
+bool bot_face_named(void);
 /* A tap or push the bot answers. */
 void bot_face_push(double t);
 /* The page hides: drops the name. */

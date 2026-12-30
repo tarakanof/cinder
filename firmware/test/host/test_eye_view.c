@@ -30,6 +30,8 @@ static float s_want[W * H];
 static uint8_t s_ref[W * H];
 static uint16_t s_tmp[W * H];
 
+bool bot_face_named(void) { return false; }
+
 void esp_log_host(esp_log_level_t level, const char *tag, const char *fmt, ...) { (void)level, (void)tag, (void)fmt; }
 
 static int label_draws;

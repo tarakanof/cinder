@@ -226,6 +226,8 @@ bot_style_t bot_face_style(void) { return F.style; }
 
 bool bot_face_styled(void) { return F.style != BOT_STYLE_CLASSIC; }
 
+bool bot_face_named(void) { return F.name != NULL; }
+
 void bot_face_leave(void)
 {
     if (F.name) lv_obj_delete(F.name);
@@ -462,7 +464,7 @@ static bool paint_start(paint_t *p, bool music)
 {
     lv_area_t dots;
     p->px = iris_fx_frame(&p->open);
-    if (!p->px || !p->open || F.name || music || moment_view_busy() || !page_fx_clear(&dots)) return false;
+    if (!p->px || !p->open || bot_face_named() || music || moment_view_busy() || !page_fx_clear(&dots)) return false;
     lv_obj_get_coords(F.face, &p->at);
     p->dots = (comet_rect_t){dots.x1 - p->at.x1, dots.y1 - p->at.y1, lv_area_get_width(&dots), lv_area_get_height(&dots)};
     return true;
