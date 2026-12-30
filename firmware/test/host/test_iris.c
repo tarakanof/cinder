@@ -100,17 +100,33 @@ static void test_cost(int from, int to)
     CHECK(is <= was * 101 / 100, "%d to %d: costs %d, plain slabs %d", from, to, is, was);
 }
 
+static int sample(uint32_t *state, int limit)
+{
+    uint32_t x = *state;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    *state = x;
+    return (int)(x % (uint32_t)limit);
+}
+
 static void test_rest(void)
 {
     static uint8_t want[IRIS_W * IRIS_H];
-    int saved = 0, whole = 0;
+    uint32_t state = 334;
+    long long saved = 0, whole = 0;
     for (int k = 0; k < 4000; k++) {
         iris_rect_t ring[IRIS_RECTS], out[IRIS_REST];
-        int from = 43 + rand() % 230, to = from + 1 + rand() % 40, open = from - IRIS_BAND, n = iris_rects(from, to, ring);
-        iris_rect_t a = {.x1 = (IRIS_CX - open + rand() % (2 * open)) & ~1, .y1 = (IRIS_CY - open + rand() % (2 * open)) & ~1};
+        int from = 43 + sample(&state, 230);
+        int to = from + 1 + sample(&state, 40);
+        int open = from - IRIS_BAND, n = iris_rects(from, to, ring);
+        iris_rect_t a;
+        a.x1 = (IRIS_CX - open + sample(&state, 2 * open)) & ~1;
+        a.y1 = (IRIS_CY - open + sample(&state, 2 * open)) & ~1;
         if (a.x1 < 0) a.x1 = 0;
         if (a.y1 < 0) a.y1 = 0;
-        a.x2 = (a.x1 + rand() % 200) | 1, a.y2 = (a.y1 + rand() % 200) | 1;
+        a.x2 = (a.x1 + sample(&state, 200)) | 1;
+        a.y2 = (a.y1 + sample(&state, 200)) | 1;
         if (a.x2 >= IRIS_W) a.x2 = IRIS_W - 1;
         if (a.y2 >= IRIS_H) a.y2 = IRIS_H - 1;
         memset(want, 0, sizeof want);
@@ -127,10 +143,10 @@ static void test_rest(void)
         CHECK(m <= IRIS_REST && !odd && !left, "%d to %d, area %d,%d-%d,%d: %d rectangles, %d bad, %d px not sent", from, to, a.x1, a.y1, a.x2, a.y2, m, odd, left);
         int cost = spent(out, m), once = spent(&a, 1);
         CHECK(cost <= once + 4 * IRIS_SEND_PX, "%d to %d: the rest costs %d, the area %d", from, to, cost, once);
-        saved += once - cost > 0 ? (once - cost) / 1000 : 0;
-        whole += once / 1000;
+        saved += once - cost;
+        whole += once;
     }
-    CHECK(saved * 4 > whole, "leaving out what the ring sends saves %d of %d kpx", saved, whole);
+    CHECK(saved * 4 > whole, "leaving out what the ring sends saves %lld of %lld pixel equivalents", saved, whole);
 }
 
 static uint8_t s_map[IRIS_MAP_BYTES];
