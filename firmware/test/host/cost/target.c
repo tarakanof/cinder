@@ -16,6 +16,8 @@ static int s_errno;
 
 int *__errno(void) { return &s_errno; }
 
+uint16_t *target_px(void) { return s_buf; }
+
 void comet_start(void)
 {
 #ifdef COMET_NO_CACHE
@@ -74,5 +76,5 @@ int main(void)
 {
     comet_start();
     sol_start();
-    return comet_step(0, 0, 0) + comet_paint(0, 0) + sol_step(0, 0, 0) + sol_paint(0, 0);
+    return comet_step(0, 0, 0) + comet_paint(0, 0) + sol_step(0, 0, 0) + sol_paint(0, 0) + target_px()[0];
 }

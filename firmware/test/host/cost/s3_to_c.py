@@ -19,13 +19,21 @@ def load(elf):
     return seg
 
 
+def word(seg, va):
+    for at, data, _ in seg:
+        if at <= va <= at + len(data) - 4:
+            return struct.unpack_from("<I", data, va - at)[0]
+    raise SystemExit("s3_to_c: no data at %x" % va)
+
+
 def main(elf, objdump, out):
     text = subprocess.run([objdump, "-d", elf], capture_output=True, text=True, check=True).stdout
-    fns, code, cur = [], [], None
+    fns, code, cur, taken_names = [], [], None, set()
     for line in text.splitlines():
         m = re.match(r"^([0-9a-f]+) <(.+)>:$", line)
         if m:
-            cur = m[2]
+            cur = m[2] if m[2] not in taken_names else "%s@%s" % (m[2], m[1])
+            taken_names.add(cur)
             fns.append((int(m[1], 16), cur))
             continue
         m = re.match(r"^\s*([0-9a-f]+):\t([0-9a-f]+)\s*\t(\S+)\s*(.*)$", line)
@@ -47,10 +55,28 @@ def main(elf, objdump, out):
                 leaders.add(t)
                 if op.startswith("loop"):
                     ends[t] = a + n
+    seg = load(elf)
+    begin, literal = None, {}
+    for a, n, op, args, f in code:
+        ops = [x.strip() for x in args.split(",")]
+        if op.startswith("loop"):
+            begin = tgt(ops[-1])
+        elif op == "l32r":
+            literal[ops[0]] = word(seg, tgt(ops[1]))
+        elif op == "wsr.lend":
+            end = literal.get(ops[0])
+            if begin is not None and end in addr:
+                ends[end] = begin
+                leaders.add(end)
     idx = {n: i for i, (_, n) in enumerate(fns)}
     o = []
-    seg = load(elf)
     o.append("static const char *FN[] = {%s};\n#define NFN %d\nuint64_t ins[NFN], cyc[NFN];" % (",".join('"%s"' % n for _, n in fns), len(fns)))
+    o.append("""static void known_end(uint32_t a)
+{
+    static const uint32_t END[] = {%s};
+    for (unsigned i = 0; i < sizeof END / sizeof *END; i++) if (END[i] == a) return;
+    if (a) printf("a loop ends at %%x, which was not translated\\n", a), exit(1);
+}""" % ",".join("0x%xu" % e for e in sorted(ends) or [0]))
     o.append("static void load(void) {")
     for i, (va, d, _) in enumerate(seg):
         o.append("  { static const uint8_t d[] = {%s}; memcpy(MEM(0x%xu), d, sizeof d); }" % (",".join(map(str, d)) or "0", va))
@@ -148,7 +174,8 @@ def main(elf, objdump, out):
         elif base in ("bbs", "bbc"): jump = ("uint32_t x = %s;" % r(0), ("" if base == "bbs" else "!") + "(x >> (%s & 31) & 1)" % r(1), tgt(p[2]))
         elif base in ("bt", "bf"): jump = ("uint32_t x = %s;" % r(0), "x" if base == "bt" else "!x", tgt(p[1]))
         elif op in ("rsr.lend", "rsr.lbeg", "rsr.lcount"): s = "%s = %s;" % (r(0), op[4:])
-        elif op in ("wsr.lend", "wsr.lbeg", "wsr.lcount"): s = "%s = %s;" % (op[4:], r(0))
+        elif op == "wsr.lend": s = "lend = %s; known_end(lend);" % r(0)
+        elif op in ("wsr.lbeg", "wsr.lcount"): s = "%s = %s;" % (op[4:], r(0))
         elif base == "entry": s = "R[b + callinc + 1] = A(1) - %s; b += callinc; if (b > top) top = b;" % r(1)
         need = max([ready.get(x, 0) for x in (srcs if dst is None or op in ("madd.s", "msub.s") or op.split(".")[0] in CM else srcs[1:])] or [0])
         stall = max(0, need - now)
