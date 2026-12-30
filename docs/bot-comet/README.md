@@ -10,11 +10,13 @@ The same faces at 35% brightness. The renderer never dims itself; the panel does
 
 ## API
 
-Everything is in [`comet.h`](../../firmware/components/bot_comet/include/comet.h). The caller owns one `comet_t` (6,960 bytes, no pointers, nothing to free) and calls it from one task. The component allocates nothing and has no writable static data.
+Everything is in [`comet.h`](../../firmware/components/bot_comet/include/comet.h). The caller owns one `comet_t` (7,672 bytes on the knob, nothing to free) and an optional cache (454,084 bytes, PSRAM is fine), and calls the component from one task. The component allocates nothing and has no writable static data.
 
 ```c
 comet_t *c = heap_caps_malloc(sizeof *c, MALLOC_CAP_INTERNAL);
-if (!comet_init(c, now_s)) return;            /* false for NULL: keep Classic */
+size_t n = comet_cache_bytes();
+void *cache = heap_caps_malloc(n, MALLOC_CAP_SPIRAM);            /* NULL is fine: the same pixels, slower */
+if (!comet_init(c, cache, cache ? n : 0, now_s)) return;         /* false for NULL: keep Classic */
 
 comet_dirty_t dirty;                          /* each frame */
 comet_update(c, &pose, now_s, &dirty);
@@ -84,33 +86,29 @@ Mean difference is 2.3 to 2.4 of 255 per channel, mostly RGB565 rounding and dit
 
 ## Measurements
 
-Host run (Apple silicon, `-O2`), four simulated seconds per row. **Dirty** is the area sent, **changed** the pixels that differ from the last frame.
+Host run (Apple silicon, `-O2`), four simulated seconds per row. **Dirty** is the area sent, **changed** the pixels that differ from the last frame. Host times say little about the ESP32-S3: for drawing cost use [the modelled numbers](../features.md#drawing-cost-2026-12-30).
 
-| case | fps | frames drawn | rects mean / max | dirty px mean / max | changed px mean / max | host us mean / max |
-|---|---|---|---|---|---|---|
-| working, eyes follow | 60 | 100% | 3.0 / 4 | 45575 / 65604 | 7500 / 8611 | 111 / 147 |
-| working, eyes follow | 50 | 100% | 3.1 / 4 | 48174 / 67352 | 7998 / 8974 | 117 / 160 |
-| working, eyes follow | 45 | 100% | 3.2 / 4 | 49851 / 68792 | 8301 / 9140 | 119 / 149 |
-| working, eyes follow | 40 | 100% | 3.3 / 4 | 51840 / 67352 | 8622 / 9323 | 122 / 147 |
-| working, gaze held | 60 | 100% | 2.4 / 3 | 34008 / 46036 | 6658 / 6820 | 87 / 105 |
-| idle, own drift | 60 | 67% | 1.3 / 3 | 17527 / 32684 | 944 / 1897 | 33 / 67 |
-| idle, gaze held | 60 | 25% | 0.2 / 1 | 15 / 64 | 4 / 21 | 1 / 2 |
-| waiting | 60 | 12% | 0.1 / 1 | 7 / 64 | 2 / 21 | 0 / 2 |
-| done | 60 | 60% | 0.7 / 2 | 5237 / 9724 | 256 / 516 | 45 / 102 |
-| error | 60 | 60% | 0.7 / 2 | 5237 / 9724 | 185 / 389 | 37 / 83 |
-| sleepy | 60 | 0% | 0.0 / 0 | 0 / 0 | 0 / 0 | 0 / 2 |
-| alert | 60 | 12% | 0.1 / 1 | 7 / 64 | 2 / 21 | 0 / 2 |
+| case | fps | frames drawn | rects mean / max | dirty px mean / max | changed px mean / max |
+|---|---|---|---|---|---|
+| working, eyes follow | 60 | 100% | 2.6 / 4 | 46908 / 69704 | 7505 / 8620 |
+| working, eyes follow | 50 | 100% | 2.8 / 4 | 49385 / 70128 | 8003 / 8980 |
+| working, eyes follow | 45 | 100% | 2.8 / 4 | 51151 / 70372 | 8308 / 9150 |
+| working, eyes follow | 40 | 100% | 2.9 / 4 | 53275 / 71576 | 8630 / 9332 |
+| working, gaze held | 60 | 100% | 2.1 / 3 | 35341 / 49912 | 6663 / 6827 |
+| idle, own drift | 60 | 67% | 1.3 / 3 | 17527 / 32684 | 944 / 1897 |
+| idle, gaze held | 60 | 25% | 0.2 / 1 | 15 / 64 | 4 / 21 |
+| waiting | 60 | 12% | 0.1 / 1 | 7 / 64 | 2 / 21 |
+| done | 60 | 60% | 0.7 / 2 | 5237 / 9724 | 256 / 516 |
+| error | 60 | 60% | 0.7 / 2 | 5237 / 9724 | 185 / 389 |
+| sleepy | 60 | 0% | 0.0 / 0 | 0 / 0 | 0 / 0 |
+| alert | 60 | 12% | 0.1 / 1 | 7 / 64 | 2 / 21 |
 
-- **Memory:** `comet_t` is 6,960 bytes including its three lookup tables (sky 3.4 KB, trail 1.5 KB, halo 1.7 KB). `comet_dirty_t` is 388 bytes. `comet_update` uses about 1.5 KB of stack. No frame buffer or sprite cache.
-- **Flash:** 15.8 KB of code and constants for the ESP32-S3, before the linker drops anything. Linked since #339.
-- **Dirty area:** the trail is a thin arc inside rectangles, so about six pixels are sent for each one that changes. Tighter rectangles would mean more transfers, and each costs far more than its pixels ([rendering rules](../face-design.md#rendering-rules-from-the-measurements)). `put_comet` merges 24-row bands until the merge wastes over 4,096 pixels or exceeds one 472 × 60 draw buffer.
+- **Memory:** `comet_t` is 7,672 bytes including its lookup tables. The cache holds the sky as pixels (434,312 bytes) and, for a quarter of the orbit's ring, each pixel's angle and distance (19,772 bytes). No other buffer.
+- **How it stays cheap.** The sky is copied from the cache. The trail and halo use integers and inks already multiplied by their alpha. Eyes fill solid spans, and only edge pixels need a root. Without the cache the sky and the ring are computed per pixel, with the same result.
+- **Dirty area:** the trail is a thin arc inside rectangles, so about six pixels are sent for each one that changes. Each area costs the knob about 2 ms beside its pixels, so `put_comet` picks the split of its 24-row bands with the least pixels plus 16,384 per area. No joined area exceeds one 472 × 60 draw buffer.
+- **Against the renderer before the 2026-12-30 speed-up:** over 40 frames of all moods, blinks and pushes, 28 pixels a frame differ on average and 188 at most, nearly all by one RGB565 level and none by more than three.
 
-**Frame rate.** The target is 60 fps. These numbers do not show that the panel reaches it. At the link's nominal 80 MHz, the pixels alone take about 2.3 ms for the mean working frame and 3.3 ms for the worst (four data lines, 16 bits per pixel). Drawing time, transfer setup and LVGL are extra and unmeasured. Classic's glint-only refresh takes 3.7 ms for a smaller area. The risks for #339 to measure:
-
-- Frames where the comet and eyes both move cost the most. If they miss 16.67 ms, lower `EYE_STEPS` first.
-- Both 50 and 45 fps keep the lap time but raise the area per frame by about 6% and 9%. The head moves 7.3 and 8.1 px per frame instead of 6.1.
-- The per-pixel float work is untested on the ESP32-S3. The tables should live in internal RAM.
-- There is no tear sync. The head is the most likely place to see a tear.
+**Frame rate.** The first version ran at 19.2 Hz on the knob while working. The current one has not run there yet: see [the measurements and the pending check](../features.md#drawing-cost-2026-12-30). There is no tear sync. The head is the most likely place to see a tear.
 
 ## Reproduce
 
@@ -128,6 +126,8 @@ python3 firmware/test/host/comet/compare.py /tmp/comet /tmp/comet/comparison.png
 - Orbit start, direction, wrap, restart and long jumps, and the same face at the same time at every rate.
 - That leaving working clears everything outside the eyes, for every mood and an alert, at 24 orbit positions.
 - That the text boxes hold only sky for every mood and eye costume, and extreme gazes.
+- The same pixels with, without and with a short cache. The packed blend equals the plain one, and the edge shortcuts stay within one or two of 256 coverage steps of the full formulas.
+- At most four areas a frame and three on average.
 - 400 random buffers, strides and clips with guard pixels, including off the face.
 - NULL and uninitialised state, NULL buffers, NaN and out-of-range inputs. Allocation failure is `comet_init(NULL)`, since the component itself never allocates; the script fails if its objects refer to an allocator.
 - Everything again under the address and undefined behaviour sanitizers.

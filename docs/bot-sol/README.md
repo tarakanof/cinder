@@ -13,7 +13,7 @@ Open `reference.html` in a browser for the moving prototype. `reference.html?she
 ## Use
 
 ```c
-static bot_sol_t sol; /* 7,592 bytes */
+static bot_sol_t sol; /* 8,312 bytes */
 void *cache = heap_caps_malloc(bot_sol_cache_bytes(), MALLOC_CAP_SPIRAM); /* 91,944 bytes, NULL is fine */
 bot_sol_init(&sol, cache, bot_sol_cache_bytes());
 
@@ -27,7 +27,7 @@ Then call `bot_sol_draw(&sol, &target, &clip)` for every area LVGL renders. `tes
 - **State.** The caller owns `bot_sol_t` and the cache. The component never allocates. Without the cache, or with one that is too small, each pixel is identical but its angle and radius are computed on the spot.
 - **Order.** Draw every box returned by a step before the next step. Drawing only reads the state, so any clip, stripe or full redraw gives the same pixels. Step and draw must not run at the same time.
 - **Target.** `px[0]` is screen pixel (`x`, `y`) and `stride` counts pixels. Pixels are native-endian RGB565, the same as LVGL's before the flush swap. For burn-in drift, move the object and subtract its origin, as the example does. Pixels off the panel are not written.
-- **Stack.** `bot_sol_step` takes a 1,536 byte frame and `bot_sol_draw` up to about 1 KB with its callees (GCC, `-O2`). The LVGL task has 8 KB.
+- **Stack.** `bot_sol_step` takes a 1,552 byte frame plus 544 for `calm_down`, and `bot_sol_draw` 848 plus about 200 (GCC, `-O2`). The LVGL task has 8 KB.
 
 ### Input
 
@@ -59,6 +59,8 @@ The examples use ink `#451B12`, Montserrat 48 for the status (centre row 269), M
 
 Each corona contour is 240 radii, as in the prototype, in 1/64 px. A step computes where the contours should be. It then updates only the sectors (8 in total) with the largest error times age, up to the area budget. The displayed contours are part of the state, so a full redraw at any moment shows the same picture as the incremental one. Sector ends move part of the way to avoid a notch between a fresh and an older sector.
 
+**The corona loop.** A ring pixel's angle and radius come from the cache. A pixel whole between two contours also colours the next ones, up to 8, as far as no contour can reach: `calm` holds that rate for each knot, from the steepest contour within two knots. The pixels are the same as when each is looked at (`test_skip`). Only pixels a contour crosses are blended.
+
 Eyes, cheeks and mouth share one box, covering only the parts that changed. Positions snap to half a pixel. Sleep entry and exit change the palette, which costs one full redraw. So do the first step and a gap over 0.25 s. Nothing else redraws the panel.
 
 Sound follows `level` with a 35 ms attack and a 140 ms decay time constant. In sleep and alerts it fades with 50 ms and stays at 0. The mouth opens above 0.06.
@@ -84,6 +86,7 @@ It takes under a minute. It needs a C compiler, plus Python 3 for the images. `C
 
 - Incremental frames equal full redraws, pixel for pixel: mood, label, alert, push, turn, arrival and sound sequences at 60, 50, 45 and 40 fps, 1,500 steps of random input, and the same through LVGL with stripes and real labels.
 - 1,500 random targets with odd strides, offsets and clips, checked for stray writes.
+- Skipped corona pixels against a drawing that looks at every one, through all moods, sound, a push and a turn.
 - Missing and short caches, long and backward time jumps, the sound envelope at each rate, silence, label clearance and all three lid inputs.
 - The unit test also runs under the address and undefined-behaviour sanitizers.
 
@@ -110,17 +113,10 @@ Host run, Apple M5 Pro, clang `-O2`, 10 s per row after a 1 s warm-up. The full 
 
 The test prints the remaining rows. The idle and working scenes use the prototype's constant gaze motion, more than the real bot makes.
 
-Memory: 7,592 bytes of state and an optional 91,944 byte cache (PSRAM is fine). The compiled objects hold 16.6 KB of code and constants, linked since #339.
+Memory: 8,312 bytes of state and an optional 91,944 byte cache (PSRAM is fine). The compiled objects hold 20.9 KB of code and constants, linked since #339.
 
-### Frame rate risk
+The areas and contour lag are those of the first version. Against it, over 42 frames of all moods, lids, sound and pushes, 743 pixels a frame differ on average and 960 at most: 97% by one RGB565 level, none by more than four, the largest at the ends of half-closed smiling eyes.
 
-The target is 60 fps. No panel run has been made, and host times say nothing about the ESP32-S3 or the display link.
+### Frame rate
 
-A rough estimate comes from two older measurements in [`face-design.md`](../face-design.md) (12.8k px in one area: 4.1 ms, 7.9k px in three: 7.8 ms), which give about 2.2 ms per area plus 0.15 ms per 1,000 px. They were taken with ready-made images, so Sol's own drawing time comes on top.
-
-| Load | Estimate before drawing cost | Reading |
-|---|---|---|
-| At rest, mean / p95 | 10 / 12 ms | Leaves 5 to 7 ms of a 16.7 ms frame. 60 fps is possible, not assured. |
-| Speech, mean / p95 | 18 / 22 ms | Misses 60 fps. 50 fps (20 ms) is marginal, 45 fps (22.2 ms) has no headroom. |
-
-If the knob misses its deadline, set `areas` to 3 or 2 first: motion stays on time and contours lag more. Next, step Sol at 50 or 45 fps. All motion follows elapsed time, so speed does not change. At rest each sector refreshes at about a quarter of the step rate, or an eighth while the eyes move.
+The first version ran at 30.9 Hz on the knob while working. The current one has not run there yet: see [the measurements and the pending check](../features.md#drawing-cost-2026-12-30). If the knob misses its deadline, set `areas` to 3 while sound plays: motion stays on time and contours lag more. That is a visible change and needs approval. All motion follows elapsed time, so the speed never changes.

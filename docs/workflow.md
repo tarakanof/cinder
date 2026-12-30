@@ -249,3 +249,14 @@ For the paired knob, follow the live-device rules before testing. The following 
 ```
 
 The checker reads saved text offline. It ignores weather-only windows and rejects incomplete or mixed returns. Check for exactly one weather hide, bot setup, switch, final redraw and each of the next two pixel gaps. Each gap has a 1/60 s budget. Default warning thresholds are 75% on time for the first gap and 40% for both together, based on the earlier 45/60 and 27/60 results in [the post-wipe measurements](features.md#first-animation-frame-after-the-wipe-2026-12-29). These are regression thresholds, not the target frame rate. Exit 1 means a threshold was missed. Exit 2 means insufficient data or invalid arguments. Override with `--min-returns`, `--min-first-pct` and `--min-both-pct`. Repeat an unexpected result and inspect `wx_ready`, `next_idle`, `next_prep`, `next_wait`, `next_draw` and `after_gap` before attributing it to a code change.
+
+## Drawing cost
+
+`firmware/test/host/cost/run.sh` estimates what Sol and Comet cost on the knob without a knob. It compiles both renderers with the ESP32-S3 compiler, turns the machine code into C (`s3_to_c.py`), runs that on the host and adds up cycles: one per instruction plus load, multiply, float, branch and call delays. It leaves out cache misses, LVGL and the display link. Source the ESP-IDF script first; without the compiler it skips. The host suite and CI run it, and it fails when a scene goes over its budget in `cost.c`. Raise a budget only with a reason in the PR.
+
+```sh
+firmware/test/host/cost/run.sh                                  # this checkout, against the budgets
+COST_FUNCTIONS=1 firmware/test/host/cost/run.sh                 # also the most expensive functions
+mkdir /tmp/old && git archive a9806b2 firmware/components | tar x -C /tmp/old
+firmware/test/host/cost/run.sh /tmp/old/firmware                # another version, no budgets
+```
