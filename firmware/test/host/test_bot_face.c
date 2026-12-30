@@ -488,6 +488,32 @@ static void test_beats(void)
     }
 }
 
+/* Prints, checks nothing: the most work in one frame of a return over many more starting points than test_beats takes. */
+static void sweep_beats(int starts)
+{
+    static const int FPS[] = {60, 50, 45, 40};
+    static beat_t b[BEATS];
+    bot_set_mood(&s_bot, BOT_WORKING, s_t);
+    for (int i = 0; i < 120; i++) step(s_t += 1 / 60.0);
+    settle(s_t);
+    for (int k = 0; k < 4; k++) {
+        beat_t most = {0};
+        for (int j = 0; j < starts; j++) {
+            beats(1, FPS[k], b);
+            for (int i = 0; i < j % 60; i++) step(s_t += 1 / 60.0);
+            int n = beats(-1, FPS[k], b);
+            for (int i = 0; i < n - 2; i++) {
+                if (b[i].drawn > most.drawn) most.drawn = b[i].drawn, most.open = b[i].open;
+                if (b[i].sent > most.sent) most.sent = b[i].sent;
+                if (b[i].sends > most.sends) most.sends = b[i].sends;
+            }
+            for (int i = 0; i < 20; i++) step(s_t += 1 / 60.0);
+        }
+        printf("sweep %s at %d fps, %d returns: at most %d px drawn (open %d), %d px sent, %d transfers in a frame\n", bot_style_name(bot_face_style()),
+               FPS[k], starts, most.drawn, most.open, most.sent, most.sends);
+    }
+}
+
 static void test_drift_waits(void)
 {
     static beat_t b[BEATS];
@@ -973,6 +999,11 @@ int main(int argc, char **argv)
     } else if (!strcmp(what, "beats")) {
         for (int i = 0; i < BOT_STYLES; i++) {
             test_beats();
+            to_style(bot_style_step(bot_face_style(), 1));
+        }
+    } else if (!strcmp(what, "sweep")) {
+        for (int i = 0; i < BOT_STYLES; i++) {
+            sweep_beats(arg ? atoi(arg) : 120);
             to_style(bot_style_step(bot_face_style(), 1));
         }
     } else if (style && argc > 3) {
