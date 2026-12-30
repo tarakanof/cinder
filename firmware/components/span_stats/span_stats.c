@@ -11,7 +11,7 @@ static const char *const NAMES[SPAN_COUNT] = {"update", "fade", "label", "v15_re
                                               "first_draw", "bot_setup", "bot_pose", "bot_tick",
                                               "wipe_one", "wipe_multi", "wipe_io", "wipe_cpu", "wipe_gap",
                                               "wipe_prep", "wipe_wait", "pre_nav", "nav", "wx_hide", "wx_detach", "wx_free", "fx", "poll", "dispatch", "moments", "pose_calc", "bot_bind",
-                                              "mid_start", "mid_poll", "mid_input", "mid_moments", "mid_calc", "mid_bind", "mid_pose", "mid_tick", "mid_fx", "host_label",
+                                              "mid_start", "mid_poll", "mid_input", "mid_moments", "mid_calc", "mid_bind", "mid_pose", "mid_tick", "mid_fx", "host_label", "label_ahead",
                                               "last_prep", "last_wait", "last_io", "last_gap", "last_pose", "last_plain",
                                               "last_multi", "last_one", "next_draw", "next_gap",
                                               "next_idle", "next_prep", "next_wait", "next_pose", "next_plain", "next_empty", "after_gap",

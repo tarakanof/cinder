@@ -31,6 +31,8 @@ int page_fx_resume_budget_ms(double t);
 uint32_t page_fx_clip_areas(lv_area_t *areas, uint8_t *joined, uint32_t count, uint32_t capacity);
 /* Whether nothing but the page dots lies over the page now. dots: where they show, x2 < x1 without any. */
 bool page_fx_clear(lv_area_t *dots);
+/* A bot face painted area a straight into the iris's new page: it is sent, and what lies over it is drawn again. */
+void page_fx_painted(const lv_area_t *a);
 bool page_fx_clip_rows(int32_t *y1, int32_t *y2);
 /* The page list changed: rebuilds dots that show. */
 void dots_refresh(const pages_nav_t *nav);

@@ -200,6 +200,16 @@ bool page_fx_clear(lv_area_t *dots)
     return true;
 }
 
+void page_fx_painted(const lv_area_t *a)
+{
+    lv_obj_t *top = lv_layer_top();
+    iris_fx_painted(a);
+    for (uint32_t i = 0; i < lv_obj_get_child_count(top); i++) {
+        lv_obj_t *o = lv_obj_get_child(top, (int32_t)i);
+        if (o != s_wipe) lv_obj_invalidate_area(o, a);
+    }
+}
+
 uint32_t page_fx_clip_areas(lv_area_t *areas, uint8_t *joined, uint32_t count, uint32_t capacity)
 {
     int dots = s_dirty_dots;

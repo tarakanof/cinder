@@ -57,6 +57,7 @@ typedef enum {
     SPAN_MID_TICK,
     SPAN_MID_FX,
     SPAN_HOST_LABEL,
+    SPAN_LABEL_AHEAD,
     SPAN_LAST_PREP,
     SPAN_LAST_WAIT,
     SPAN_LAST_IO,

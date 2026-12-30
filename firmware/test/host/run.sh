@@ -544,12 +544,12 @@ fi
 echo "rim wiring: rim_task skips a held take and stops a dead job"
 body "$BVC" bot_view_update_rows | grep -qF 'int dy = bot_rim_dy(p, s_r, HOP_SCALE);' &&
     ! body "$BVC" bot_view_update_rows | grep -q 'offset_y \* HOP_SCALE)) & ~1' || WIRING="$WIRING outline-dy-from-bot_rim_dy"
-body "$BVC" label_draw | grep -qF 'bool marked = bot_label_mark(s_rim_mood);' &&
-    body "$BVC" label_draw | grep -qF 'const uint8_t *mark = marked ? tool_mark(' &&
-    body "$BVC" label_draw | grep -qF 'bool icon = marked && (' || WIRING="$WIRING label-icon-from-bot_label_mark"
-body "$BVC" label_draw | grep -qxF '    const char *sub = s_rim_mood == BOT_WAITING || s_rim_mood == BOT_DONE ? s_host.sub : "";' &&
-    body "$BVC" label_draw | grep -qF '(sub[0] ? LABEL_ICON_SUB_R : LABEL_ICON_R)' &&
-    body "$BVC" label_draw | grep -qxF '    arc_line(&layer, &lv_font_montserrat_18, sub, LABEL_SUB_R, text_c);' || WIRING="$WIRING host-line-only-while-waiting-or-done"
+body "$BVC" label_render | grep -qF 'bool marked = bot_label_mark(mood);' &&
+    body "$BVC" label_render | grep -qF 'const uint8_t *mark = marked ? tool_mark(' &&
+    body "$BVC" label_render | grep -qF 'bool icon = marked && (' || WIRING="$WIRING label-icon-from-bot_label_mark"
+body "$BVC" label_render | grep -qxF '    const char *sub = mood == BOT_WAITING || mood == BOT_DONE ? s_host.sub : "";' &&
+    body "$BVC" label_render | grep -qF '(sub[0] ? LABEL_ICON_SUB_R : LABEL_ICON_R)' &&
+    body "$BVC" label_render | grep -qxF '    arc_line(&layer, &lv_font_montserrat_18, sub, LABEL_SUB_R, text_c);' || WIRING="$WIRING host-line-only-while-waiting-or-done"
 body "$BVC" bot_view_create | awk '/s_badge_gap = circle_create\(/ {g = NR} /s_badge_dot = circle_create\(/ {d = NR}
     /s_eye\[e\]\.canvas = canvas_create\(/ {e = NR} END {exit !(g && d && e && g < d && d < e)}' || WIRING="$WIRING badge-created-before-the-eye-canvases"
 body "$BVC" bot_view_rim_pose | grep -qxF '    s_rim_want = bot_rim_key(p->mood, p->asleep);' &&
@@ -708,7 +708,8 @@ body "$MVC" moment_view_release | grep -qF 'if (!s_arena || s_state != MV_IDLE |
 STK=$(grep -o 'moment_bake_task, "moment", [0-9]*' "$MVC" | awk '{print $3}')
 python3 -c "import json,sys; sys.exit(json.load(open('$D/../../tools/stack_walk.json'))['tasks']['moment']['stack'] != int('$STK'))" ||
     WIRING="$WIRING moment-stack-matches-stack_walk.json"
-body "$BVC" label_crop | grep -qF 'icon_apply();' && body "$BVC" label_draw | grep -qF 's_icon_box = a;' || WIRING="$WIRING label-redraw-keeps-the-icon-state"
+body "$BVC" label_crop | grep -qF 'icon_apply();' && body "$BVC" label_crop | grep -qxF '    s_icon_box = s_scratch_icon;' &&
+    body "$BVC" label_render | grep -qF 's_scratch_icon = a;' || WIRING="$WIRING label-redraw-keeps-the-icon-state"
 for DEF in '#define CX 236.0' '#define CY 233.0' '#define FILL 0.84' '#define HOP_SCALE 0.45'; do
     grep -qxF "$DEF" "$BVC" || WIRING="$WIRING test_moment-geometry:$DEF"
 done
@@ -805,7 +806,7 @@ body "$MAINC" ota_frame | awk '/^            s_ota_paused = true;$/ {p = NR} /^ 
     END {exit !(p && i == p + 1 && e == i + 1 && r == e + 1 && q == r + 1)}' || WIRING="$WIRING ota-ends-a-playing-or-offered-demo"
 ! grep -qE 's_(scene_|chase|half|cue|acting|moment_mood|mm_|wxm|orbit)|\b(gc|wxm|mm)_[a-z_]+\(' "$MAINC" || WIRING="$WIRING scene-moment-and-chase-state-stays-behind-their-seams"
 ! grep -qE '\bs_(wipe|dots|reset_|hold_|day_ui|ctl_batch)|\b(day_ui|ctl_batch|lv_arc)_[a-z_]+\(' "$MAINC" || WIRING="$WIRING page-effects-overlays-and-page-ops-stay-behind-their-seams"
-body "$MAINC" page_bot_frame | grep -qxF '    bot_view_direct(s_join_shown == JOIN_NONE ? frame : NULL, open, iris_fx_painted);' || WIRING="$WIRING no-direct-paint-under-the-connection-label"
+body "$MAINC" page_bot_frame | grep -qxF '    bot_view_direct(s_join_shown == JOIN_NONE ? frame : NULL, open, page_fx_painted);' || WIRING="$WIRING no-direct-paint-under-the-connection-label"
 PFC="$D/../../main/page_fx.c"
 OVC="$D/../../main/overlays.c"
 grep -qxF 'static EXT_RAM_BSS_ATTR double s_wipe_t0, s_dots_until;' "$PFC" && grep -qxF 'static EXT_RAM_BSS_ATTR lv_obj_t *s_hold_layer, *s_hold_arc, *s_hold_label;' "$OVC" &&

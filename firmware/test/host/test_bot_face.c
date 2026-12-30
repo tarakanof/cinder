@@ -49,6 +49,67 @@ static int s_drifts;
 static char s_warned[200];
 static int s_ahead, s_face_px, s_face_draws, s_painted;
 static bool s_painted_ever;
+static int s_labels, s_outlines;
+static double s_label_ms, s_ahead_ms;
+static bool s_lettered;
+
+#define LABEL_COPY 0.25
+static double label_ms(void) { return bot_face_styled() ? 16.3 : 21.8; }
+static void step(double t);
+static int s_passes = -1;
+static bool s_rim_ready;
+static pthread_mutex_t s_gate_m = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t s_gate_c = PTHREAD_COND_INITIALIZER;
+
+static void outline_done(void)
+{
+    pthread_mutex_lock(&s_gate_m);
+    int nth = ++s_outlines;
+    pthread_cond_broadcast(&s_gate_c);
+    while (s_passes >= 0 && nth > s_passes) pthread_cond_wait(&s_gate_c, &s_gate_m);
+    pthread_mutex_unlock(&s_gate_m);
+}
+
+static void outlines_hold(bool on)
+{
+    pthread_mutex_lock(&s_gate_m);
+    s_outlines = 0;
+    s_passes = on ? 0 : -1;
+    pthread_cond_broadcast(&s_gate_c);
+    pthread_mutex_unlock(&s_gate_m);
+}
+
+static void outline_wait(void)
+{
+    step(s_t);
+    for (int i = 0; i < 5000 && !s_rim_ready; i++) {
+        usleep(200);
+        step(s_t);
+    }
+    CHECK(s_rim_ready, "the outline is ready");
+}
+
+static bool outline_begun(int most_ms)
+{
+    bool begun = false;
+    for (int i = 0; !begun && i <= most_ms * 10; i++) {
+        if (i) usleep(100);
+        pthread_mutex_lock(&s_gate_m);
+        begun = s_outlines > s_passes;
+        pthread_mutex_unlock(&s_gate_m);
+    }
+    return begun;
+}
+
+static void outline_pass(void)
+{
+    if (!outline_begun(2000)) return;
+    pthread_mutex_lock(&s_gate_m);
+    s_passes++;
+    pthread_cond_broadcast(&s_gate_c);
+    pthread_mutex_unlock(&s_gate_m);
+    usleep(1500);
+}
 
 void esp_log_host(esp_log_level_t level, const char *tag, const char *fmt, ...)
 {
@@ -64,6 +125,9 @@ void timing_add(int span, int64_t us)
     if (span == SPAN_FACE_PX) s_face_px = (int)us;
     if (span == SPAN_FACE_DRAW) s_face_draws++;
     if (span == SPAN_IRIS_NEW_PX) s_new_px = (int)us;
+    if (span == SPAN_LABEL_AHEAD) s_ahead_ms += label_ms() * (1 - LABEL_COPY), s_lettered = true;
+    if (span == SPAN_HOST_LABEL) s_labels++, s_label_ms += s_lettered ? label_ms() * LABEL_COPY : label_ms(), s_lettered = false;
+    if (span == SPAN_RIM) outline_done();
 }
 void config_store_want_bot_style(int style) { s_wants++, s_want = style; }
 
@@ -137,12 +201,27 @@ bool pages_goto(pages_nav_t *nav, int pos)
     return true;
 }
 
+static int s_ring_px;
+
+static void painted_cb(const lv_area_t *a)
+{
+    for (int y = a->y1; y <= a->y2; y++)
+        for (int x = a->x1; x <= a->x2; x++) {
+            int dx = x - W / 2, dy = y - H / 2, r = dx * dx + dy * dy;
+            s_ring_px += r > 185 * 185 && r < 212 * 212;
+        }
+    page_fx_painted(a);
+}
+
 static void classic_frame(const bot_pose_t *p, double t)
 {
+    static bot_mood_t was;
     int open;
-    bot_view_set_host(&s_host);
+    bool revealing = (page_fx_wipe_start() && page_fx_wipe_start() != t) || page_fx_finishing(t);
+    if (!revealing || p->mood != BOT_WORKING || was != BOT_WORKING) bot_view_set_host(&s_host);
+    was = p->mood;
     bot_view_set_offline(s_offline);
-    bot_view_direct(iris_fx_frame(&open), open, iris_fx_painted);
+    bot_view_direct(iris_fx_frame(&open), open, painted_cb);
     bot_view_chase(moment_view_busy(), false);
     bot_view_update(p, t);
     bot_view_tick(t, false);
@@ -167,7 +246,8 @@ static void step(double t)
     if (s_bot_shown && page_fx_wipe_start() == t) s_lids = page_fx_lid(t) > 0 && bot_arrive(&s_bot, t, t + IRIS_S);
     else if (!page_fx_wipe_start() && !page_fx_finishing(t)) s_lids = false;
     bool styled = bot_face_styled();
-    bot_rim_ready(&s_bot, bot_view_rim_feed(s_bot.mood, s_bot.asleep, s_bot_shown && !styled) || styled);
+    s_rim_ready = bot_view_rim_feed(s_bot.mood, s_bot.asleep, s_bot_shown && !styled);
+    bot_rim_ready(&s_bot, s_rim_ready || styled);
     bot_pose_t p = bot_pose(&s_bot, t);
     bot_view_rim_pose(&p, t);
     if (s_bot_shown && styled) {
@@ -179,7 +259,10 @@ static void step(double t)
         s_painted = s_face_draws ? s_face_px : 0;
         s_painted_ever |= s_painted > 0;
     } else if (s_bot_shown) {
+        s_ring_px = 0;
         classic_frame(&p, t);
+        s_painted = s_ring_px;
+        s_painted_ever |= s_painted > 0;
     }
     if (s_bot_shown) {
         music_view_poll(t);
@@ -510,7 +593,7 @@ static void test_beats(void)
                    fps, most_drawn, most_painted, most_unseen, most_sent, most_sends);
         CHECK(most_unseen <= 16000, "%s at %d fps draws only the eyes before its outer parts show, not %d px", bot_style_name(style), fps, most_unseen);
         CHECK(most_drawn <= BAND_PX, "%s at %d fps draws %d px in a frame", bot_style_name(style), fps, most_drawn);
-        CHECK(most_painted <= (style == BOT_STYLE_COMET ? 40000 : 0), "%s at %d fps paints %d px in a frame", bot_style_name(style), fps, most_painted);
+        CHECK(most_painted <= (style == BOT_STYLE_COMET ? 40000 : style == BOT_STYLE_CLASSIC ? 10000 : 0), "%s at %d fps paints %d px in a frame", bot_style_name(style), fps, most_painted);
         CHECK(most_sent <= (style == BOT_STYLE_COMET ? 148000 : 136000) && most_sends <= (style == BOT_STYLE_COMET ? 22 : 18), "%s at %d fps sends %d px in %d transfers", bot_style_name(style), fps, most_sent, most_sends);
         CHECK(most_wire <= (style == BOT_STYLE_COMET ? 192000 : 190000), "%s at %d fps spends as much as %d px on sending", bot_style_name(style), fps, most_wire);
         for (int i = 0; i < 20 + 3 * k; i++) step(s_t += 1 / 60.0);
@@ -610,7 +693,7 @@ static void test_ahead(void)
 
 static double knob_ms(double paint_ms)
 {
-    double prep = 2.1 + (s_face_px ? 0.4 : 0) + (s_face_px > 20000 ? 0.6 : 0);
+    double prep = s_label_ms + s_ahead_ms + 2.1 + (s_face_px ? 0.4 : 0) + (s_face_px > 20000 ? 0.6 : 0);
     double draw = 0.26 + (s_new_px ? 0.75 : 0) + 0.245e-3 * s_new_px + 0.108e-3 * s_px + 0.133 * s_sends;
     return prep + draw + paint_ms * 1e-3 * s_painted;
 }
@@ -657,6 +740,259 @@ static void paced(int returns, double paint_ms)
     printf("; %d returns over 40 ms\n  by frame:", bad);
     for (int i = 1; i < 32 && seen[i]; i++) printf(" %.1f", slow[i] / seen[i]);
     printf("\n");
+}
+
+typedef struct {
+    const char *name;
+    bot_mood_t from, to;
+    bool place;
+} scene_t;
+
+static const scene_t SCENES[] = {{"constant", BOT_WORKING, BOT_WORKING, false}, {"label only", BOT_WORKING, BOT_WORKING, true},
+                                 {"mood only", BOT_WAITING, BOT_WORKING, false}, {"mood and label", BOT_WAITING, BOT_WORKING, true},
+                                 {"to waiting", BOT_WORKING, BOT_WAITING, true}, {"to error", BOT_WORKING, BOT_ERROR, true}};
+
+#define SCENES_N (int)(sizeof SCENES / sizeof *SCENES)
+
+static ember_host_info_t s_place[2];
+
+typedef struct {
+    double ms, end;
+    int n, open, labels;
+    bool whole;
+    beat_t b;
+} slot_t;
+
+#define VARIANT_S 0.23
+
+static double scene_return(const scene_t *sc, double late, double outline, double paint_ms, slot_t slot[BEATS], int *n)
+{
+    double worst = 0, end = 0, t0 = s_t += 1 / 60.0, change = t0 + late;
+    bool changed = false, moves = sc->from != sc->to, classic = !bot_face_styled(), stale = false;
+    double ready = t0 + VARIANT_S;
+    if (moves && classic) outlines_hold(true);
+    *n = 0;
+    page_go(&s_nav, -1, t0);
+    for (int i = -1; i < 32; i++) {
+        if (!changed && s_t >= change - 1e-6 && (i >= 0 || !classic)) {
+            changed = true;
+            stale = moves && classic && outline_begun(20);
+            if (moves && !classic) outlines_hold(true);
+            ready = change + outline;
+            bot_set_mood(&s_bot, sc->to, s_t);
+            if (sc->place) s_host = s_place[1];
+        }
+        if (moves && (classic || changed) && !stale && s_t >= ready) {
+            if (changed || outline_begun(20)) outline_pass();
+            ready += VARIANT_S;
+            moves = classic;
+        }
+        s_labels = 0;
+        s_label_ms = s_ahead_ms = 0;
+        step(s_t);
+        if (stale) outline_pass(), stale = false;
+        if (i < 0) {
+            s_t += 0.085;
+            continue;
+        }
+        double done = s_t + knob_ms(paint_ms) / 1000, ms = (done - end) * 1000;
+        if (i) {
+            slot[(*n)++] = (slot_t){ms, done, i, iris_radius(s_t - t0), s_labels, s_label_ms > label_ms() / 2, {iris_radius(s_t - t0), s_new_px, s_painted, s_px, s_sends}};
+            if (ms > worst) worst = ms;
+        }
+        end = done;
+        if (!page_fx_wipe_start()) break;
+        s_t = fmax(s_t + 0.016, done + 0.001);
+    }
+    if (!changed) bot_set_mood(&s_bot, sc->to, s_t);
+    outlines_hold(false);
+    return worst;
+}
+
+#define WAITED_S 400
+
+static void scene_reset(const scene_t *sc)
+{
+    for (int i = 0; i < 40; i++) step(s_t += 1 / 60.0);
+    page_go(&s_nav, 1, s_t += 1 / 60.0);
+    for (int i = 0; i < 40; i++) step(s_t += 1 / 60.0);
+    bot_set_mood(&s_bot, sc->from, s_t);
+    s_host = s_place[0];
+    outline_wait();
+    for (int i = 0; i < 60; i++) step(s_t += 1 / 60.0);
+    if (sc->from == BOT_WAITING) step(s_t += WAITED_S);
+    for (int i = 0; i < 300; i++) step(s_t += 1 / 60.0);
+}
+
+static void scene_places(void)
+{
+    ember_host_lead_info("", "studio", 2, "ember", 1, 0, &s_place[0]);
+    ember_host_lead_info("", "m4", 2, "cinder", 1, 0, &s_place[1]);
+    bot_style_t style = bot_face_style();
+    to_style(BOT_STYLE_CLASSIC);
+    step(s_t += 1 / 60.0);
+    to_style(style);
+}
+
+static double scene_run(const scene_t *sc, int j, int returns, double paint_ms, slot_t slot[BEATS], int *n)
+{
+    scene_reset(sc);
+    s_t += COMET_LAP_S * j / returns;
+    return scene_return(sc, j % 3 ? 0.3 * (j % 11) / 11 : 0, 0.2 + 0.28 * (j % 7) / 6, paint_ms, slot, n);
+}
+
+static void scenes(int returns, double paint_ms)
+{
+    static double gap[40000];
+    scene_places();
+    for (int c = 0; c < SCENES_N; c++) {
+        const scene_t *sc = &SCENES[c];
+        slot_t slot[BEATS], top = {0};
+        int n = 0, bad = 0, labels = 0, drawn = 0, painted = 0, sent = 0;
+        double sum = 0;
+        for (int j = 0; j < returns; j++) {
+            int m;
+            bad += scene_run(sc, j, returns, paint_ms, slot, &m) > 40;
+            for (int i = 0; i < m && n < 40000; i++) {
+                gap[n++] = slot[i].ms;
+                sum += slot[i].ms;
+                labels += slot[i].labels;
+                if (slot[i].ms > top.ms) top = slot[i];
+                if (slot[i].b.drawn > drawn) drawn = slot[i].b.drawn;
+                if (slot[i].b.painted > painted) painted = slot[i].b.painted;
+                if (slot[i].b.sent > sent) sent = slot[i].b.sent;
+            }
+        }
+        qsort(gap, (size_t)n, sizeof *gap, by_double);
+        printf("scene %s, %s, painting at %.2f: gap mean %.2f, p95 %.2f, max %.2f ms, %d of %d returns over 40; %d labels; at most %d px drawn, %d painted, %d sent;"
+               " worst frame %d, open %d: %d drawn, %d painted, %d sent in %d, %d labels\n",
+               bot_style_name(bot_face_style()), sc->name, paint_ms, sum / n, gap[n * 95 / 100], gap[n - 1], bad, returns, labels, drawn, painted, sent, top.n, top.open,
+               top.b.drawn, top.b.painted, top.b.sent, top.b.sends, top.labels);
+    }
+}
+
+static void test_swaps(void)
+{
+    static const bot_mood_t MOOD[][2] = {{BOT_WAITING, BOT_WORKING}, {BOT_WORKING, BOT_WAITING}, {BOT_DONE, BOT_WORKING}, {BOT_WORKING, BOT_ERROR}, {BOT_ERROR, BOT_DONE}, {BOT_IDLE, BOT_WORKING}};
+    static const int OFF[][2] = {{0, 0}, {4, 4}, {-4, 2}, {2, -4}};
+    static const double FPS[] = {60, 50, 40, 26};
+    int seen = s_ahead, painted = 0;
+    s_drift = (wx_shift_t){0};
+    ember_host_lead_info("", "studio", 2, "ember", 1, 0, &s_place[0]);
+    ember_host_lead_info("", "gjpqy", 5, "gjpqy", 1, 0, &s_place[1]);
+    for (int k = 0; k < 144 && failures < 20; k++) {
+        const bot_mood_t *mood = MOOD[k % 6];
+        double fps = FPS[k / 2 % 4];
+        page_go(&s_nav, 1, s_t += 1 / 60.0);
+        for (int i = 0; i < 40; i++) step(s_t += 1 / 60.0);
+        lv_obj_set_style_translate_x(s_page, OFF[k / 6 % 4][0], 0);
+        lv_obj_set_style_translate_y(s_page, OFF[k / 6 % 4][1], 0);
+        bot_set_mood(&s_bot, mood[0], s_t);
+        s_host = s_place[k & 1];
+        outline_wait();
+        for (int i = 0; i < 30; i++) step(s_t += 1 / 60.0);
+        outlines_hold(true);
+        double t0 = s_t += 1 / 60.0;
+        bool after = k % 12 == 6;
+        bool stale = false;
+        int at = 1 + k % 5, due = after ? BEATS : at + 1 + k / 5 % 9, before = failures;
+        page_go(&s_nav, -1, t0);
+        for (int i = 0; i == 0 || page_fx_wipe_start(); i++) {
+            s_t = t0 + i / fps;
+            if (i == at) {
+                stale = outline_begun(20);
+                bot_set_mood(&s_bot, mood[1], s_t);
+                if (k % 3) s_host = s_place[~k & 1];
+            }
+            if (i > at && i >= due && i < due + 4) outline_pass();
+            step(s_t);
+            if (i == at && stale) outline_pass();
+            if (s_painted > 12000) painted++;
+            if (k % 4 != 3) ahead("a swap");
+        }
+        if (after) outline_pass();
+        step(s_t += 1 / fps);
+        int whole = s_px;
+        for (int i = 0; after && i < 12; i++) {
+            step(s_t += 1 / fps);
+            if (s_px > whole) whole = s_px;
+        }
+        CHECK(!after || whole > 150000, "an outline swapped after the reveal goes out in one area (%d px)", whole);
+        outlines_hold(false);
+        CHECK(!glass_diff(), "a swap ends on the whole page");
+        CHECK(failures == before, "swap %d, mood %d to %d at frame %d, outline at %d, %.0f fps", k, mood[0], mood[1], at, due, fps);
+        for (int i = 0; i < 20; i++) step(s_t += 1 / 60.0);
+    }
+    lv_obj_set_style_translate_x(s_page, 0, 0);
+    lv_obj_set_style_translate_y(s_page, 0, 0);
+    step(s_t += 1 / 60.0);
+    CHECK(painted > 20, "%d outlines painted into the page", painted);
+    printf("swaps: %d outlines painted, %d frames of a new page equal a full redraw\n", painted, s_ahead - seen);
+}
+
+static void drift_home(void)
+{
+    s_drift = (wx_shift_t){0};
+    lv_obj_set_style_translate_x(s_page, 0, 0);
+    lv_obj_set_style_translate_y(s_page, 0, 0);
+    step(s_t += 1 / 60.0);
+}
+
+static void test_scenes(void)
+{
+    static const struct { int drawn, late; double ms; } MOST[] = {[BOT_STYLE_CLASSIC] = {48000, 3, 46}, [BOT_STYLE_SOL] = {42000, 0, 36}, [BOT_STYLE_COMET] = {30000, 0, 38}};
+    bot_style_t style = bot_face_style();
+    scene_places();
+    for (int c = 0; c < SCENES_N; c++) {
+        const scene_t *sc = &SCENES[c];
+        if (style == BOT_STYLE_CLASSIC && sc->to == BOT_ERROR) continue;
+        slot_t slot[BEATS];
+        int most = 0, labels = 0, whole = 0, late = 0, n;
+        double worst = 0;
+        for (int j = 0; j < 21; j++) {
+            double ms = scene_run(sc, j, 21, 0.15, slot, &n);
+            late += ms > 40;
+            worst = fmax(worst, ms);
+            for (int i = 0; i < n; i++) {
+                labels += slot[i].labels;
+                whole += slot[i].labels && slot[i].whole;
+                if (slot[i].n > BANDS && slot[i].b.drawn > most) most = slot[i].b.drawn;
+            }
+        }
+        printf("scene %s, %s: %.1f ms at worst, %d late, at most %d px drawn after the bands, %d labels, %d in one piece\n", bot_style_name(style), sc->name, worst, late, most, labels, whole);
+        CHECK(style == BOT_STYLE_CLASSIC || !labels, "%s draws %d labels nobody sees (%s)", bot_style_name(style), labels, sc->name);
+        CHECK(!whole, "%d labels drawn and shown in one frame (%s)", whole, sc->name);
+        CHECK(most <= MOST[style].drawn, "%s, %s: LVGL draws %d px in a frame", bot_style_name(style), sc->name, most);
+        CHECK(worst <= MOST[style].ms && late <= MOST[style].late, "%s, %s: %.1f ms at worst, %d returns over 40 ms", bot_style_name(style), sc->name, worst, late);
+    }
+    drift_home();
+}
+
+static void test_late_label(void)
+{
+    bot_style_t style = bot_face_style();
+    to_style(BOT_STYLE_CLASSIC);
+    s_host = s_place[0];
+    bot_set_mood(&s_bot, BOT_WAITING, s_t);
+    settle(s_t);
+    to_style(style);
+    bot_set_mood(&s_bot, BOT_WORKING, s_t);
+    s_labels = 0;
+    outline_wait();
+    for (int i = 0; i < 90; i++) step(s_t += 1 / 60.0);
+    CHECK(!s_labels, "%s: Classic's label is drawn while hidden", bot_style_name(style));
+    to_style(BOT_STYLE_CLASSIC);
+    step(s_t += 1 / 60.0);
+    CHECK(s_labels > 0, "Classic's label is drawn on the swipe back");
+    same("Classic after a mood change it did not see", s_t);
+    memcpy(s_keep, s_fb, sizeof s_keep);
+    s_host = s_place[1];
+    step(s_t);
+    s_host = s_place[0];
+    step(s_t);
+    CHECK(!memcmp(s_keep, s_fb, sizeof s_keep), "the label of the swipe back is the current one");
+    to_style(style);
+    run_for(0.2, "back after Classic");
 }
 
 static void sweep_beats(int starts)
@@ -1165,8 +1501,12 @@ int main(int argc, char **argv)
     if (!strcmp(what, "classic")) {
         test_classic(arg);
         settle(s_t);
+        test_scenes();
+        test_swaps();
         test_swipes();
         test_leaks();
+    } else if (!strcmp(what, "swaps")) {
+        test_swaps();
     } else if (!strcmp(what, "load")) {
         test_moods(60, NULL);
     } else if (!strcmp(what, "ahead")) {
@@ -1179,6 +1519,12 @@ int main(int argc, char **argv)
             to_style(bot_style_step(bot_face_style(), 1));
             paced(arg ? atoi(arg) : 360, 0.15);
             if (s_painted_ever) paced(arg ? atoi(arg) : 360, 0.31);
+        }
+    } else if (!strcmp(what, "scenes")) {
+        for (int i = 0; i < BOT_STYLES; i++, to_style(bot_style_step(bot_face_style(), 1))) {
+            if (argc > 3 && strcmp(argv[3], bot_style_name(bot_face_style()))) continue;
+            scenes(arg ? atoi(arg) : 120, 0.15);
+            if (s_painted_ever) scenes(arg ? atoi(arg) : 120, 0.31);
         }
     } else if (!strcmp(what, "beats")) {
         for (int i = 0; i < BOT_STYLES; i++) {
@@ -1204,6 +1550,8 @@ int main(int argc, char **argv)
         test_ink();
         test_plate();
         if (style == BOT_STYLE_COMET) test_arrival_gaze();
+        test_scenes();
+        test_late_label();
         test_text();
         if (style == BOT_STYLE_COMET) test_wire();
     } else if (!strcmp(what, "wire")) {

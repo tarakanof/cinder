@@ -34,6 +34,7 @@
 #define SHUT_ENOUGH 0.9
 #define BACK_S 0.25
 #define DRIFT_PX 6
+#define LINE_PAD 2
 #define SHARE_PX 4000
 #define SHARE_ROWS 12
 #define PAINT_ROWS 24
@@ -287,9 +288,12 @@ static bool fits(const char *s, int n, const lv_font_t *font, int cy) { return t
 static void line_set(int i, const char *s, const lv_font_t *font, int cy)
 {
     lv_obj_t *l = F.line[i];
+    int w = room(cy, font), spare = (w - text_w(s, (int)strlen(s), font)) / 2 - LINE_PAD, y = cy - font->line_height / 2;
+    if (spare > 0) w -= 2 * spare;
+    if (!strcmp(lv_label_get_text(l), s) && lv_obj_get_style_text_font(l, 0) == font && lv_obj_get_style_width(l, 0) == w && lv_obj_get_style_y(l, 0) == y) return;
     lv_obj_set_style_text_font(l, font, 0);
-    lv_obj_set_size(l, room(cy, font), font->line_height);
-    lv_obj_align(l, LV_ALIGN_TOP_MID, 0, cy - font->line_height / 2);
+    lv_obj_set_size(l, w, font->line_height);
+    lv_obj_align(l, LV_ALIGN_TOP_MID, 0, y);
     lv_label_set_text(l, s);
 }
 

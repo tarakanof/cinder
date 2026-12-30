@@ -34,7 +34,7 @@ During active wipes after the opening, mid_start covers the work before the page
 mid_poll, mid_input, mid_moments and mid_calc follow the same boundaries as poll,
 dispatch, moments and pose_calc. mid_bind, mid_pose, mid_tick and mid_fx cover bot
 state binding, pose rendering, view tick and overlay effects. host_label times a label
-redraw in any phase. Stage maxima may come from different frames within a wipe.
+redraw in any phase, label_ahead the letters of a label drawn before its mood shows. Stage maxima may come from different frames within a wipe.
 
 Numbered rows track the first 24 intermediate refreshes (gap_NN 30) in display order. frame_NN
 measures the interval between frame starts, prep_NN the page work, draw_NN the
