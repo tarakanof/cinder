@@ -760,7 +760,7 @@ static void test_leaks(void)
     for (int i = 0; i < 600; i++) {
         bot_face_swipe(i % 7 == 3 ? -1 : i % 11 == 5 ? 2 : 1, s_t += 0.01);
         if (i % 3 == 0) step(s_t);
-        int more = !bot_face_styled() ? 0 : bot_face_style() == BOT_STYLE_SOL ? 2 : 1;
+        int more = bot_face_styled() ? 2 : 0;
         CHECK(s_live == live + more, "swipe %d: %d allocations for %s", i, s_live - live, bot_style_name(bot_face_style()));
         CHECK((int)lv_obj_get_child_count(s_page) == kids + (more > 0) + 1, "swipe %d: one layer and one name", i);
     }
@@ -777,8 +777,11 @@ static void test_leaks(void)
     s_fail_from = 20000;
     bot_face_swipe(1, s_t);
     CHECK(bot_face_style() == BOT_STYLE_SOL, "Sol runs without its cache");
+    run_for(0.3, "Sol without the cache");
+    bot_face_swipe(1, s_t);
+    CHECK(bot_face_style() == BOT_STYLE_COMET && s_live == live + 1, "Comet runs without its cache");
+    run_for(0.3, "Comet without the cache");
     s_fail_from = -1;
-    run_for(0.3, "without the cache");
     to_style(BOT_STYLE_CLASSIC);
     step(s_t += 5);
     CHECK(s_live == live, "all given back");

@@ -14,6 +14,8 @@ static int failures;
 static const char *MOOD[] = {"idle", "sleepy", "working", "waiting", "error", "done"};
 static uint16_t s_full[N * N], s_fb[N * N], s_was[N * N], s_sky[N * N];
 static uint32_t s_rng = 1;
+static void *s_cache;
+static size_t s_cache_bytes;
 
 static uint32_t rnd(uint32_t n)
 {
@@ -74,7 +76,7 @@ static void test_sequences(void)
     for (int k = 0; k < 4; k++) {
         static comet_t c;
         s_rng = 77;
-        comet_init(&c, 100);
+        comet_init(&c, k & 1 ? NULL : s_cache, k & 1 ? 0 : s_cache_bytes, 100);
         comet_pose_t p = pose(BOT_WORKING);
         double t = 100, push_at = -9, blink_at = -9, lids_at = -9;
         int bad = 0, worst = 0;
@@ -119,7 +121,7 @@ static void test_orbit(void)
     comet_dirty_t d;
     comet_pose_t p = pose(BOT_WORKING);
     float deg = -1;
-    comet_init(&c, 5);
+    comet_init(&c, NULL, 0, 5);
     comet_update(&c, &p, 5, &d);
     CHECK(!comet_head_deg(&c, &deg), "a comet at age 0");
     comet_update(&c, &p, 5 + 1e-3 + 0.05, &d);
@@ -156,7 +158,7 @@ static void test_rates(void)
     for (int k = 0; k < 4; k++) {
         comet_dirty_t d;
         comet_pose_t p = pose(BOT_WAITING);
-        comet_init(&c[k], 0);
+        comet_init(&c[k], NULL, 0, 0);
         for (int f = 1; f <= 2 * FPS[k]; f++) comet_update(&c[k], &p, (double)f / FPS[k], &d);
         p = pose(BOT_WORKING);
         for (int f = 0; f <= 5 * FPS[k]; f++) comet_update(&c[k], &p, 2 + (double)f / FPS[k], &d);
@@ -176,7 +178,7 @@ static void test_leaving(void)
         for (int step = 0; step < 24; step++) {
             comet_dirty_t d;
             comet_pose_t p = pose(BOT_WORKING);
-            comet_init(&c, 0);
+            comet_init(&c, NULL, 0, 0);
             comet_update(&c, &p, 0, &d);
             comet_update(&c, &p, 0.3 + step * 0.15, &d);
             full(&c, s_fb);
@@ -214,7 +216,7 @@ static void test_text_clear(void)
             p.gaze_y = (float)(i / 6 % 3 - 1);
             p.push = i % 5 == 4 ? 1 : 0;
             p.eyes = (comet_eyes_t)(i % 7 < 4 ? i % 7 : 0);
-            comet_init(&c, 0);
+            comet_init(&c, NULL, 0, 0);
             comet_update(&c, &p, 0, &d);
             comet_update(&c, &p, 0.25 + i * 0.04, &d);
             full(&c, s_full);
@@ -232,7 +234,7 @@ static void test_arrival_gaze(void)
     static comet_t c;
     comet_dirty_t d;
     comet_pose_t p = pose(BOT_WORKING);
-    comet_init(&c, 0);
+    comet_init(&c, NULL, 0, 0);
     comet_update(&c, &p, 0, &d);
     comet_update(&c, &p, 2.7, &d);
     p.arriving = true;
@@ -255,7 +257,7 @@ static void test_gaze(void)
     static comet_t c;
     comet_dirty_t d;
     comet_pose_t p = pose(BOT_WORKING);
-    comet_init(&c, 0);
+    comet_init(&c, NULL, 0, 0);
     comet_update(&c, &p, 0, &d);
     comet_update(&c, &p, 1.8, &d);
     CHECK(c.scene.gy > 60, "at 6 o'clock the eyes look down: %d", c.scene.gy);
@@ -301,7 +303,7 @@ static void test_alert_at_once(void)
     static comet_t c;
     comet_dirty_t d;
     comet_pose_t p = pose(BOT_WORKING);
-    comet_init(&c, 0);
+    comet_init(&c, NULL, 0, 0);
     comet_update(&c, &p, 0, &d);
     comet_update(&c, &p, 0.9, &d);
     p.alert = true;
@@ -316,7 +318,7 @@ static void test_expressions(void)
     for (int m = 0; m < 7; m++) {
         comet_dirty_t d;
         comet_pose_t p = {.mood = (bot_mood_t)(m == 6 ? BOT_DONE : m), .text = true, .alert = m == 6, .gaze_on = true};
-        comet_init(&c, 0);
+        comet_init(&c, NULL, 0, 0);
         comet_update(&c, &p, 0, &d);
         comet_update(&c, &p, 1, &d);
         full(&c, shot[m]);
@@ -334,7 +336,7 @@ static void test_clips(void)
     static uint16_t buf[600 * 600];
     comet_dirty_t d;
     comet_pose_t p = pose(BOT_WORKING);
-    comet_init(&c, 0);
+    comet_init(&c, NULL, 0, 0);
     comet_update(&c, &p, 0, &d);
     comet_update(&c, &p, 1.3, &d);
     full(&c, s_full);
@@ -368,7 +370,7 @@ static void test_refusals(void)
     comet_dirty_t d = {.n = 3};
     comet_pose_t p = pose(BOT_WORKING);
     uint16_t px = GUARD;
-    CHECK(!comet_init(NULL, 0), "init without memory");
+    CHECK(!comet_init(NULL, NULL, 0, 0), "init without memory");
     comet_update(NULL, &p, 0, &d);
     CHECK(d.n == 0, "update without memory");
     comet_draw(NULL, &(comet_dst_t){&px, 1, {0, 0, 1, 1}}, NULL);
@@ -378,7 +380,7 @@ static void test_refusals(void)
     comet_update(&c, &p, 0, &d);
     comet_draw(&c, &(comet_dst_t){&px, 1, {0, 0, 1, 1}}, NULL);
     CHECK(d.n == 0 && px == GUARD, "an uninitialised face draws");
-    comet_init(&c, NAN);
+    comet_init(&c, NULL, 0, NAN);
     comet_update(&c, &p, 7, &d);
     CHECK(d.n == 1 && d.r[0].w == N && d.r[0].h == N, "the first update is the whole face");
     comet_update(&c, NULL, 8, &d);
@@ -403,6 +405,70 @@ static void test_refusals(void)
     CHECK(c.scene.gx == 0 && c.scene.gy == 88 && c.scene.shut[0] == 0 && c.scene.shut[1] == 0, "wild inputs: %d %d", c.scene.gx, c.scene.gy);
 }
 
+static void test_shortcuts(void)
+{
+    double root = 0;
+    for (float v = 1e-6f; v < 1e6f; v *= 1.013f) root = fmax(root, fabs(cm_rsqrt(v) * sqrt(v) - 1));
+    CHECK(root < 5e-6, "root off by %g", root);
+    for (int i = -4000; i <= 4000; i++) {
+        float v = (float)i / 16;
+        CHECK(cm_floor(v) == (int)floorf(v) && cm_ceil(v) == (int)ceilf(v), "rounding %f", v);
+    }
+    int ink = 0, disc = 0, oval = 0, star = 0;
+    for (int i = 0; i < 200000; i++) {
+        uint16_t was = (uint16_t)rnd(65536), a = was, b = was;
+        ink_t k = {(uint16_t)rnd(7937), (uint16_t)rnd(16129), (uint16_t)rnd(7937)};
+        int alpha = 1 + (int)rnd(255), x = (int)rnd(4), y = (int)rnd(4);
+        comet_stamp_t st = stamp(k.r, k.g, k.b, alpha, 0);
+        uint32_t th[4];
+        dither_row(th, y);
+        blend(&a, k, alpha, x, y);
+        lay(&b, st.rb, st.g, 256u - st.a, th[x]);
+        ink += a != b;
+        uint16_t px[4];
+        solid_row(px, k, y);
+        a = was;
+        blend(&a, k, 256, x, y);
+        ink += a != px[x];
+        float dx = (float)rnd(8000) / 100 - 40, dy = (float)rnd(14000) / 100 - 70, h = 4 + (float)rnd(620) / 10;
+        disc += abs(disc_cover(dx * dx + dy * dy, 20) - cover(20 - hypotf(dx, dy))) > 1;
+        float ia = 1 / (36.0f * 36), ib = 1 / (h * h), f = 1 - dx * dx * ia - dy * dy * ib;
+        int want = cover(f / (2 * sqrtf(dx * ia * dx * ia + dy * ib * dy * ib) + 1e-9f));
+        oval += abs(oval_cover(dx, dy, ia, ib) - want) > 1;
+        float u = fabsf(dx / 32), v = fabsf(dy / 56), size = 4 + (float)rnd(180) / 10;
+        if (u + v > 1.2f) continue;
+        float w1 = (1 - u - v) * 1.25f, w2 = u - 0.1f * w1, w0 = v - 0.1f * w1, g = w1 * w1 - 4 * w0 * w2;
+        float gx = -2.5f * w1 - 4 * (0.125f * w2 + 1.125f * w0), gy = -2.5f * w1 - 4 * (1.125f * w2 + 0.125f * w0), d = g * size / (sqrtf(gx * gx + gy * gy) + 1e-6f);
+        want = cover(d) + cover(d + 2 * size * fminf(u, v)) - 256;
+        star += abs(star_cover(dx / 32, dy / 56, size) - (want > 0 ? want : 0)) > 2;
+    }
+    CHECK(!ink, "%d packed blends differ from blend()", ink);
+    CHECK(!disc && !oval && !star, "coverage off: %d discs, %d ovals, %d stars", disc, oval, star);
+}
+
+static void test_cache(void)
+{
+    static comet_t a, b, c;
+    comet_dirty_t d;
+    comet_init(&a, s_cache, s_cache_bytes, 0);
+    comet_init(&b, NULL, s_cache_bytes, 0);
+    comet_init(&c, s_cache, s_cache_bytes - 1, 0);
+    CHECK(a.sky_px && a.ring && !b.sky_px && !b.ring && !c.sky_px && !c.ring, "cache use");
+    CHECK((const uint8_t *)(a.ring + a.ring_at[CM_C]) == (const uint8_t *)s_cache + s_cache_bytes, "the cache size is not what the tables fill");
+    for (int i = 0; i < 48; i++) {
+        comet_pose_t p = pose((bot_mood_t)(i % 4 ? BOT_WORKING : i / 4 % 6));
+        double t = i < 8 ? 0.03 * i : 0.171 * i;
+        comet_update(&a, &p, t, &d);
+        comet_update(&b, &p, t, &d);
+        comet_update(&c, &p, t, &d);
+        full(&a, s_full);
+        full(&b, s_fb);
+        CHECK(!differ(s_full, s_fb), "case %d differs without the cache", i);
+        full(&c, s_fb);
+        CHECK(!differ(s_full, s_fb), "case %d differs with a short cache", i);
+    }
+}
+
 static void test_raster(void)
 {
     static const curve_t C[] = {{34, 94, 7, -42, 7, 8}, {33, 90, 6, -4, -14, 7.5f}, {35, 95, 0, 12, 0, 5}, {34.5f, 94.5f, 3.5f, -15, 3.5f, 6.5f}};
@@ -420,11 +486,14 @@ static void test_raster(void)
                 if (best < C[k].hw + 1) worst = fmax(worst, fabs(best - curve_dist(&C[k], x, y)));
             }
     CHECK(worst < 0.05, "curve distance off by %.3f px", worst);
-    for (int i = 0; i < 3600; i++) {
-        double a = i * 0.1 * 3.141592653589793 / 180 - 3.14159;
-        turn = fmax(turn, fabs(a - angle((float)sin(a), (float)cos(a))));
-    }
-    CHECK(turn < 2e-4, "angle off by %.6f", turn);
+    for (int iy = 0; iy < CM_C; iy++)
+        for (int ix = 0; ix < CM_C; ix++) {
+            double r = hypot(ix + 0.5, iy + 0.5), a = atan2(ix + 0.5, iy + 0.5) * TURN / (2 * 3.141592653589793);
+            if (r < RING_IN || r >= RING_OUT) continue;
+            comet_polar_t p = ring_polar(ix, iy);
+            turn = fmax(turn, fmax(fabs(a - p.angle), fabs(fabs(r - CM_ORBIT_R) * 256 - p.off)));
+        }
+    CHECK(turn < 0.7, "a ring pixel is off by %.3f units", turn);
     int bad = 0;
     for (int v = 0; v < 65536; v += 7) {
         for (int i = 0; i < 16; i++) {
@@ -448,7 +517,7 @@ static void measure(const char *name, comet_pose_t p, int fps)
 {
     static comet_t c;
     comet_dirty_t d;
-    comet_init(&c, 0);
+    comet_init(&c, s_cache, s_cache_bytes, 0);
     comet_update(&c, &p, 0, &d);
     for (int f = 1; f <= fps; f++) comet_update(&c, &p, (double)f / fps, &d);
     full(&c, s_fb);
@@ -475,7 +544,7 @@ static void measure(const char *name, comet_pose_t p, int fps)
     printf("| %s | %d | %d%% | %.1f / %d | %ld / %d | %ld / %d | %.0f / %.0f |\n", name, fps, 100 * drawn / frames, (double)rects / frames, max_rects,
            px / frames, max_px, real / frames, max_real, us / frames, worst);
     CHECK(max_px < 80000, "%s at %d fps repaints %d px in one frame", name, fps, max_px);
-    CHECK(max_rects <= 10, "%s at %d fps sends %d rects", name, fps, max_rects);
+    CHECK(max_rects <= 4 && rects <= 3 * frames, "%s at %d fps sends %d rects, %.1f a frame", name, fps, max_rects, (double)rects / frames);
 }
 
 static void test_cost(void)
@@ -500,7 +569,7 @@ static void test_cost(void)
     measure("alert", p, 60);
     static comet_t c;
     double at = cpu_us();
-    for (int i = 0; i < 50; i++) comet_init(&c, i);
+    for (int i = 0; i < 50; i++) comet_init(&c, NULL, 0, i);
     printf("init %.0f us", (cpu_us() - at) / 50);
     comet_dirty_t d;
     p = pose(BOT_WORKING);
@@ -513,6 +582,12 @@ static void test_cost(void)
 
 int main(void)
 {
+    s_cache_bytes = comet_cache_bytes();
+    s_cache = malloc(s_cache_bytes);
+    if (!s_cache) return 1;
+    printf("cache %zu bytes\n", s_cache_bytes);
+    test_shortcuts();
+    test_cache();
     test_raster();
     test_orbit();
     test_rates();
@@ -526,6 +601,7 @@ int main(void)
     test_refusals();
     test_sequences();
     test_cost();
+    free(s_cache);
     printf(failures ? "comet: %d failures\n" : "comet: ok\n", failures);
     return failures != 0;
 }

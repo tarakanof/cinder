@@ -133,12 +133,11 @@ static bool attach(bot_style_t style, double t)
 {
     F.state = state_alloc(style == BOT_STYLE_SOL ? sizeof(bot_sol_t) : sizeof(comet_t));
     if (!F.state) return false;
-    if (style == BOT_STYLE_SOL) {
-        F.cache = heap_caps_malloc(bot_sol_cache_bytes(), MALLOC_CAP_SPIRAM);
-        bot_sol_init(sol(), F.cache, F.cache ? bot_sol_cache_bytes() : 0);
-    } else {
-        comet_init(comet(), t);
-    }
+    size_t bytes = style == BOT_STYLE_SOL ? bot_sol_cache_bytes() : comet_cache_bytes();
+    F.cache = heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM);
+    if (!F.cache) bytes = 0;
+    if (style == BOT_STYLE_SOL) bot_sol_init(sol(), F.cache, bytes);
+    else comet_init(comet(), F.cache, bytes, t);
     F.root = layer(F.page);
     lv_obj_move_to_index(F.root, 1);
     F.face = layer(F.root);

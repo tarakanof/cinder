@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "bot_behavior.h"
@@ -47,9 +48,12 @@ typedef struct {
     int8_t gx, gy;
     uint16_t q;
 } comet_scene_t;
-typedef struct { uint16_t r, g, b; uint8_t a, hw; } comet_ink_t;
+/* An ink times its alpha, red and blue in one word, over 1 - a of what lies below. */
+typedef struct { uint32_t rb; uint16_t g; uint8_t a, hw; } comet_stamp_t;
+/* A ring pixel: turns from 12 o'clock / 65536 and distance from the orbit / 256 px. */
+typedef struct { uint16_t angle, off; } comet_polar_t;
 
-/* Caller-owned, about 7 KB, no pointers and nothing to free. One task at a time. */
+/* Caller-owned, about 8 KB, no pointers into itself and nothing to free. One task at a time. */
 typedef struct {
     bool ready, fresh, orbiting;
     double t, orbit_at;
@@ -59,8 +63,12 @@ typedef struct {
     uint8_t star[COMET_STARS];
     float star_x[COMET_STARS], star_y[COMET_STARS];
     uint32_t sky[COMET_SKY_N];
-    comet_ink_t trail[COMET_TRAIL_N];
-    comet_ink_t halo[COMET_HALO_N];
+    comet_stamp_t trail[COMET_TRAIL_N];
+    comet_stamp_t halo[COMET_HALO_N];
+    const uint16_t *sky_px;
+    const comet_polar_t *ring;
+    uint16_t ring_at[COMET_SIZE / 2 + 1];
+    uint8_t ring_x[COMET_SIZE / 2];
 } comet_t;
 
 /* An RGB565 buffer (native byte order) holding face rect `at`; stride in pixels. */
@@ -70,8 +78,11 @@ typedef struct {
     comet_rect_t at;
 } comet_dst_t;
 
-/* False when c is NULL (a failed caller allocation); every other call then does nothing. */
-bool comet_init(comet_t *c, double now);
+/* Bytes of the optional cache, 4-byte aligned: the sky as pixels and the orbit's ring. PSRAM will do. */
+size_t comet_cache_bytes(void);
+/* False when c is NULL (a failed caller allocation); every other call then does nothing. cache may be NULL or too small:
+   every pixel is the same without it, only slower. It must outlive c. */
+bool comet_init(comet_t *c, void *cache, size_t cache_bytes, double now);
 /* Steps to monotonic time t (seconds) and lists what changed since the last call: even-aligned rects, at most
    COMET_MAX_RECTS. The whole face after comet_init and comet_invalidate. */
 void comet_update(comet_t *c, const comet_pose_t *pose, double t, comet_dirty_t *out);

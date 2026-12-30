@@ -14,11 +14,9 @@
 #define STAR_SLOTS 15
 #define ROWS 24
 #define BANDS ((COMET_SIZE + ROWS - 1) / ROWS)
-#define AREA_COST 4096
+#define AREA_COST 16384
 #define AREA_MAX (472 * 60)
-#define DISCS (2 * (51 + CM_STAR_N + 1))
-
-typedef struct { float x, y, r; } disc_t;
+#define TRAIL_STEPS 50
 
 static float unit(float v) { return v > 0 ? (v < 1 ? v : 1) : 0; }
 static float signed_unit(float v) { return v > -1 ? (v < 1 ? v : 1) : (v <= -1 ? -1 : 0); }
@@ -30,12 +28,12 @@ float comet_push(double since_s)
     return sinf((float)(since_s / COMET_PUSH_S) * CM_TAU / 2);
 }
 
-bool comet_init(comet_t *c, double now)
+bool comet_init(comet_t *c, void *cache, size_t cache_bytes, double now)
 {
     if (!c) return false;
     memset(c, 0, sizeof *c);
     c->t = isfinite(now) ? now : 0;
-    cm_tables(c);
+    cm_tables(c, cache, cache_bytes);
     for (int i = 0; i < COMET_STARS; i++) {
         float u = (float)i * 2.399f, r = 145 + 33 * sinf(88.0f * (float)i);
         c->star_x[i] = r * cosf(u);
@@ -122,8 +120,8 @@ static void step_eyes(const comet_pose_t *p, comet_scene_t *s)
 
 static void put(comet_dirty_t *d, float x0, float y0, float x1, float y1)
 {
-    int ax = (int)floorf(x0 + CM_C) & ~1, ay = (int)floorf(y0 + CM_C) & ~1;
-    int bx = ((int)ceilf(x1 + CM_C) + 1) & ~1, by = ((int)ceilf(y1 + CM_C) + 1) & ~1;
+    int ax = cm_floor(x0 + CM_C) & ~1, ay = cm_floor(y0 + CM_C) & ~1;
+    int bx = (cm_ceil(x1 + CM_C) + 1) & ~1, by = (cm_ceil(y1 + CM_C) + 1) & ~1;
     if (ax < 0) ax = 0;
     if (ay < 0) ay = 0;
     if (bx > COMET_SIZE) bx = COMET_SIZE;
@@ -137,56 +135,90 @@ static void put(comet_dirty_t *d, float x0, float y0, float x1, float y1)
     d->r[d->n++] = (comet_rect_t){ax, ay, bx - ax, by - ay};
 }
 
-static int comet_discs(const comet_scene_t *s, disc_t *o, int n)
-{
-    if (!s->comet) return n;
-    float q = s->q * CM_TAU / 65536;
-    for (int i = 0; i <= 50; i++) {
-        float a = q - CM_SPAN * (float)i / 50;
-        o[n++] = (disc_t){CM_ORBIT_R * sinf(a), -CM_ORBIT_R * cosf(a), 9};
-    }
-    for (int k = 1; k <= CM_STAR_N; k++) {
-        float a = q - CM_STAR_STEP * (float)k;
-        o[n++] = (disc_t){CM_STAR_R * sinf(a), -CM_STAR_R * cosf(a), (float)(9 - k)};
-    }
-    o[n++] = (disc_t){CM_ORBIT_R * sinf(q), -CM_ORBIT_R * cosf(q), CM_HALO_R + 1};
-    return n;
-}
-
 typedef struct { float x0, y0, x1, y1; } span_t;
 
 static float area(const span_t *s) { return (s->x1 - s->x0) * (s->y1 - s->y0); }
 
+static float lower(float a, float b) { return a < b ? a : b; }
+static float upper(float a, float b) { return a > b ? a : b; }
+
+static void cover_disc(span_t band[BANDS], float x, float y, float r)
+{
+    int b = cm_floor((y - r + CM_C) * (1.0f / ROWS)), last = cm_floor((y + r + CM_C) * (1.0f / ROWS));
+    if (b < 0) b = 0;
+    if (last >= BANDS) last = BANDS - 1;
+    for (; b <= last; b++) {
+        float top = (float)(b * ROWS - CM_C), end = top + ROWS, dy = y < top ? top - y : y > end ? y - end : 0, in = r * r - dy * dy;
+        if (in <= 0) continue;
+        float hx = in * cm_rsqrt(in);
+        span_t *s = &band[b];
+        s->x0 = lower(s->x0, x - hx);
+        s->x1 = upper(s->x1, x + hx);
+        s->y0 = lower(s->y0, upper(top, y - r));
+        s->y1 = upper(s->y1, lower(end, y + r));
+    }
+}
+
+static void cover_comet(span_t band[BANDS], const comet_scene_t *s)
+{
+    if (!s->comet) return;
+    const float tc = cosf(CM_SPAN / TRAIL_STEPS), ts = sinf(CM_SPAN / TRAIL_STEPS), sc = cosf(CM_STAR_STEP), ss = sinf(CM_STAR_STEP);
+    float q = s->q * CM_TAU / 65536, hx = sinf(q), hy = -cosf(q), x = hx, y = hy;
+    cover_disc(band, CM_ORBIT_R * hx, CM_ORBIT_R * hy, CM_HALO_R + 1);
+    for (int i = 0; i <= TRAIL_STEPS; i++) {
+        cover_disc(band, CM_ORBIT_R * x, CM_ORBIT_R * y, 9);
+        float nx = x * tc + y * ts;
+        y = y * tc - x * ts;
+        x = nx;
+    }
+    x = hx;
+    y = hy;
+    for (int k = 1; k <= CM_STAR_N; k++) {
+        float nx = x * sc + y * ss;
+        y = y * sc - x * ss;
+        x = nx;
+        cover_disc(band, CM_STAR_R * x, CM_STAR_R * y, (float)(9 - k));
+    }
+}
+
 static void put_comet(comet_dirty_t *d, const comet_scene_t *was, const comet_scene_t *is)
 {
-    disc_t disc[DISCS];
-    int n = comet_discs(is, disc, comet_discs(was, disc, 0));
-    span_t run = {0};
-    bool open = false;
-    for (int b = 0; b < BANDS; b++) {
-        float top = (float)(b * ROWS - CM_C), end = top + ROWS;
-        span_t s = {1e6f, 1e6f, -1e6f, -1e6f};
-        for (int i = 0; i < n; i++) {
-            const disc_t *k = &disc[i];
-            float dy = k->y < top ? top - k->y : k->y > end ? k->y - end : 0;
-            if (dy >= k->r) continue;
-            float hx = sqrtf(k->r * k->r - dy * dy);
-            s.x0 = fminf(s.x0, k->x - hx);
-            s.x1 = fmaxf(s.x1, k->x + hx);
-            s.y0 = fminf(s.y0, fmaxf(top, k->y - k->r));
-            s.y1 = fmaxf(s.y1, fminf(end, k->y + k->r));
+    span_t band[BANDS];
+    float best[BANDS + 1] = {0};
+    uint8_t from[BANDS + 1] = {0};
+    for (int b = 0; b < BANDS; b++) band[b] = (span_t){1e6f, 1e6f, -1e6f, -1e6f};
+    cover_comet(band, was);
+    cover_comet(band, is);
+    for (int end = 1; end <= BANDS; end++) {
+        span_t run = band[end - 1];
+        best[end] = best[end - 1];
+        from[end] = (uint8_t)end;
+        if (run.x0 > run.x1) continue;
+        best[end] = 1e9f;
+        for (int b = end - 1; b >= 0; b--) {
+            const span_t *s = &band[b];
+            if (s->x0 > s->x1) continue;
+            run = (span_t){lower(run.x0, s->x0), s->y0, upper(run.x1, s->x1), run.y1};
+            float px = area(&run), cost = best[b] + px + AREA_COST;
+            if (px > AREA_MAX && b < end - 1) break;
+            if (cost < best[end]) best[end] = cost, from[end] = (uint8_t)b;
         }
-        if (s.x0 > s.x1) continue;
-        span_t join = {fminf(run.x0, s.x0), run.y0, fmaxf(run.x1, s.x1), s.y1};
-        if (open && area(&join) <= AREA_MAX && area(&join) <= area(&run) + area(&s) + AREA_COST) {
-            run = join;
+    }
+    for (int end = BANDS; end > 0;) {
+        int b = from[end];
+        if (b == end) {
+            end--;
             continue;
         }
-        if (open) put(d, run.x0, run.y0, run.x1, run.y1);
-        run = s;
-        open = true;
+        span_t run = band[b];
+        for (int k = b + 1; k < end; k++) {
+            const span_t *s = &band[k];
+            if (s->x0 > s->x1) continue;
+            run = (span_t){lower(run.x0, s->x0), run.y0, upper(run.x1, s->x1), s->y1};
+        }
+        put(d, run.x0, run.y0, run.x1, run.y1);
+        end = b;
     }
-    if (open) put(d, run.x0, run.y0, run.x1, run.y1);
 }
 
 static span_t eyes_box(const comet_scene_t *s)
