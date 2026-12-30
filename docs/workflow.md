@@ -225,6 +225,8 @@ and re-post every 10 s (Ember `docs/WORKFLOW.md` step 7).
 
 Run `firmware/test/host/run.sh` with LVGL present as described under Build and test. CI runs this suite. The eye test compares incremental frames to full redraws, follows two glint laps, and checks the display area submitted for a fixed 18-row wipe finish and a small gaze shift. The limits are 18,000 pixels for the last strip with glint and 12,000 pixels in one transfer for the resumed gaze. The measured reference is 17,736 and 11,524 pixels. These limits allow small alignment changes. A host test cannot establish panel frame rate or detect physical tearing.
 
+After a change to the iris's sending, `two_core.c` or a renderer's row split, also run `firmware/test/host/tsan.sh` (thread sanitizer, about a minute; [scope and the one suppression](features.md#transition-stalls-2026-12-30)) and `python3 firmware/tools/stack_walk.py firmware/build/cinder.elf two_core`.
+
 For the paired knob, follow the live-device rules before testing. The following optional measurement switches pages over USB. It uses the current app and resets only timing counters. Start on the working bot with weather one step forward, set `port` to the verified knob port, and run from the repo root. Use the same weather scene, bot mood and dwell sequence when comparing builds. Stop if the visible page order or mood changes. Do not replay an unacknowledged input until a snapshot confirms the current page.
 
 ```sh

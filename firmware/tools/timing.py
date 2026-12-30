@@ -64,7 +64,7 @@ wipe. These timings exclude physical scanout.
 The iris reveal uses the same spans, counting refreshes that sent pixels; its gap_NN rows go
 to 30. iris_keep times keeping the old page, inside switch. iris_new covers LVGL drawing the new
 page in memory and iris_mix the first core's share of mixing one stripe: the other core may have begun
-it during the transfer before. wipe_px, wipe_sends and iris_new_px are not times:
+it during the transfer before. Compare gap_NN and draw_NN between builds, not iris_mix. wipe_px, wipe_sends and iris_new_px are not times:
 pixels sent, transfers and pixels drawn per refresh. reveal_stats.py summarises a log of single
 reveals.
 

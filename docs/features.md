@@ -2600,10 +2600,10 @@ Each block: working, error, asleep, offline; printer alert, room moment, print d
 
 | Free PSRAM, bytes | Classic | Sol | Comet | Comet's first cache |
 | --- | ---: | ---: | ---: | ---: |
-| On the bot page (Classic measured at d50464d, the others computed) | 1,303,552 | 1,203,296 | 1,248,556 | 841,796 |
-| During a cover change with its avatar, beside the moment arena and its task | 201,384 | 101,128 | 146,388 | −260,372 |
+| On the bot page | 1,289,328 | 1,189,072 | 1,234,332 | 827,572 |
+| During a cover change with its avatar, beside the moment arena and its task | 187,160 | 86,904 | 132,164 | −274,596 |
 
-This is arithmetic on one reading. It does not cover fragmentation: each cover needs one free block of 434,312 B. Skipping again while the fade still holds a third cover does not fit under Classic either, and then the retry 5 s later gets the memory.
+This is arithmetic on one reading: 1,273 KiB (1,303,552 B) under Classic with the [Soft iris](#soft-iris-334-2026-12-29), before the faces. Taken off for this branch: 14,224 B, of which 4,496 B static (`.ext_ram.bss` 198,524 B at `74db333`, 203,020 now), 8,192 B for the longer timing reply and 1,536 B for the larger drawing task stack. It does not cover fragmentation: each cover needs one free block of 434,312 B. Skipping again while the fade still holds a third cover does not fit under Classic either, and then the retry 5 s later gets the memory.
 
 **Text.** Straight, centred, up to two lines under raised eyes. `bot_msg_pick` chooses, highest first:
 
@@ -2624,7 +2624,7 @@ Idle and sleep show no text. Moment sprites play 30 px higher, above the eyes. T
 - `test_bot_style.c`: wrap, many swipes at once, unknown values, the delayed save, every message and its priority.
 - `test_config_store.c`: one write for many choices, a reboot, a wrong type, Ember's settings, nothing written after a factory reset. A failed open, write, commit or read, the waits between tries, giving up, and a newer choice or a reset while one waits.
 - `test_bot_face.c`, in LVGL with the real `bot_view`, `moment_view`, `music_view`, `iris_fx` and `page_fx`. Every incremental frame equals a full redraw through all moods, a push, a knob turn, offline, drift, moments and swipes in mid-moment (all moods also at 50, 45 and 40 fps). Reveals both ways at the four rates, a reversal, a swipe during a reveal, the OTA cancel and a sleeping face. The exact text colours, also after a lap of the faces while idle. The join label's plate at home, on another page (which equals the one under Classic pixel for pixel), through the iris and under the OTA face. Comet's steady gaze on a quick return. 600 swipes return every allocation, layer and timer. Allocation failures, and the warning for a missing cache. What each face holds, against `BOT_STYLE_HEAP_MAX`, also on another page. The longest texts against the real glyph widths, each renderer's text area and the round glass.
-- `test_np_client.c`: the next cover arrives at the first try with only the PSRAM a face at the limit leaves, and never beside a 454 KB cache.
+- `test_np_client.c`: the next cover arrives at the first try with only the PSRAM a face at the limit leaves after everything this branch added, and never beside a 454 KB cache.
 - Classic: six moods are pixel for pixel the same as without a selector, before and after a tour of the other faces. The compiled `bot_view.c`, `temp_face.c`, `weather_client.c` and weather component are identical to `74db333`, debug data aside.
 
 `BOT_FACE_SHOTS=<directory>` writes the frames as PPM.
@@ -2679,7 +2679,7 @@ A frame has 16.67 ms at 60 Hz. Besides the drawing it pays about 2 ms per area a
 
 ### Transition stalls (2026-12-30)
 
-**Status: not on the knob yet.** The "before" figures are measured. The "after" figures are host counts, modelled cycles and one estimate, each labelled.
+**Status: not on the knob yet.** The "before" figures are measured. The "after" figures are host counts and modelled cycles, each labelled. There is no estimate of the new intervals.
 
 **Before, on the knob** (7c49a64, build `f10af701`, 80 MHz, 30 returns from Weather a face, intervals between LVGL completions):
 
@@ -2707,7 +2707,7 @@ A working Comet, with its orbit, was never measured on a return.
 - `iris_rects` picks the cuts of the ring by cost, 2,900 px for a transfer, instead of fixed 48-row slabs. What changed inside the open part is sent without the pixels the ring already carries (`iris_rest`).
 - `two_core.c` replaces the iris's own second-core task. Both cores take rows until none are left. The second core starts the next stripe while the first hands the last one over. Sol and Comet draw areas of 4,000 px and more the same way, on every page state, so their steady frames and the first ones after a reveal should gain too.
 
-**Counted on the host**, the most in one frame of a return, working, at 60 / 50 / 45 / 40 fps:
+**Counted on the host**, the most in one frame of a return, working, at 60 / 50 / 45 / 40 fps. One return a rate, the first four of the `beats` mode, before and now from the same starting points:
 
 | | Drawn, px | Sent, px | Transfers |
 | --- | ---: | ---: | ---: |
@@ -2718,7 +2718,19 @@ A working Comet, with its orbit, was never measured on a return.
 | Comet before | 61,876 / 63,012 / 61,060 / 60,936 | 153,980 / 154,944 / 154,456 / 155,520 | 21 |
 | Comet now | 58,564 / 68,688 / 55,560 / 58,228 | 134,776 / 145,720 / 132,768 / 142,128 | 17 |
 
-Classic's glint and eyes are painted straight into the page and are not in "drawn". 28,320 px is the planned band that draws the page ahead in the first eight refreshes. The orbit's position differs between runs, which moves Comet's figures by several thousand pixels.
+Classic's glint and eyes are painted straight into the page and are not in "drawn". 28,320 px is the planned band that draws the page ahead in the first eight refreshes.
+
+**Those Comet figures are typical, not the peak.** The orbit's place at the start of a return moves them by thousands of pixels:
+
+| Comet now, working | Returns | Most drawn in a frame, px | Most sent, px | Transfers |
+| --- | ---: | ---: | ---: | ---: |
+| Table above | 4 | 68,688 | 145,720 | 17 |
+| `beats` mode, all its returns | 16 | 68,976 | | |
+| Host suite, the four returns it prints | 4 | 71,384 | 151,168 | 17 |
+| `sweep 480` mode | 1,920 | 71,720 | 155,376 | 19 |
+| The review's own sweep, not reproduced here | | 72,796 | | |
+
+The suite's limits for Comet are 72,000 px drawn, 156,000 px sent and 20 transfers. It checks them on 16 returns a face, so they catch a regression there and are no proven bound: the review found a starting point 796 px above the first. Classic and Sol never drew more than 28,320 px in the sweep.
 
 **Modelled cycles** (`firmware/test/host/cost/run.sh`, mixing on one core, PSRAM time not included):
 
@@ -2729,21 +2741,26 @@ Classic's glint and eyes are painted straight into the page and are not in "draw
 | 220 to 235 px, half equal | 8.03 ms, 16 | 5.62 ms, 10 |
 | Sol's step while it arrives | 0.38 ms | 0.07 ms |
 
-**Estimated intervals.** A one-off variant of the host test, not in the repo, ran 24 returns on a clock that charges each frame its counted pixels and transfers at the knob's measured rates. With the old code and rates it gives 19.5 / 27.7 ms (mean / p95) for Sol and 17.9 / 24.3 for the waiting Comet, close to the knob, but 17.3 / 20.2 for Classic, whose p95 it misses by 4 ms. With this code and reduced rates, which are assumptions, it gives:
+**No estimate of the new intervals.** Earlier versions of this section gave some for Sol and Comet. They came from a host test variant that is not in the repo and from assumed rates, and it missed Classic's measured p95 by 4 ms, so they are withdrawn. Only the knob can tell.
 
-| Return to | Mean / p95 / max ms before | Now |
-| --- | ---: | ---: |
-| Sol, working | 19.5 / 27.7 / 32.7 | 16.4 / 17.7 / 19.6 |
-| Comet, waiting | 17.9 / 24.3 / 24.7 | 16.5 / 18.2 / 19.0 |
-| Comet, working | 23.1 / 34.5 / 38.9 | 19.8 / 25.7 / 27.8 |
-
-Do not quote these as results. They say what to look for. **A working Comet is not expected to hold 60 Hz**: from about 230 ms on it redraws 48,000 to 59,000 px a frame beside the widest ring. If the knob confirms that, the next step is painting the comet straight into the new page as Classic paints its eyes, which saves LVGL's cost per area.
+What the counts do show: from the frame that reaches the orbit, about 230 ms into the reveal, a working Comet redraws 41,600 to 69,000 px a frame (16 `beats` returns) beside the widest ring. In the same frames Sol redraws 7,800 to 25,000 px and Classic nothing through LVGL. So **expect a working Comet to miss 60 Hz there**; that is a judgement, not a measurement. If the knob confirms it, the next step is painting the comet straight into the new page as Classic paints its eyes, which saves LVGL's cost per area.
 
 **Not changed:** the wait before the first frame, about 80 ms on a return and 145 to 160 ms to Weather, most of it keeping the old page and baking artwork. A drift step outside a reveal still redraws the whole page, one long frame every 120 s.
 
-**Memory** against 7c49a64: image 2,732,336 to 2,734,368 B, static internal RAM +304 B, static PSRAM +3,944 B, and about 9.7 KB more PSRAM heap (the timing reply, now 16 KB, and the drawing task's 4 KB stack). A cover change keeps about 87 KB to spare under Sol by the arithmetic above. The timing table now has 24 frames of `prep`, `draw` and `frame`, because the slowest ones came after the twelfth.
+**Memory** against 7c49a64: image 2,732,336 to 2,734,368 B, static internal RAM +304 B, static PSRAM +3,944 B, and 9,728 B more PSRAM heap (the timing reply, 8 to 16 KB, and the drawing task's stack, 2,560 to 4,096 B). A cover change keeps about 87 KB to spare under Sol by the arithmetic above. The timing table now has 24 frames of `prep`, `draw` and `frame`, because the slowest ones came after the twelfth.
 
-**Checks.** `test_bot_face.c` counts every frame of 16 returns a face at the four rates against limits, with the working orbit, and lets a drift step fall due in a reveal. `BOT_FACE_BEATS=1` with its `beats` mode prints each frame. `test_iris.c` checks the cuts and what is left to send, `test_iris_view.c` sends through a wire that reads each buffer late, as DMA does. With the hidden parts redrawn, the drift let through, the ring sent twice, or the wait for a transfer left out, the tests fail. The thread sanitizer finds nothing on either path.
+**Checks.** `test_bot_face.c` counts every frame of 16 returns a face at the four rates against limits, with the working orbit, and lets a drift step fall due in a reveal. `BOT_FACE_BEATS=1` with its `beats` mode prints each frame. `test_iris.c` checks the cuts and what is left to send, `test_iris_view.c` sends through a wire that reads each buffer late, as DMA does. With the hidden parts redrawn, the drift let through, the ring sent twice, or the wait for a transfer left out, the tests fail.
+
+**Thread sanitizer.** `firmware/test/host/tsan.sh` builds LVGL, `test_iris_view.c` and `test_bot_face.c` with it and runs the first whole and the second in `beats` mode (clang on macOS; not part of the suite or CI).
+
+- Nothing in `two_core.c`, the mixer or the renderers.
+- `test_iris_view.c` alone gives about 300 reports (`TSAN_RAW=1`), all on one `int`: LVGL's `disp->flushing`. LVGL and `iris_fx.c` set it and poll it, and the test's wire thread clears it through `lv_display_flush_ready`, as the panel driver does on the knob. LVGL declares it `volatile`, which the sanitizer does not take for synchronisation. `test_bot_face.c` has no wire thread, so it cannot show this.
+- `tsan.supp` leaves out only reports with `lv_display_flush_ready` in a stack. That function writes nothing else, so a race on a draw buffer is still reported: with the wait in `wait_sent` removed, the sanitizer reports the buffer handed over in `flush_cb` and the pixel checks fail.
+- It runs host threads. It says nothing about caches, PSRAM or the DMA on the knob.
+
+**Stack.** `stack_walk.py build/cinder.elf two_core` on this build: 2,064 B of 4,096, through `draw_rows` and Sol's renderer, margin 2,032. It covers both jobs, `draw_rows` and `mix_rows`. The knob's stack report does not list this task.
+
+Two tasks have no result on this build. `lvgl` did not finish within several minutes. `main` stops at its own rule-out check since 7fa9b12: the shared event table now leads from `lv_obj_create` to `face_event`, which waits for draw tasks. Boot sends no draw event, so this comes from the table, not from the firmware, but until the config can say so `main` has no estimate and a run over all tasks ends there. The same walk at `74db333` gave 5,904 B of 7,232.
 
 #### Knob retest, once approved
 
@@ -2752,12 +2769,24 @@ Do not quote these as results. They say what to look for. **A working Comet is n
 3. On the bot page with Classic, take `python3 firmware/tools/snapshot.py --port "$port" --out classic.png`. It should show the working face.
 4. Run the page loop from [Display regression checks](workflow.md#display-regression-checks) and keep its log.
 5. Run `python3 firmware/tools/input.py --port "$port" swipe_left` for Sol and repeat steps 3 and 4, then again for Comet. Comet's snapshot must show the comet on its orbit. Without it the run measures the waiting face again.
-6. For each log run `python3 firmware/tools/reveal_stats.py --frames LOG`. Weather and bot returns alternate in the log: a block with `wx_hide` is a return. Compare with the first table. Look at frames 11 to 17, `iris_new_px` (no 219,000), `next_gap` and `after_gap`.
+6. For each log run `python3 firmware/tools/reveal_stats.py --frames LOG`. Weather and bot returns alternate in the log: a block with `wx_hide` is a return. Compare with the first table. Look at frames 11 to 17, `iris_new_px` (no 219,000), `next_gap` and `after_gap`. Compare `gap_NN` and `draw_NN` with the old logs, not `iris_mix`: it now times only core 0's share of a stripe, because core 1 may have begun it during the transfer before.
 7. For each face, reset the timings, wait 30 s without touching the knob and read the screen refreshes from the stats log. They should be at least 59.9 (Classic), 58.8 (Sol) and 53.9 Hz (Comet).
 8. Leave each face on the bot page for three minutes, changing pages every few seconds, so that a drift step falls due near a reveal. No return may take over 40 ms for a frame.
 9. Repeat the cover changes of [step 7 below](#knob-check-once-approved) on Sol and Comet and read the stack headroom of the LVGL task.
 10. Watch the glass during returns for tearing at the ring and the comet.
-11. Swipe back to the face from step 1, wait 3 s and confirm a live checkin.
+11. Do the pending checks below.
+12. Swipe back to the face from step 1, wait 3 s and confirm a live checkin.
+
+**Pending on the knob.** The review of the transition work asked for these. None has been measured.
+
+| Check | How | What to look for |
+| --- | --- | --- |
+| Core 1 in steady use, with Wi-Fi busy | For Sol and Comet working: connected to Ember, no page changes, `timing.py --reset`, wait 60 s, `timing.py`. Once at rest, once with a cover fetched in the window. Read `cpu_pct` (core 0, core 1) from Ember's full diagnostics | Core 1's load against Classic's. Average and worst `face_draw`: Wi-Fi outranks the drawing task there, and core 0 waits for its rows. A worst value far above the average means that wait shows |
+| Classic's preparation | The page loop on Classic, `reveal_stats.py --frames` | `prep_NN` against the logs of 7c49a64, frame by frame |
+| Memory over two cover swaps | Step 9, two track changes in a row on each face | `psram_free`, `psram_largest` and `psram_min` before, between and after. A free block of 434,312 B must remain. The run at 7c49a64 had 259,484 B (Comet) and 214,780 B (Sol) as its low; this build uses 13,672 B more |
+| Returns to an active Comet | Step 5 with the orbit in the snapshot | `gap_NN` and `draw_NN` from frame 14 on, both against 16.67 and 20 ms |
+| Sol's corona catching up | Watch the corona in the first second after a return, working and waiting, and film it if in doubt | The corona rests until the iris reaches it, so its first steps are larger. The review simulated the largest step: working 10.4 to 12.3 px, waiting 12.8 to 16.1 px. Does it read as a jump? |
+| The drift after a reveal | Step 8, watching the second after a return | One whole-page redraw right after the reveal instead of in it: `next_gap` and `after_gap`, and whether the 2 px shift is visible there |
 
 ### Knob check, once approved
 
