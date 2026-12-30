@@ -2788,48 +2788,76 @@ Moods, texts, colours, timing, the curve, the lids and the orbit are as before. 
 - Eyes were painted over the side of the error triangle.
 - With the burn-in shift the ring could be painted over the page dots.
 
+**Two more, found by the review of a72aa64** with its own random returns, both older than this branch's mood change work:
+
+- **The eyes cut into the ring or the tool icon.** Painting the eyes first blacks out their old box, but only the new box was checked against the ring and the label. After Idle to Working or Done the old box could reach the ring: 1 to 32 px nicks in the review's returns, 725 px in the new test, where nothing hides a leftover. The old rule also let low eyes over the icon. Now both boxes must be clear of the badge, the ring, the label's letters and the icon, all measured where the burn-in drift has moved them. If one is not, LVGL draws the eyes.
+- **Strips of the old eyes stayed after a drift step.** The box to black out was remembered as panel coordinates from the last painting. When the page drifted and was left before the eyes were redrawn at the new place, the next return blacked out the wrong box. The box is now read from the eyes' LVGL objects, which drift with the page. `s_eye_at`, the remembered copy, is gone. One 2 px step is enough to show it: 31 of 96 returns after one had a wrong frame, most by a few pixels, and some still had a strip half a second later.
+
 **Modelled**, 120 returns a scene, `SCENES=120 firmware/test/host/paced.sh`. The mood changes 0 to 300 ms into the return, the outline is ready 200 to 480 ms after that. Painting at 0.15 and 0.31 ms per 1,000 px, as [above](#comet-on-the-ring):
 
-| Face, scene | Worst ms, f8be30f | Now | Returns over 40 ms, f8be30f | Now |
-| --- | ---: | ---: | ---: | ---: |
-| Classic, constant Working | 19.5 / 20.3 | 19.7 / 20.3 | 0 / 0 | 0 / 0 |
-| Classic, Waiting to Working, new label | 98.3 / 98.6 | 43.8 / 46.8 | 70 / 70 | 17 / 33 |
-| Classic, Working to Waiting | 94.8 / 94.0 | 39.4 / 43.7 | 70 / 70 | 0 / 13 |
-| Classic, Working to Error | 95.1 / 96.5 | 80.5 / 80.3 | 70 / 71 | 56 / 56 |
-| Sol, constant Working | 25.4 | 25.4 | 0 | 0 |
-| Sol, Waiting to Working, new label | 44.5 | 31.8 | 6 | 0 |
-| Sol, Working to Waiting | 48.6 | 31.2 | 6 | 0 |
-| Sol, Working to Error | 47.1 | 31.4 | 3 | 0 |
-| Comet, constant Working | 27.7 / 33.8 | 27.7 / 33.8 | 0 / 0 | 0 / 0 |
-| Comet, Waiting to Working, new label | 47.8 / 50.7 | 27.7 / 31.7 | 17 / 48 | 0 / 0 |
-| Comet, Working to Waiting | 51.6 / 56.3 | 31.8 / 36.2 | 2 / 36 | 0 / 0 |
-| Comet, Working to Error | 51.8 / 57.3 | 35.4 / 39.5 | 3 / 34 | 0 / 0 |
+| Face, scene | Worst ms, f8be30f | Now | p95 ms, f8be30f | Now | Returns over 40 ms, f8be30f | Now |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Classic, constant Working | 19.5 / 20.3 | 19.7 / 20.3 | 18.3 / 19.3 | 18.5 / 19.3 | 0 / 0 | 0 / 0 |
+| Classic, Waiting to Working, same label | 98.1 / 98.8 | 43.2 / 47.6 | 21.3 / 21.6 | **32.4 / 32.4** | 56 / 56 | 15 / 38 |
+| Classic, Waiting to Working, new label | 98.3 / 98.6 | 42.6 / 48.2 | 28.4 / 28.0 | **32.4 / 32.4** | 70 / 70 | 16 / 36 |
+| Classic, Working to Waiting, new label | 94.8 / 94.0 | 37.8 / 41.4 | 26.7 / 26.6 | **32.4 / 32.4** | 70 / 70 | 0 / 14 |
+| Classic, Working to Error, new label | 95.1 / 96.5 | 81.9 / 79.9 | 22.0 / 22.4 | **32.4 / 32.4** | 70 / 71 | 56 / 56 |
+| Sol, constant Working | 25.4 | 25.4 | 21.8 | 21.8 | 0 | 0 |
+| Sol, Waiting to Working, same label | 40.6 | 32.1 | 26.9 | 23.7 | 3 | 0 |
+| Sol, Waiting to Working, new label | 44.5 | 31.8 | 28.7 | 23.7 | 6 | 0 |
+| Sol, Working to Waiting, new label | 48.6 | 31.2 | 28.5 | 23.9 | 6 | 0 |
+| Sol, Working to Error, new label | 47.1 | 31.4 | 28.2 | 23.7 | 3 | 0 |
+| Comet, constant Working | 27.7 / 33.8 | 27.7 / 33.8 | 25.7 / 31.5 | 25.7 / 31.5 | 0 / 0 | 0 / 0 |
+| Comet, Waiting to Working, same label | 40.7 / 46.7 | 27.7 / 31.7 | 29.2 / 31.5 | 24.5 / 30.0 | 15 / 49 | 0 / 0 |
+| Comet, Waiting to Working, new label | 47.8 / 50.7 | 27.7 / 31.7 | 30.1 / 31.8 | 24.5 / 30.2 | 17 / 48 | 0 / 0 |
+| Comet, Working to Waiting, new label | 51.6 / 56.3 | 31.8 / 36.2 | 31.9 / 34.2 | 25.0 / 30.2 | 2 / 36 | 0 / 0 |
+| Comet, Working to Error, new label | 51.8 / 57.3 | 35.4 / 39.5 | 31.8 / 32.8 | 24.9 / 31.0 | 3 / 34 | 0 / 0 |
+
+**The trade on Classic: a better worst frame for a worse p95.** Drawing the letters early makes a second slow frame of 32.4 ms, so p95 rises from 21 to 32 ms when only the mood changes and from 28 to 32 with a new label. The worst frame falls from 98 to 43 to 48 ms, and the mean by 0.5 to 1 (18.2 to 17.8 and 18.6 to 17.7). Neither frame makes 60 fps. Sol and Comet gain on both counts.
+
+**With a tool icon in the label** (`SCENES_ICON=1`), as for Claude Code, Codex and T3, Classic is a little slower in the changed returns: the label is taller. Sol and Comet do not change.
+
+| Classic, tool icon | Worst ms, f8be30f | Now | p95 ms, f8be30f | Now | Returns over 40 ms, f8be30f | Now |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Waiting to Working, same label | 98.1 / 98.5 | 44.8 / 48.9 | 21.3 / 22.0 | 32.4 / 32.4 | 56 / 56 | 25 / 45 |
+| Waiting to Working, new label | 98.2 / 99.0 | 45.4 / 50.3 | 28.4 / 28.3 | 32.4 / 32.4 | 78 / 78 | 23 / 48 |
+| Working to Waiting, new label | 94.8 / 95.4 | 40.7 / 44.7 | 26.5 / 26.7 | 32.4 / 32.4 | 78 / 79 | 3 / 23 |
+| Working to Error, new label | 95.8 / 95.9 | 81.9 / 81.0 | 22.2 / 22.3 | 32.4 / 32.4 | 78 / 77 | 55 / 56 |
+
+The two eye fixes cost nothing the model can tell. Against a72aa64 Classic's worst frames move by up to 2.3 ms either way and its late returns by up to 4 of 120, because a frame of another length starts the next one elsewhere. Constant Working is the same within 0.2 ms, and every Sol and Comet figure is identical.
 
 **How far to trust it.** Its limits are those of [the model above](#comet-on-the-ring), and more:
 
-- The pixel counts are exact. The times are estimates that read low in slow frames, by 2 to 3 ms for Comet, so Comet's 39.5 ms leaves no real margin.
+- The pixel counts are exact, and a run repeats exactly. The times are estimates that read low in slow frames, by 2 to 3 ms for Comet, so Comet's 39.5 ms leaves no real margin.
 - `host_label` is priced at what the knob measured (16.3 ms hidden, 21.8 on Classic). That a quarter of it stays with the swap is an assumption. On the host the copy is far less, but there it does not wait for PSRAM.
 - Classic paints its ring on one core. The two painting rates were chosen for two.
+- The scenes redraw Classic's eyes on every frame. The knob does so only when the pose changes.
 - The scenes put the change inside the reveal far more often than the knob run did, so the counts compare versions and do not predict a rate.
 
 **Still over 40 ms in the model, on Classic only:**
 
 - **To or from the error triangle** in a reveal: its corners cross the whole face, so it is still one 165,000 px redraw.
-- **Waiting to Working** when the ring, the fading badge and the label's copy meet in the last frames, 44 to 47 ms.
+- **Waiting to Working** when the ring, the fading badge and the label's copy meet in the last frames: 43 to 48 ms, with the same label or a new one, and up to 50 with a tool icon.
+- **Working to Waiting** at the high painting cost, 41 ms, or 41 to 45 with a tool icon.
 - **A hop during a return** moves the whole outline, as before.
 - **Right after a reveal**, where the demo's swap mostly lands on the knob, the outline is still one long frame. The label no longer adds all of its time to it, but `check_display.py` will go on failing for demo scenes that change the mood. Run it with a constant mood.
 
 **Not changed, not measured:** core 1 still rasterises Classic's outline after a mood change while Sol or Comet shows, 215 to 485 ms at low priority. Whether its PSRAM traffic slows a reveal is unknown.
 
-**Checks.** `test_bot_face.c`: `test_swaps` changes Classic's mood, label and badge at many points of 144 returns, at four frame rates and four burn-in shifts, and compares 1,836 frames with a full redraw, none differs. `test_scenes` holds the drawn pixels, the modelled worst frame and hidden labels on every face, `test_late_label` the label after a swipe back. Ten of twelve parts of the change make a test fail when taken out. The other two, redrawing the label and the eyes under a painted ring, are precautions that no test reaches. The thread sanitizer now runs the swaps too.
+**Checks.** `test_bot_face.c`: `test_swaps` changes Classic's mood, label and badge at many points of 144 returns, at four frame rates and four burn-in shifts, and compares 1,836 frames with a full redraw, none differs. That holds for its own returns, which have no tool icon and redraw the eyes on every frame, so it missed the two faults above. `test_eyes_clear` and `test_drift_step` cover them. `test_scenes` holds the drawn pixels, the modelled worst frame and hidden labels on every face, `test_late_label` the label after a swipe back. Ten of twelve parts of the change make a test fail when taken out. The other two, redrawing the label and the eyes under a painted ring, are precautions that no test reaches. The thread sanitizer now runs the swaps too.
+
+- **The comparison no longer hides leftovers.** It used to redraw the page through the iris, which repaired what an earlier frame had left. The reference is now drawn on a layer of its own, and the page, the panel and the iris keep their state. It gives the same pixels: all earlier comparisons still pass, 1,836 here and 2,637 each for Sol and Comet.
+- `test_eyes_clear`: 240 returns, 4,480 frames, with tool icons, long labels, five drift positions and looks to the side. Two in three redraw the eyes as `page_bot_frame` does, only when the pose changes. On a72aa64 it fails on 22 returns. It also fails when the old box, the ring or the icon is left out of the check. Three parts are precautions that change which eyes are painted but no pixel here: the limit at the letters, and measuring the ring's and the letters' limits from the drifted centre.
+- `test_drift_step`: 96 returns, 1,792 frames. The 120 s timer steps the page by itself, the page is left on the next frame, and nothing redraws it before the check half a second after the return. In more than 40 of them the eyes are older than the step. On a72aa64 31 returns fail.
 
 ```sh
 SCENES=120 firmware/test/host/paced.sh                                  # this checkout, about 20 s
 mkdir /tmp/old && git archive f8be30f firmware | tar x -C /tmp/old
 SCENES=120 firmware/test/host/paced.sh /tmp/old/firmware                # before
+SCENES_ICON=1 SCENES=120 firmware/test/host/paced.sh                    # labels with a tool icon
 ```
 
-**Memory.** Image 2,735,440 to 2,737,296 B, static internal RAM +56 B, static PSRAM +72 B. No new allocation, task or timer.
+**Memory.** Image 2,735,440 to 2,737,296 B, static internal RAM +56 B, static PSRAM +72 B. No new allocation, task or timer. The two eye fixes add 144 B to the image (2,737,440) and drop a 32 B array.
 
 **Repeating it on the knob**, once approved. Run both loops for each face: the difference between them is the cost of the mood change.
 
@@ -2839,7 +2867,7 @@ SCENES=120 firmware/test/host/paced.sh /tmp/old/firmware                # before
 4. Run `reveal_stats.py --frames` on each log. On Sol and Comet `host_label` must have no samples in either loop. On Classic `label_ahead` should come in an earlier frame than the swap.
 5. For each return over 40 ms note `iris_new_px`, `mid_calc`, `host_label` and `label_ahead`. 164,000 px on Classic means a hop, the triangle or a swap the painter refused.
 6. Repeat step 3 on Classic with `bot.error` to size the triangle, which is expected to miss 40 ms.
-7. Watch Classic's ring, badge and label while they change in a reveal: no gap in the ring, no strip missing from happy eyes.
+7. Watch Classic's ring, badge, label and tool icon while they change in a reveal: no gap in the ring, no hole in the icon, no strip missing from happy eyes and none left beside the eyes.
 
 #### The knob run at 365c7cf
 
