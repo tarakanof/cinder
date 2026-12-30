@@ -6,13 +6,16 @@
 
 #include "ember_client.h"
 #include "config_store.h"
+#include "bot_style.h"
 #include "esp_log.h"
 #include "esp_random.h"
 #include "esp_timer.h"
 #include "music_moment.h"
 #include "nowplaying_client.h"
+#include "np_cover.h"
 #include "pomo_client.h"
 #include "rom/tjpgd.h"
+#include "wx_moment.h"
 
 static int failures;
 #define CHECK(cond, ...) do { if (!(cond)) { failures++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
@@ -23,6 +26,7 @@ static int64_t s_us = 1000000;
 static answer_t s_cover = ANS_GOOD, s_artist = ANS_GOOD;
 static int s_cover_gets, s_artist_gets, s_jpg_allocs, s_jpg_live;
 static bool s_jpg_fail;
+static long s_room = -1;
 static char s_bad_art[NP_ARTV_MAX + 1];
 static UINT s_px;
 static JRESULT s_jd;
@@ -31,6 +35,8 @@ int64_t esp_timer_get_time(void) { return s_us; }
 void timing_add(int span, int64_t us) { (void)span; (void)us; }
 int host_heap_fail(size_t n)
 {
+    if (s_room >= 0 && (long)n > s_room) return 1;
+    if (s_room >= 0) s_room -= (long)n;
     if (n != NP_JPEG_MAX) return 0;
     s_jpg_allocs++;
     if (!s_jpg_fail) s_jpg_live++;
@@ -567,6 +573,32 @@ static void test_demo_music_moment(void)
     np_client_feed(&none, false);
 }
 
+static void test_cover_change_memory(void)
+{
+    static const struct { const char *face; long held; bool fits; } FACES[] = {
+        {"Classic", 0, true}, {"Sol or Comet at the limit", BOT_STYLE_HEAP_MAX, true}, {"a face with a 454 KB cache", 461756, false}};
+    const long shown = NP_COVER_PX * NP_COVER_PX * 2L + 2 * 3L * NP_AVATAR_PX * NP_AVATAR_PX, moments = WXM_ARENA + 5120;
+    s_cover = ANS_GOOD;
+    for (int i = 0; i < 3; i++) {
+        np_art_set_t old, set;
+        np_info_t a = block(i ? i > 1 ? "mem2-r1" : "mem1-r1" : "mem0-r1"), b = block(i ? i > 1 ? "mem2-r2" : "mem1-r2" : "mem0-r2");
+        np_client_feed(&a, false);
+        service_at(60000);
+        CHECK(take(&old) && old.cover, "%s: the first cover", FACES[i].face);
+        np_client_feed(&b, false);
+        for (int n = 0; n < (FACES[i].fits ? 1 : 6); n++) {
+            s_room = 1273 * 1024L - FACES[i].held - shown - moments;
+            service_at(60000);
+            bool got = take(&set);
+            CHECK(got == FACES[i].fits && (!got || (set.cover && set.avatar)), "%s: try %d of the next cover, %ld B left", FACES[i].face, n, s_room);
+            if (n == 0) printf("cover change beside %s: %s, %ld B left\n", FACES[i].face, got ? "ok" : "no memory", s_room);
+            np_art_set_free(&set);
+        }
+        s_room = -1;
+        np_art_set_free(&old);
+    }
+}
+
 int main(void)
 {
     np_client_init();
@@ -579,6 +611,7 @@ int main(void)
     test_no_buffer_when_nothing_to_fetch();
     test_demo_block();
     test_demo_music_moment();
+    test_cover_change_memory();
     if (failures) {
         printf("np_client: %d failure(s)\n", failures);
         return 1;

@@ -78,7 +78,7 @@ typedef struct {
     comet_rect_t at;
 } comet_dst_t;
 
-/* Bytes of the optional cache, 4-byte aligned: the sky as pixels and the orbit's ring. PSRAM will do. */
+/* Bytes of the optional cache, 4-byte aligned: the sky's dithered colours by radius and the orbit's ring. PSRAM will do. */
 size_t comet_cache_bytes(void);
 /* False when c is NULL (a failed caller allocation); every other call then does nothing. cache may be NULL or too small:
    every pixel is the same without it, only slower. It must outlive c. */

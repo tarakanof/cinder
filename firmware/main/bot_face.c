@@ -135,7 +135,11 @@ static bool attach(bot_style_t style, double t)
     if (!F.state) return false;
     size_t bytes = style == BOT_STYLE_SOL ? bot_sol_cache_bytes() : comet_cache_bytes();
     F.cache = heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM);
-    if (!F.cache) bytes = 0;
+    if (!F.cache) {
+        ESP_LOGW(TAG, "%s draws slower without its cache: no block of %u B, PSRAM %u B free, largest %u B", bot_style_name(style), (unsigned)bytes,
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
+        bytes = 0;
+    }
     if (style == BOT_STYLE_SOL) bot_sol_init(sol(), F.cache, bytes);
     else comet_init(comet(), F.cache, bytes, t);
     F.root = layer(F.page);

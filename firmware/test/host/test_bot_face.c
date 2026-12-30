@@ -1,5 +1,6 @@
 #include <math.h>
 #include <pthread.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -40,7 +41,16 @@ static pthread_mutex_t s_heap = PTHREAD_MUTEX_INITIALIZER;
 static pages_nav_t s_nav = {.order = {0, 1}, .n = 2};
 static double s_t = 100, s_turn;
 
-void esp_log_host(esp_log_level_t level, const char *tag, const char *fmt, ...) { (void)level, (void)tag, (void)fmt; }
+static char s_warned[200];
+
+void esp_log_host(esp_log_level_t level, const char *tag, const char *fmt, ...)
+{
+    if (level != ESP_LOG_WARN || strcmp(tag, "face")) return;
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(s_warned, sizeof s_warned, fmt, ap);
+    va_end(ap);
+}
 void timing_add(int span, int64_t us)
 {
     (void)us;
@@ -48,7 +58,13 @@ void timing_add(int span, int64_t us)
 }
 void config_store_want_bot_style(int style) { s_wants++, s_want = style; }
 
-int host_heap_fail(size_t n) { return s_fail_from >= 0 && (int)n >= s_fail_from; }
+static size_t s_asked;
+
+int host_heap_fail(size_t n)
+{
+    s_asked += n;
+    return s_fail_from >= 0 && (int)n >= s_fail_from;
+}
 static void count(int d)
 {
     pthread_mutex_lock(&s_heap);
@@ -770,6 +786,23 @@ static void test_leaks(void)
     for (lv_timer_t *t = lv_timer_get_next(NULL); t; t = lv_timer_get_next(t)) after++;
     CHECK(s_live == live && (int)lv_obj_get_child_count(s_page) == kids, "Classic holds nothing of the others");
     CHECK(after == timers, "no timer added (%d, %d)", timers, after);
+    static const struct { bot_style_t style; size_t state; } HELD[] = {{BOT_STYLE_SOL, sizeof(bot_sol_t)}, {BOT_STYLE_COMET, sizeof(comet_t)}};
+    for (int i = 0; i < 2; i++) {
+        size_t want = HELD[i].state + (i ? comet_cache_bytes() : bot_sol_cache_bytes());
+        s_asked = 0;
+        s_warned[0] = 0;
+        bot_face_swipe(1, s_t);
+        CHECK(bot_face_style() == HELD[i].style && s_asked == want, "%s asks for %zu B, not %zu", bot_style_name(HELD[i].style), s_asked, want);
+        CHECK(s_asked <= BOT_STYLE_HEAP_MAX, "%s holds %zu B on every page, over %d", bot_style_name(HELD[i].style), s_asked, BOT_STYLE_HEAP_MAX);
+        CHECK(!s_warned[0], "a warning with memory: %s", s_warned);
+        show_page(1);
+        step(s_t += 0.1);
+        CHECK(s_live == live + 2, "%s allocates nothing more off the page", bot_style_name(HELD[i].style));
+        show_page(0);
+        step(s_t += 0.1);
+    }
+    to_style(BOT_STYLE_CLASSIC);
+    step(s_t += 5);
     s_fail_from = 0;
     bot_face_swipe(1, s_t);
     CHECK(!bot_face_styled() && s_live == live, "no memory leaves Classic on");
@@ -777,9 +810,14 @@ static void test_leaks(void)
     s_fail_from = 20000;
     bot_face_swipe(1, s_t);
     CHECK(bot_face_style() == BOT_STYLE_SOL, "Sol runs without its cache");
+    char size[32];
+    snprintf(size, sizeof size, "no block of %zu B", bot_sol_cache_bytes());
+    CHECK(strstr(s_warned, "Sol") && strstr(s_warned, size), "Sol's missing cache in the log: %s", s_warned);
     run_for(0.3, "Sol without the cache");
     bot_face_swipe(1, s_t);
     CHECK(bot_face_style() == BOT_STYLE_COMET && s_live == live + 1, "Comet runs without its cache");
+    snprintf(size, sizeof size, "no block of %zu B", comet_cache_bytes());
+    CHECK(strstr(s_warned, "Comet") && strstr(s_warned, size), "Comet's missing cache in the log: %s", s_warned);
     run_for(0.3, "Comet without the cache");
     s_fail_from = -1;
     to_style(BOT_STYLE_CLASSIC);

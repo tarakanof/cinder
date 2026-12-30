@@ -6,7 +6,8 @@
 
 #define INK(rgb) ((ink_t){(uint16_t)((((rgb) >> 16) & 0xFF) * 7936 / 255), (uint16_t)((((rgb) >> 8) & 0xFF) * 16128 / 255), \
                           (uint16_t)(((rgb) & 0xFF) * 7936 / 255)})
-#define SKY_BYTES (COMET_SIZE * COMET_SIZE * sizeof(uint16_t))
+#define SKY_PX (4 * 4 * COMET_SKY_N)
+#define SKY_BYTES (SKY_PX * sizeof(uint16_t))
 #define RING_IN (CM_ORBIT_R - 7.5f)
 #define RING_OUT (CM_ORBIT_R + 7.5f)
 #define TURN 65536
@@ -163,6 +164,12 @@ static void ring_table(comet_t *c)
     }
 }
 
+static inline uint16_t sky_pixel(uint32_t sky, uint32_t th)
+{
+    uint32_t k = sky + th;
+    return sky ? (uint16_t)((k >> 15 & 0xF800) | (k >> 10 & 0x07E0) | (k >> 5 & 0x1F)) : 0;
+}
+
 static void sky_rows(const comet_t *c, const view_t *v)
 {
     for (int y = v->y0; y < v->y1; y++) {
@@ -172,12 +179,7 @@ static void sky_rows(const comet_t *c, const view_t *v)
         uint16_t *d = at(v, v->x0, y);
         for (int x = v->x0; x < v->x1; x++) {
             int i = r2 >> 8;
-            if (i >= COMET_SKY_N || !c->sky[i]) {
-                *d++ = 0;
-            } else {
-                uint32_t k = c->sky[i] + th[x & 3];
-                *d++ = (uint16_t)((k >> 15 & 0xF800) | (k >> 10 & 0x07E0) | (k >> 5 & 0x1F));
-            }
+            *d++ = i < COMET_SKY_N ? sky_pixel(c->sky[i], th[x & 3]) : 0;
             r2 += 4 * dx + 4;
             dx += 2;
         }
@@ -195,6 +197,13 @@ size_t comet_cache_bytes(void)
     return SKY_BYTES + n * sizeof(comet_polar_t);
 }
 
+static void sky_colours(const comet_t *c, uint16_t *px)
+{
+    for (int y = 0; y < 4; y++)
+        for (int i = 0; i < COMET_SKY_N; i++)
+            for (int x = 0; x < 4; x++) *px++ = sky_pixel(c->sky[i], (BAYER[y][x] * 2u + 1) * 0x200401u);
+}
+
 void cm_tables(comet_t *c, void *cache, size_t bytes)
 {
     sky_table(c);
@@ -203,22 +212,56 @@ void cm_tables(comet_t *c, void *cache, size_t bytes)
     ring_table(c);
     if (!cache || bytes < SKY_BYTES + c->ring_at[CM_C] * sizeof(comet_polar_t)) return;
     uint16_t *sky = cache;
-    comet_polar_t *p = (comet_polar_t *)(sky + COMET_SIZE * COMET_SIZE);
+    comet_polar_t *p = (comet_polar_t *)(sky + SKY_PX);
     c->ring = p;
     for (int iy = 0; iy < CM_C; iy++)
         for (int i = 0, n = c->ring_at[iy + 1] - c->ring_at[iy]; i < n; i++) *p++ = ring_polar(c->ring_x[iy] + i, iy);
-    sky_rows(c, &(view_t){.px = sky, .stride = COMET_SIZE, .x1 = COMET_SIZE, .y1 = COMET_SIZE});
+    sky_colours(c, sky);
     c->sky_px = sky;
 }
 
-static void draw_sky(const comet_t *c, const view_t *v)
+/* Pixels x to end of a row inside the disc from the dither row's colours t. r2 is the squared distance in half pixels, up its next step. */
+static __attribute__((noinline)) void sky_run(uint16_t *d, const uint16_t *t, int x, int end, uint32_t r2, uint32_t up)
+{
+    for (; x < end && x & 3; x++, r2 += up, up += 8) *d++ = t[(r2 >> 8) * 4 + (x & 3)];
+    for (int n = (end - x) >> 2; n > 0; n--, x += 4, d += 4) {
+        uint32_t a = r2 >> 8, b, c, e;
+        r2 += up, up += 8;
+        b = r2 >> 8, r2 += up, up += 8;
+        c = r2 >> 8, r2 += up, up += 8;
+        e = r2 >> 8, r2 += up, up += 8;
+        a = t[a * 4], b = t[b * 4 + 1], c = t[c * 4 + 2], e = t[e * 4 + 3];
+        d[0] = (uint16_t)a, d[1] = (uint16_t)b, d[2] = (uint16_t)c, d[3] = (uint16_t)e;
+    }
+    for (; x < end; x++, r2 += up, up += 8) *d++ = t[(r2 >> 8) * 4 + (x & 3)];
+}
+
+/* Columns of row y on each side of the middle that the table's colours cover. */
+static int sky_half(int y)
+{
+    const int dy = 2 * (y - CM_C) + 1, room = COMET_SKY_N * 256 - dy * dy;
+    int k = (int)((float)room * cm_rsqrt((float)room) * 0.5f + 0.5f);
+    while ((2 * k - 1) * (2 * k - 1) >= room) k--;
+    while ((2 * k + 1) * (2 * k + 1) < room) k++;
+    return k;
+}
+
+static int within(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
+
+static __attribute__((noinline)) void draw_sky(const comet_t *c, const view_t *v)
 {
     if (!c->sky_px) {
         sky_rows(c, v);
         return;
     }
-    for (int y = v->y0; y < v->y1; y++)
-        memcpy(at(v, v->x0, y), c->sky_px + y * COMET_SIZE + v->x0, (size_t)(v->x1 - v->x0) * sizeof(uint16_t));
+    for (int y = v->y0; y < v->y1; y++) {
+        const int half = sky_half(y), a = within(CM_C - half, v->x0, v->x1), b = within(CM_C + half, v->x0, v->x1);
+        const int dy = 2 * (y - CM_C) + 1, dx = 2 * (a - CM_C) + 1;
+        uint16_t *row = at(v, v->x0, y);
+        memset(row, 0, (size_t)(a - v->x0) * sizeof *row);
+        sky_run(row + (a - v->x0), c->sky_px + (y & 3) * 4 * COMET_SKY_N, a, b, (uint32_t)(dx * dx + dy * dy), (uint32_t)(4 * dx + 4));
+        memset(row + (b - v->x0), 0, (size_t)(v->x1 - b) * sizeof *row);
+    }
 }
 
 /* cover(r - sqrt(d2)) without the root away from the edge. */
@@ -315,28 +358,36 @@ static void draw_trail(const comet_t *c, const view_t *v, int alpha)
     }
 }
 
+/* Pixels x to end of a halo row. r2 is the squared distance in 1/HALO_Q px, up its next step. */
+static __attribute__((noinline)) void halo_run(uint16_t *d, const comet_stamp_t *halo, int x, int end, uint32_t r2, uint32_t up, const uint32_t th[4])
+{
+    for (; x < end; x++, d++, r2 += up, up += 2 * HALO_Q * HALO_Q) {
+        const comet_stamp_t *k = &halo[r2 / (8 * HALO_Q * HALO_Q)];
+        lay(d, k->rb, k->g, 256u - k->a, th[x & 3]);
+    }
+}
+
 static void draw_halo(const comet_t *c, const view_t *view, float cx, float cy, int alpha)
 {
     view_t v;
     if (!meet(view, cx - CM_HALO_R, cy - CM_HALO_R, cx + CM_HALO_R, cy + CM_HALO_R, &v)) return;
-    int qx = cm_floor(cx * HALO_Q + 0.5f), qy = cm_floor(cy * HALO_Q + 0.5f);
+    const int qx = cm_floor(cx * HALO_Q + 0.5f), qy = cm_floor(cy * HALO_Q + 0.5f), lim = CM_HALO_SHOWN * 8 * HALO_Q * HALO_Q;
     for (int y = v.y0; y < v.y1; y++) {
-        uint16_t *d = at(&v, v.x0, y);
         uint32_t th[4];
+        int x = v.x0, end = v.x1, dy = (y - CM_C) * HALO_Q + HALO_Q / 2 - qy, room = lim - dy * dy;
+        int dx = (x - CM_C) * HALO_Q + HALO_Q / 2 - qx, far = dx + (end - 1 - x) * HALO_Q;
+        while (x < end && dx * dx >= room) x++, dx += HALO_Q;
+        while (x < end && far * far >= room) end--, far -= HALO_Q;
+        if (x >= end) continue;
         dither_row(th, y);
-        int dy = (y - CM_C) * HALO_Q + HALO_Q / 2 - qy, dx = (v.x0 - CM_C) * HALO_Q + HALO_Q / 2 - qx, r2 = dx * dx + dy * dy;
-        for (int x = v.x0; x < v.x1; x++, d++) {
-            int i = (int)((uint32_t)r2 / (8 * HALO_Q * HALO_Q));
-            r2 += (2 * dx + HALO_Q) * HALO_Q;
-            dx += HALO_Q;
-            if (i >= CM_HALO_SHOWN) {
-                if (dx > 0) break;
-                continue;
-            }
-            const comet_stamp_t *k = &c->halo[i];
-            if (alpha == 256) lay(d, k->rb, k->g, 256u - k->a, th[x & 3]);
-            else lay_part(d, k, (uint32_t)alpha, th[x & 3]);
+        uint16_t *d = at(&v, x, y);
+        uint32_t r2 = (uint32_t)(dx * dx + dy * dy), up = (uint32_t)((2 * dx + HALO_Q) * HALO_Q);
+        if (alpha == 256) {
+            halo_run(d, c->halo, x, end, r2, up, th);
+            continue;
         }
+        for (; x < end; x++, d++, r2 += up, up += 2 * HALO_Q * HALO_Q)
+            lay_part(d, &c->halo[r2 / (8 * HALO_Q * HALO_Q)], (uint32_t)alpha, th[x & 3]);
     }
 }
 

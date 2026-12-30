@@ -15,6 +15,8 @@ typedef enum { BOT_STYLE_CLASSIC, BOT_STYLE_SOL, BOT_STYLE_COMET, BOT_STYLES } b
 
 #define BOT_STYLE_NAME_S 1.5
 #define BOT_STYLE_SAVE_S 2.0
+/* Most bytes a face may hold, also while other pages show (docs/features.md, bot face selection). */
+#define BOT_STYLE_HEAP_MAX (104 * 1024)
 
 /* A stored value; Classic for anything unknown. */
 bot_style_t bot_style_from(int stored);
