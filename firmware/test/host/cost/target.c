@@ -1,6 +1,7 @@
 #include <errno.h>
 #include <math.h>
 
+#include "bot_raster.h"
 #include "bot_sol.h"
 #include "comet.h"
 #include "iris.h"
@@ -121,9 +122,53 @@ int iris_paint(int i, int n)
     return w * h;
 }
 
+static bot_raster_scratch_t s_scratch;
+static uint8_t s_alpha[128 * 128];
+
+/* Classic's outline, round or the error triangle: 192 points, 9 px wide, 404 x 404. */
+int raster_outline(int triangle)
+{
+    static float x[193], y[193];
+    static int segs[192];
+    for (int i = 0; i < 192; i++) {
+        float a = (float)i * 0.032724923f, u = (float)(i % 64) / 64;
+        static const float VX[] = {202, 26, 378, 202}, VY[] = {24, 340, 340, 24};
+        x[i] = triangle ? VX[i / 64] + (VX[i / 64 + 1] - VX[i / 64]) * u : 202 + 195.7f * sinf(a);
+        y[i] = triangle ? VY[i / 64] + (VY[i / 64 + 1] - VY[i / 64]) * u : 202 - 195.7f * cosf(a);
+        segs[i] = i;
+    }
+    x[192] = x[0];
+    y[192] = y[0];
+    bot_raster_stroke(&s_scratch, s_new, 0, 404, 404, 0, 0, x, y, 192, segs, 4.5f, 0x2EE85E, 1);
+    return 404 * 404;
+}
+
+/* A happy eye: an arc of 16 points. */
+int raster_eye(void)
+{
+    float x[16], y[16];
+    int segs[15];
+    for (int i = 0; i < 16; i++) {
+        float a = -1.2f + 0.16f * (float)i;
+        x[i] = 64 + 36 * sinf(a);
+        y[i] = 90 - 40 * cosf(a);
+        if (i < 15) segs[i] = i;
+    }
+    bot_raster_stroke(&s_scratch, 0, s_alpha, 128, 128, 0, 0, x, y, 15, segs, 13, 0xF4F4F2, 1);
+    return 128 * 128;
+}
+
+int raster_row(int eye, int y)
+{
+    int w = eye ? 128 : 404;
+    if (y >= w) return 0;
+    for (int i = 0; i < w; i++) s_buf[i] = eye ? s_alpha[y * w + i] << 5 : s_new[y * w + i];
+    return w;
+}
+
 int main(void)
 {
     comet_start();
     sol_start();
-    return iris_start(0) + iris_ring(0, 9) + iris_paint(0, 0) + comet_step(0, 0, 0) + comet_paint(0, 0) + sol_step(0, 0, 0) + sol_paint(0, 0) + target_px()[0];
+    return raster_outline(0) + raster_eye() + raster_row(0, 0) + iris_start(0) + iris_ring(0, 9) + iris_paint(0, 0) + comet_step(0, 0, 0) + comet_paint(0, 0) + sol_step(0, 0, 0) + sol_paint(0, 0) + target_px()[0];
 }

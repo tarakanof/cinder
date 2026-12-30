@@ -11,7 +11,7 @@ extern "C" {
 
 /* One per task that rasterises; tasks must not share one. */
 typedef struct {
-    int row_segs[BOT_RASTER_MAX_SEGS];
+    int16_t row_segs[BOT_RASTER_MAX_SEGS], left[BOT_RASTER_MAX_SEGS], right[BOT_RASTER_MAX_SEGS];
     uint8_t state[BOT_RASTER_MAX_W];
 } bot_raster_scratch_t;
 

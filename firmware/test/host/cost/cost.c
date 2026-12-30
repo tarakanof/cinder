@@ -7,6 +7,9 @@ int sol_step(int us, int mood, int text);
 int comet_paint(int i, int n);
 int sol_paint(int i, int n);
 int iris_start(int same);
+int raster_outline(int triangle);
+int raster_eye(void);
+int raster_row(int eye, int y);
 int iris_ring(int from, int to);
 int iris_paint(int i, int n);
 uint16_t *target_px(void);
@@ -109,6 +112,22 @@ static bool ring(int from, int to, int same, double most_ms, bool judge)
     return !s_wrong && (!judge || ms <= most_ms);
 }
 
+/* Core 1's outline, and an eye. */
+static bool raster(const char *name, int shape, double most_ms, bool judge)
+{
+    sum_t sum = {0};
+    s_wrong = 0;
+    if (shape < 2) call(&sum, SYM_raster_outline, shape, 0, 0), raster_outline(shape);
+    else call(&sum, SYM_raster_eye, 0, 0, 0), raster_eye();
+    for (int y = 0; compare((int)call(NULL, SYM_raster_row, shape == 2, y, 0), raster_row(shape == 2, y)) > 0; y++) {}
+    double ms = sum.cyc / 240e3;
+    printf("| %s | %.2f |\n", name, ms);
+    if (getenv("COST_FUNCTIONS")) top_functions(&sum);
+    if (s_wrong) printf("cost: FAIL %s differs from the same code run natively (%ld px)\n", name, s_wrong);
+    else if (judge && ms > most_ms) printf("cost: FAIL %s takes %.2f ms (at most %.2f)\n", name, ms, most_ms);
+    return !s_wrong && (!judge || ms <= most_ms);
+}
+
 int main(int argc, char **argv)
 {
     static const scene_t SCENES[] = {
@@ -126,6 +145,10 @@ int main(int argc, char **argv)
     static const struct { int from, to, same; double most_ms; } RINGS[] = {{146, 166, 0, 6.4}, {146, 166, 16, 4.3}, {220, 235, 0, 9.4}, {220, 235, 16, 6.4}, {265, 270, 16, 3.8}};
     printf("| Ring | px | transfers | mix ms, one core | cycles a px |\n|---|---|---|---|---|\n");
     for (size_t i = 0; i < sizeof RINGS / sizeof *RINGS; i++) ok &= ring(RINGS[i].from, RINGS[i].to, RINGS[i].same, RINGS[i].most_ms, argc < 2);
+    printf("| Rasteriser | ms |\n|---|---|\n");
+    ok &= raster("Round outline", 0, 48, argc < 2);
+    ok &= raster("Error triangle", 1, 44, argc < 2);
+    ok &= raster("Happy eye", 2, 5.2, argc < 2);
     (void)argv;
     return !ok;
 }

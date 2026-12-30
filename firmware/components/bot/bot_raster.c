@@ -4,7 +4,10 @@
 #include <stdbool.h>
 #include <string.h>
 
-static float seg_dist2(float px, float py, float ax, float ay, float bx, float by)
+static inline float least(float a, float b) { return a < b ? a : b; }
+static inline float most(float a, float b) { return a > b ? a : b; }
+
+static inline float seg_dist2(float px, float py, float ax, float ay, float bx, float by)
 {
     float vx = bx - ax, vy = by - ay, wx = px - ax, wy = py - ay;
     float l2 = vx * vx + vy * vy;
@@ -26,26 +29,26 @@ static bool capsule_span(float ax, float ay, float bx, float by, float cy, float
 {
     float l = INFINITY, h = -INFINITY;
     float dy = cy - ay;
-    if (dy * dy <= r * r) { float s = sqrtf(r * r - dy * dy); l = fminf(l, ax - s); h = fmaxf(h, ax + s); }
+    if (dy * dy <= r * r) { float s = sqrtf(r * r - dy * dy); l = least(l, ax - s); h = most(h, ax + s); }
     dy = cy - by;
-    if (dy * dy <= r * r) { float s = sqrtf(r * r - dy * dy); l = fminf(l, bx - s); h = fmaxf(h, bx + s); }
+    if (dy * dy <= r * r) { float s = sqrtf(r * r - dy * dy); l = least(l, bx - s); h = most(h, bx + s); }
     float vx = bx - ax, vy = by - ay, l2 = vx * vx + vy * vy;
     if (l2 > 1e-6f) {
         float len = sqrtf(l2), ey = cy - ay;
         float s0 = -INFINITY, s1 = INFINITY;
         if (fabsf(vx) > 1e-6f) {
             float a = -ey * vy / vx, b = (l2 - ey * vy) / vx;
-            s0 = fmaxf(s0, fminf(a, b)); s1 = fminf(s1, fmaxf(a, b));
+            s0 = most(s0, least(a, b)); s1 = least(s1, most(a, b));
         } else if (!(-ey * vy <= 0 && 0 <= l2 - ey * vy)) {
             s1 = -INFINITY;
         }
         if (fabsf(vy) > 1e-6f) {
             float a = (ey * vx - r * len) / vy, b = (ey * vx + r * len) / vy;
-            s0 = fmaxf(s0, fminf(a, b)); s1 = fminf(s1, fmaxf(a, b));
+            s0 = most(s0, least(a, b)); s1 = least(s1, most(a, b));
         } else if (!(fabsf(ey * vx) <= r * len)) {
             s1 = -INFINITY;
         }
-        if (s0 <= s1) { l = fminf(l, ax + s0); h = fmaxf(h, ax + s1); }
+        if (s0 <= s1) { l = least(l, ax + s0); h = most(h, ax + s1); }
     }
     *lo = l;
     *hi = h;
@@ -85,6 +88,18 @@ static void capsule_alpha(uint8_t *alpha, int w, int h, int ox, int oy, float ax
     }
 }
 
+static int column_from(float lo, int ox)
+{
+    int x = (int)ceilf(lo - ox - 0.5f);
+    return x < 0 ? 0 : x;
+}
+
+static int column_to(float hi, int ox, int w)
+{
+    int x = (int)floorf(hi - ox - 0.5f);
+    return x > w - 1 ? w - 1 : x;
+}
+
 void bot_raster_stroke(bot_raster_scratch_t *scratch, uint16_t *buf, uint8_t *alpha, int w, int h, int ox,
                        int oy, const float *xs, const float *ys, int nseg, const int *segs, float hw, uint32_t rgb,
                        float gain)
@@ -94,58 +109,56 @@ void bot_raster_stroke(bot_raster_scratch_t *scratch, uint16_t *buf, uint8_t *al
         capsule_alpha(alpha, w, h, ox, oy, xs[i], ys[i], xs[i + 1], ys[i + 1], hw);
         return;
     }
-    int *row_segs = scratch->row_segs;
+    int16_t *row_segs = scratch->row_segs;
     uint8_t *state = scratch->state;
     const float r_out = hw + 0.5f, r_in = hw - 0.5f, out2 = r_out * r_out;
     const uint16_t solid = rgb565_scaled(rgb, gain);
     for (int y = 0; y < h; y++) {
         float cy = oy + y + 0.5f;
-        int n = 0;
-        for (int k = 0; k < nseg; k++) {
-            int i = segs[k];
-            float y0 = fminf(ys[i], ys[i + 1]) - r_out, y1 = fmaxf(ys[i], ys[i + 1]) + r_out;
-            if (cy >= y0 && cy <= y1) row_segs[n++] = i;
-        }
+        int n = 0, from = w, to = -1;
         uint16_t *row = buf ? buf + y * w : NULL;
         uint8_t *arow = alpha ? alpha + y * w : NULL;
         memset(state, 0, (size_t)w);
-        for (int k = 0; k < n; k++) {
-            int i = row_segs[k];
+        for (int k = 0; k < nseg; k++) {
+            int i = segs[k];
+            if (cy < least(ys[i], ys[i + 1]) - r_out || cy > most(ys[i], ys[i + 1]) + r_out) continue;
             float lo, hi;
             if (!capsule_span(xs[i], ys[i], xs[i + 1], ys[i + 1], cy, r_out, &lo, &hi)) continue;
-            int x0 = (int)ceilf(lo - ox - 0.5f), x1 = (int)floorf(hi - ox - 0.5f);
-            if (x0 < 0) x0 = 0;
-            if (x1 > w - 1) x1 = w - 1;
-            for (int x = x0; x <= x1; x++) if (!state[x]) state[x] = 1;
+            int x0 = column_from(lo, ox), x1 = column_to(hi, ox, w);
+            if (x0 > x1) continue;
+            if (x0 < from) from = x0;
+            if (x1 > to) to = x1;
+            row_segs[n] = (int16_t)i;
+            scratch->left[n] = (int16_t)x0;
+            scratch->right[n++] = (int16_t)x1;
+            for (int x = x0; x <= x1; x++) state[x] |= 1;
             if (r_in > 0 && capsule_span(xs[i], ys[i], xs[i + 1], ys[i + 1], cy, r_in, &lo, &hi)) {
-                x0 = (int)ceilf(lo - ox - 0.5f); x1 = (int)floorf(hi - ox - 0.5f);
-                if (x0 < 0) x0 = 0;
-                if (x1 > w - 1) x1 = w - 1;
-                for (int x = x0; x <= x1; x++) state[x] = 2;
+                x0 = column_from(lo, ox);
+                x1 = column_to(hi, ox, w);
+                if (x0 <= x1) memset(state + x0, 3, (size_t)(x1 - x0 + 1));
             }
         }
-        for (int x = 0; x < w; x++) {
-            float cov;
-            if (state[x] == 0) {
-                cov = 0;
-            } else if (state[x] == 2) {
-                cov = 1;
-            } else {
+        if (arow) memset(arow, 0, (size_t)w);
+        if (row && arow) for (int x = 0; x < w; x++) row[x] = solid;
+        else if (row) memset(row, 0, (size_t)w * sizeof *row);
+        for (int x = from; x <= to; x++) {
+            if (!state[x]) continue;
+            float cov = 1;
+            if (state[x] == 1) {
                 float cx = ox + x + 0.5f, d2 = out2;
                 for (int k = 0; k < n; k++) {
+                    if (x < scratch->left[k] || x > scratch->right[k]) continue;
                     int i = row_segs[k];
                     float s = seg_dist2(cx, cy, xs[i], ys[i], xs[i + 1], ys[i + 1]);
                     if (s < d2) d2 = s;
                 }
-                cov = d2 >= out2 ? 0 : hw - sqrtf(d2) + 0.5f;
+                if (d2 >= out2) continue;
+                cov = hw - sqrtf(d2) + 0.5f;
+                if (cov <= 0) continue;
                 if (cov > 1) cov = 1;
             }
-            if (alpha) {
-                if (row) row[x] = solid;
-                arow[x] = cov <= 0 ? 0 : (uint8_t)(cov * 255);
-            } else {
-                row[x] = cov <= 0 ? 0 : (cov >= 1 ? solid : rgb565_scaled(rgb, cov * gain));
-            }
+            if (arow) arow[x] = (uint8_t)(cov * 255);
+            else row[x] = cov >= 1 ? solid : rgb565_scaled(rgb, cov * gain);
         }
     }
 }
