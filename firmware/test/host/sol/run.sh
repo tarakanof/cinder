@@ -19,6 +19,8 @@ join() {
 
 "$CC" $CFLAGS -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all "${SRC[@]}" "$D/test_sol.c" -lm -o "$OUT/sol_san" &
 JOBS+=($!)
+"$CC" $CFLAGS -O2 -I"$C/bot_sol" "$D/test_stroke.c" -lm -o "$OUT/sol_stroke" &
+JOBS+=($!)
 if [ -d "$LV" ]; then
     LVDEF="-DLV_CONF_SKIP -DLV_FONT_MONTSERRAT_30=1 -DLV_FONT_MONTSERRAT_48=1 -DLV_USE_STDLIB_MALLOC=LV_STDLIB_CLIB"
     LVO="${LV_OBJS:-}"
@@ -34,6 +36,8 @@ fi
 join
 "$OUT/sol"
 "$OUT/sol_san" >"$OUT/san.log" 2>&1 &
+JOBS+=($!)
+"$OUT/sol_stroke" &
 JOBS+=($!)
 if [ -d "$LV" ]; then
     "$CC" $CFLAGS -O2 $LVDEF -isystem "$LV" "${SRC[@]}" "$D/test_sol_lvgl.c" "$LVO"/*.o -lm -lpthread -o "$OUT/sol_lvgl"
