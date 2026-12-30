@@ -23,7 +23,7 @@ int main(void)
         double off = 0;
         for (int side = -1; side <= 1; side += 2) {
             const int q = (int)SOL_SHAPE_Q, mid = 64 * q, rise = side * bend * q / 2;
-            const bot_sol_shape_t p = {.kind = SOL_STROKE, .x0 = 34 * q, .x1 = 65 * q, .x2 = 94 * q, .y0 = mid + rise / 2, .y1 = mid - rise / 2,
+            const bot_sol_shape_t p = {.kind = SOL_STROKE, .x0 = 34 * q, .x1 = 64 * q, .x2 = 94 * q, .y0 = mid + rise / 2, .y1 = mid - rise / 2,
                                        .y2 = mid + rise / 2 + 3, .rx = 6 * q, .alpha = 255, .r = 255, .g = 255, .b = 255};
             view_t v = {px, N, 0, 0, N, N};
             memset(px, 0, sizeof px);
