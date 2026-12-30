@@ -44,6 +44,7 @@ comet_draw(c, &dst, &clip);
 | `shut_l`, `shut_r` | Closure per eye, 0 open, 1 shut. `l` is on the left of the screen |
 | `lids` | Arrival lids over both eyes, 0 open, 1 shut. The larger closure wins |
 | `orbit_from` | Nobody sees the orbit, which starts `COMET_ORBIT_IN` from the centre, before this time: until then the comet is drawn, and rests, where it will be |
+| `fine` | More and tighter areas, for a caller that paints them into a kept page itself: one for each 24 rows on either side of the middle, one an eye. The firmware sets it during a reveal |
 | `push` | `comet_push(seconds since the tap)`: smiling eyes for about 0.6 s, always back to 0 at 0.74 s |
 
 The firmware sets `gaze_on` for every mood but working, so idle and waiting keep the bot's own looks and peeks.
