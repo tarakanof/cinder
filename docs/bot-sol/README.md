@@ -42,6 +42,7 @@ Then call `bot_sol_draw(&sol, &target, &clip)` for every area LVGL renders. `tes
 | `turn` | Radians. The aura follows it with a 90 ms time constant, taking the shorter way round. |
 | `level` | Playback amplitude 0..1. Zero, negative and NaN mean silence. |
 | `areas` | Redraw budget per step, face included. 0 picks 2 at rest and 4 while sound, a push or a turn moves the aura. |
+| `hold_aura` | Nobody sees the aura, which starts `BOT_SOL_AURA_IN` from the centre: it stays as drawn and catches up area by area afterwards. |
 
 Out-of-range values are clamped. An unknown mood shows as idle.
 
@@ -121,4 +122,4 @@ The large ones come from strokes: they now take 1 to 10 chords by their bend, wh
 
 ### Frame rate
 
-The first version ran at 30.9 Hz on the knob while working. The current one has not run there yet: see [the measurements and the pending check](../features.md#drawing-cost-2026-12-30). If the knob misses its deadline, set `areas` to 3 while sound plays: motion stays on time and contours lag more. That is a visible change and needs approval. All motion follows elapsed time, so the speed never changes.
+The first version ran at 30.9 Hz on the knob while working, the faster renderer at 58.8 Hz. Sharing the drawing between both cores has not run there yet: see [the measurements and the pending check](../features.md#transition-stalls-2026-12-30). If the knob misses its deadline, set `areas` to 3 while sound plays: motion stays on time and contours lag more. That is a visible change and needs approval. All motion follows elapsed time, so the speed never changes.
