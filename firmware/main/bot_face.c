@@ -437,7 +437,6 @@ static bool cross(const comet_rect_t *a, const comet_rect_t *b)
     return a->x < b->x + b->w && b->x < a->x + a->w && a->y < b->y + b->h && b->y < a->y + a->h;
 }
 
-/* Each core paints its own rows, so areas that overlap are never painted by both. */
 static void paint_rows(const void *job, int from, int end)
 {
     const paint_t *p = job;
@@ -451,7 +450,6 @@ static void paint_rows(const void *job, int from, int end)
     }
 }
 
-/* The page an iris draws ahead, when nothing but the face, its text and the page dots is on it. */
 static bool paint_start(paint_t *p, bool music)
 {
     int open;

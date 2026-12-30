@@ -439,7 +439,6 @@ static void reveal(int dir, double fps, double stop, const char *what, const cha
 
 static bool within(int i, int r) { return hypot(i % W + 0.5 - 236, i / W + 0.5 - 233) < r; }
 
-/* What a running iris shows: the page drawn ahead equals a full redraw of the same moment, and the panel has it wherever the ring has passed. */
 static void ahead(const char *what)
 {
     int open, at = -1, late = -1, n = 0, m = 0;
@@ -466,7 +465,6 @@ typedef struct {
     int open, drawn, painted, sent, sends;
 } beat_t;
 
-/* One reveal, frame by frame: how far it is open, pixels LVGL draws and pixels the face paints into the new page, pixels and transfers sent. The last two follow it. */
 static int beats(int dir, double fps, beat_t b[BEATS])
 {
     double t0 = s_t += 1 / 60.0;
@@ -514,14 +512,38 @@ static void test_beats(void)
         CHECK(most_drawn <= BAND_PX, "%s at %d fps draws %d px in a frame", bot_style_name(style), fps, most_drawn);
         CHECK(most_painted <= (style == BOT_STYLE_COMET ? 40000 : 0), "%s at %d fps paints %d px in a frame", bot_style_name(style), fps, most_painted);
         CHECK(most_sent <= (style == BOT_STYLE_COMET ? 148000 : 136000) && most_sends <= (style == BOT_STYLE_COMET ? 22 : 18), "%s at %d fps sends %d px in %d transfers", bot_style_name(style), fps, most_sent, most_sends);
-        CHECK(most_wire <= (style == BOT_STYLE_COMET ? 196000 : 190000), "%s at %d fps spends as much as %d px on sending", bot_style_name(style), fps, most_wire);
+        CHECK(most_wire <= (style == BOT_STYLE_COMET ? 192000 : 190000), "%s at %d fps spends as much as %d px on sending", bot_style_name(style), fps, most_wire);
         for (int i = 0; i < 20 + 3 * k; i++) step(s_t += 1 / 60.0);
     }
 }
 
+#define WIRE_RETURNS 160
+
+static void test_wire(void)
+{
+    static const int FPS[] = {60, 50, 45, 40};
+    static beat_t b[BEATS];
+    int64_t sum = 0;
+    bot_set_mood(&s_bot, BOT_WORKING, s_t);
+    for (int i = 0; i < 120; i++) step(s_t += 1 / 60.0);
+    settle(s_t);
+    for (int j = 0; j < WIRE_RETURNS; j++) {
+        int most = 0;
+        beats(1, FPS[j % 4], b);
+        for (int i = 0; i < j * 37 % 216; i++) step(s_t += 1 / 60.0);
+        int n = beats(-1, FPS[j % 4], b);
+        for (int i = 0; i < n - 2; i++)
+            if (b[i].sent + b[i].sends * IRIS_SEND_PX > most) most = b[i].sent + b[i].sends * IRIS_SEND_PX;
+        sum += most;
+        for (int i = 0; i < 20; i++) step(s_t += 1 / 60.0);
+    }
+    int mean = (int)(sum / WIRE_RETURNS);
+    printf("sending to Comet: the worst frame of a return costs %d px on average over %d returns\n", mean, WIRE_RETURNS);
+    CHECK(mean <= 172000, "the worst frame of a return to Comet spends %d px on sending on average", mean);
+}
+
 typedef enum { CUT_NONE, CUT_PUSH, CUT_ERROR, CUT_IDLE, CUT_LOOK, CUT_SWIPE, CUT_JOIN, CUT_BACK, CUT_MOMENT, CUT_STALL, CUTS } cut_t;
 
-/* Returns to the working comet at many places of its orbit, checked in every frame, with something happening half way. */
 static void test_ahead(void)
 {
     static const char *const CUT[] = {"a return", "a push", "an error", "going idle", "a look", "a swipe", "a join label", "a reversal", "a moment", "a stall"};
@@ -586,8 +608,6 @@ static void test_ahead(void)
     printf("ahead: %d frames of a new page equal a full redraw\n", s_ahead - seen);
 }
 
-/* Milliseconds of a frame on the knob, fitted to the 210 returns measured at 365c7cf (docs/features.md, Comet on the ring). Painting straight
-   into the new page has not run there: paint_ms per 1000 px is the caller's guess. */
 static double knob_ms(double paint_ms)
 {
     double prep = 2.1 + (s_face_px ? 0.4 : 0) + (s_face_px > 20000 ? 0.6 : 0);
@@ -597,7 +617,6 @@ static double knob_ms(double paint_ms)
 
 static int by_double(const void *a, const void *b) { return *(const double *)a < *(const double *)b ? -1 : 1; }
 
-/* Returns whose next frame begins when the knob would have finished this one, not at a fixed rate. */
 static void paced(int returns, double paint_ms)
 {
     static double gap[40000];
@@ -1186,6 +1205,10 @@ int main(int argc, char **argv)
         test_plate();
         if (style == BOT_STYLE_COMET) test_arrival_gaze();
         test_text();
+        if (style == BOT_STYLE_COMET) test_wire();
+    } else if (!strcmp(what, "wire")) {
+        to_style(BOT_STYLE_COMET);
+        test_wire();
     } else {
         return 2;
     }

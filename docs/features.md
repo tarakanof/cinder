@@ -2689,8 +2689,8 @@ A frame has 16.67 ms at 60 Hz. Besides the drawing it pays about 2 ms per area a
 
 **Change.** While an iris draws the page ahead, `bot_face.c` paints Comet straight into that page, as Classic paints its eyes. LVGL draws nothing of it.
 
-- `comet_pose_t.fine` asks for tight areas: one for each 24 rows on either side of the middle, and one an eye. After a long stall, when they would be more than 20, the wide boxes come back.
-- Both cores paint, each its own rows, through `two_core.c`.
+- `comet_pose_t.fine` asks for tight areas: one for each 24 rows on either side of the middle, each side worked out on its own, and one an eye. After a long stall, when they would be more than 20, the wide boxes come back.
+- Both cores paint, each its own rows, through `two_core.c`, so areas that overlap are never painted by both.
 - LVGL still draws what lies over the face. The page dots are redrawn when the comet passes under them (`page_fx_clear`). Any other overlay, the face's name, a moment or the headphones turn painting off, and an area that meets a shown text goes through LVGL.
 - Curve, feather, lids, gaze, orbit rate, interruptions, the ring's cuts, Classic, Sol, Weather and every frame outside a reveal are as before. No animation waits or slows down.
 
@@ -2701,9 +2701,21 @@ A frame has 16.67 ms at 60 Hz. Besides the drawing it pays about 2 ms per area a
 | c7eca2f | 71,720 | 0 | 155,376 | 19 |
 | Now | 28,320 | 39,620 | 144,796 | 22 |
 
-28,320 px is the band that draws the page ahead in the first eight refreshes. After those LVGL draws only the dots. Classic's and Sol's counts are unchanged. More transfers carry fewer pixels: with a transfer counted as 2,900 px, the worst frame of the same 480 returns fell from 192,044 to 184,228. The suite's limits are now 28,320 px drawn (was 72,000), 40,000 painted, 148,000 sent (was 156,000), and 196,000 with transfers counted in. The one limit that went up is transfers, from 20 to 22.
+28,320 px is the band that draws the page ahead in the first eight refreshes. After those LVGL draws only the dots. Classic's and Sol's counts are unchanged. More transfers carry fewer pixels. The suite's limits are now 28,320 px drawn (was 72,000), 40,000 painted, 148,000 sent (was 156,000) and 22 transfers. The last is the one limit that went up, from 20, and it is the most the sweep reaches, without headroom.
 
-**Estimated times.** `firmware/test/host/paced.sh` replays returns in which the next frame starts when the knob would have finished this one. Its costs are fitted to the 53 mean frames of the measured run (1.1 ms RMS): 0.245 ms per 1,000 px LVGL draws, 0.108 per 1,000 px sent, 0.133 a transfer. Painting into PSRAM has not been measured, so it has two values: 0.15 ms per 1,000 px, what `face_draw` took in the steady run, and 0.31, from the modelled cycles with that run's surcharge and the PSRAM writes.
+**Sending as a whole**, with a transfer counted as 2,900 px (`IRIS_SEND_PX`). The worst single frame hardly tells the versions apart, so the suite holds the average: `test_wire` takes the worst frame of each of 160 returns, spread over the orbit and the four rates, and allows a mean of 172,000 px.
+
+| Comet, px with transfers | c7eca2f | Now |
+| --- | ---: | ---: |
+| Mean of the worst frames, 160 returns, in the suite | 174,956 | 169,088 |
+| The same alone (`wire` mode) | 175,163 | 169,220 |
+| Worst frame, `sweep 120` (480 returns) | 192,044 | 184,228 |
+| Worst frame, `sweep 480` (1,920 returns) | 192,684 | 190,816 |
+| Worst frame of the suite's 16 `test_beats` returns | 185,968 | 173,636 |
+
+The limit leaves 2,900 px of headroom, and c7eca2f is about 3,000 over it. Turning only `fine` off in today's code gives c7eca2f's two means and fails too. The counts repeat exactly from run to run. A limit of 188,000 on the worst frame would not do: c7eca2f's 16 returns pass it, and 4 of today's 1,920 do not. That limit stays as a ceiling, 192,000 instead of 196,000.
+
+**Estimated times.** `firmware/test/host/paced.sh` replays returns in which the next frame starts when the knob would have finished this one. Its costs were fitted to 53 mean frames of the measured run: 0.245 ms per 1,000 px LVGL draws, 0.108 per 1,000 px sent, 0.133 a transfer. Painting into PSRAM has not been measured, so it has two values: 0.15 ms per 1,000 px, what `face_draw` took in the steady run, and 0.31, from the modelled cycles with that run's surcharge and the PSRAM writes.
 
 | 360 returns | Mean / p95 / max ms | Over 60 Hz | Over 50 | Over 45 | Over 40 | Over 40 ms |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -2717,6 +2729,16 @@ A frame has 16.67 ms at 60 Hz. Besides the drawing it pays about 2 ms per area a
 - **60 Hz is not reached** in the frames with the widest ring. Sending it takes 13 to 16 ms on every face, and Classic measured 23.9 ms in its worst frame.
 - Between 19 and 21 ms on average, the share over 60 Hz does not fall: the frames get shorter, but the ones past the budget stay past it.
 - The estimate leaves out jitter, Wi-Fi and what the panel shows. It undershot Comet's measured p95 by 1.9 ms and its worst gap by 1.7 to 3.1.
+
+**How far to trust the model.** `paced.sh` repeats the table above exactly. It does not repeat the fit behind it:
+
+- **No script of the fit was kept.** The 1.1 ms RMS first given here cannot be checked. Two later refits rebuilt the pixel counts of the same 53 frames from the raw logs, and the costs above miss them by 1.35 ms RMS in the review's and 1.65 in ours, which stepped the host test at the measured mean gaps. The error depends on how the frames are rebuilt.
+- **The cost of a transfer is not established.** Pixels sent and transfers rise together (correlation 0.86), so these logs cannot separate them. Left free, it comes out at -0.08 ms in the review's refit and -0.06 ± 0.08 in ours, against the 0.133 used. The cost of drawing holds: 0.245 and 0.234 ms per 1,000 px. That matters here because the change trades pixels for transfers.
+- **It reads low where Comet is slowest.** Before the change, the measured mean gaps of frames 11, 12 and 13 were 29.7, 33.9 and 37.8 ms, the model's 26.9, 31.9 and 35.8. The review found measured drawing 2 to 3 ms above the model there.
+- **Painting has never been timed on the knob**, so the two rows for it are assumptions and not bounds.
+
+So the "none" over 40 ms in the last two rows is a projection. The 40 ms limit is unproven until the [knob run](#still-open-on-the-knob).
+
 - Tried and dropped: other cuts of the ring (within 0.3 ms at its widest), joining Comet's areas before sending (more pixels, slower), skipping the empty corners of the stars (2% of the drawing).
 
 **Modelled cycles** (`cost/run.sh`, one core, no PSRAM time), a step with moving lids: 48,267 px in 3.0 areas and 7.01 ms before, 28,999 px in 15.8 areas and 7.34 ms now. The drawing itself is not cheaper, since the comet is the same. What goes is LVGL's work, the copy out of its buffer and 19,000 px of sky.
@@ -2730,6 +2752,8 @@ firmware/test/host/paced.sh                                  # this checkout, ab
 mkdir /tmp/old && git archive c7eca2f firmware | tar x -C /tmp/old
 firmware/test/host/paced.sh /tmp/old/firmware                # before
 ```
+
+**Reading the counters.** They overlap, so do not add them up. During a reveal, painting straight into the page runs before LVGL's refresh: it is part of `prep_NN`, and it is counted in both `face_step` and `face_draw`. It is not in `draw_NN`, `iris_new` or `iris_new_px`, which cover LVGL's refresh only, so a small `iris_new_px` does not mean that Comet drew little. `gap_NN` spans all of it and is the number to judge by. `BOT_FACE_BEATS=1` prints every frame of the host test's returns; the last two of each follow the reveal.
 
 #### The knob run at 365c7cf
 
@@ -2868,7 +2892,7 @@ The run above covered the measurements in steps 3 to 9. Flash only with the main
 
 | Check | How | What is known, what is missing |
 | --- | --- | --- |
-| Returns to a working Comet under 40 ms | Steps 4 to 8 on Comet with this branch's build | Failed at 365c7cf: 11 of 69 complete returns. Now painted straight into the page, estimated at 28 to 34 ms at worst. Compare `gap_NN`, `prep_NN` (painting counts there now) and `draw_NN` of frames 11 to 16, and `face_draw` |
+| Returns to a working Comet under 40 ms | Steps 4 to 8 on Comet with this branch's build | Failed at 365c7cf: 11 of 69 complete returns. Now painted straight into the page. Not measured: the model projects 28 to 34 ms at worst and [reads low](#comet-on-the-ring) in these frames. Needs at least 70 complete returns while Working, with the orbit visible in the snapshots, and no `gap_NN` or `last_gap` over 40 ms. A return cut off by the sampling window does not count. Compare `gap_NN`, `prep_NN` and `draw_NN` of frames 11 to 16; the counters overlap, see [Reading the counters](#comet-on-the-ring) |
 | Core 1 with Wi-Fi busy | Sol and Comet working: `timing.py --reset`, wait 60 s with a cover fetched in the window, `timing.py`. Read `cpu_pct` from Ember's full diagnostics | Measured with ordinary traffic only. Wi-Fi outranks the drawing task on core 1, and core 0 waits for its rows: a worst `face_draw` far above the average means that wait shows |
 | Classic's preparation | The page loop on Classic, `reveal_stats.py --frames` | At most 10.0 ms in a frame. Not compared frame by frame with 7c49a64 |
 | Drift step at a reveal | Step 8, watching the second after a return | No full redraw in any measured reveal, but no log marker shows when a step fell due. Is the whole-page redraw or the 2 px shift visible right after a return? |

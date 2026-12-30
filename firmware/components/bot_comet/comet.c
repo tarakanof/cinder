@@ -147,7 +147,6 @@ static float area(const span_t *s) { return (s->x1 - s->x0) * (s->y1 - s->y0); }
 static float lower(float a, float b) { return a < b ? a : b; }
 static float upper(float a, float b) { return a > b ? a : b; }
 
-/* A band array of cover_disc: only what lies from lo to hi counts. */
 typedef struct { float lo, hi; span_t band[BANDS]; } cover_t;
 
 static void cover_disc(cover_t *c, float x, float y, float r)
