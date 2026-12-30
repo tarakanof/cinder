@@ -38,6 +38,7 @@
 #define SHARE_PX 4000
 #define SHARE_ROWS 12
 #define PAINT_ROWS 24
+#define HIDDEN_PX 5000
 #define BULLET "\xE2\x80\xA2 "
 #define INK_SOL 0x451B12
 #define INK_COMET 0xFFFDF4
@@ -60,6 +61,7 @@ static EXT_RAM_BSS_ATTR struct {
     double shut;
     bot_msg_t msg;
     int opa;
+    comet_dirty_t hidden;
 } F;
 
 static bot_sol_t *sol(void) { return F.state; }
@@ -203,6 +205,7 @@ static void use(bot_style_t style, double t)
     }
     F.style = style;
     F.fresh = true;
+    F.hidden.n = 0;
     F.text = false;
     F.shut = 0;
     F.opa = 0;
@@ -434,6 +437,7 @@ typedef struct {
     lv_area_t at;
     comet_rect_t dots;
     comet_dirty_t d;
+    int open;
 } paint_t;
 
 static bool cross(const comet_rect_t *a, const comet_rect_t *b)
@@ -456,13 +460,53 @@ static void paint_rows(const void *job, int from, int end)
 
 static bool paint_start(paint_t *p, bool music)
 {
-    int open;
     lv_area_t dots;
-    p->px = iris_fx_frame(&open);
-    if (!p->px || !open || F.name || music || moment_view_busy() || !page_fx_clear(&dots)) return false;
+    p->px = iris_fx_frame(&p->open);
+    if (!p->px || !p->open || F.name || music || moment_view_busy() || !page_fx_clear(&dots)) return false;
     lv_obj_get_coords(F.face, &p->at);
     p->dots = (comet_rect_t){dots.x1 - p->at.x1, dots.y1 - p->at.y1, lv_area_get_width(&dots), lv_area_get_height(&dots)};
     return true;
+}
+
+static bool shows(const paint_t *p, const comet_rect_t *r)
+{
+    int x1 = p->at.x1 + r->x - IRIS_CX, x2 = x1 + r->w, y1 = p->at.y1 + r->y - IRIS_CY, y2 = y1 + r->h;
+    int dx = x1 > 0 ? x1 : x2 < 0 ? -x2 : 0, dy = y1 > 0 ? y1 : y2 < 0 ? -y2 : 0;
+    return dx * dx + dy * dy < p->open * p->open;
+}
+
+static void hidden_wait(paint_t *p, bool busy)
+{
+    comet_dirty_t *h = &F.hidden;
+    int n = 0, kept = 0, room = busy ? 0 : HIDDEN_PX;
+    for (int i = 0; i < p->d.n; i++) {
+        if (!shows(p, &p->d.r[i]) && h->n < COMET_MAX_RECTS) h->r[h->n++] = p->d.r[i];
+        else p->d.r[n++] = p->d.r[i];
+    }
+    for (int i = 0; i < h->n; i++) {
+        const comet_rect_t r = h->r[i];
+        if (n == COMET_MAX_RECTS || (!shows(p, &r) && room <= 0)) {
+            h->r[kept++] = r;
+            continue;
+        }
+        room -= r.w * r.h;
+        p->d.r[n++] = r;
+    }
+    p->d.n = n;
+    h->n = kept;
+}
+
+static bool hidden_shows(const paint_t *p)
+{
+    for (int i = 0; i < F.hidden.n; i++)
+        if (shows(p, &F.hidden.r[i])) return true;
+    return false;
+}
+
+static void hidden_redraw(int64_t *px)
+{
+    for (int i = 0; i < F.hidden.n; i++) redraw(F.hidden.r[i].x, F.hidden.r[i].y, F.hidden.r[i].w, F.hidden.r[i].h, px);
+    F.hidden.n = 0;
 }
 
 static void paint(paint_t *p, int64_t *px)
@@ -517,8 +561,19 @@ static __attribute__((noinline)) int comet_step(const bot_face_in_t *in, const b
     comet_dirty_t *d = &direct.d;
     comet_update(comet(), &c, in->t, d);
     int n = d->n;
-    if (paints) paint(&direct, px);
-    else for (int i = 0; i < n; i++) redraw(d->r[i].x, d->r[i].y, d->r[i].w, d->r[i].h, px);
+    if (paints) {
+        bool rests = in->t < c.orbit_from;
+        if (rests) hidden_wait(&direct, m->kind != BOT_MSG_NONE && memcmp(m, &F.msg, sizeof *m));
+        paint(&direct, px);
+        if (F.hidden.n && (!rests || hidden_shows(&direct))) {
+            direct.d = F.hidden;
+            F.hidden.n = 0;
+            paint(&direct, px);
+        }
+    } else {
+        for (int i = 0; i < n; i++) redraw(d->r[i].x, d->r[i].y, d->r[i].w, d->r[i].h, px);
+        hidden_redraw(px);
+    }
     return n;
 }
 

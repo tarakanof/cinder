@@ -2,6 +2,7 @@
 
 #include <stdbool.h>
 
+#include "bot_view.h"
 #include "lvgl.h"
 
 /* The iris reveal's half in LVGL's refresh: while it runs LVGL draws the new page into memory, and each refresh sends the panel a mix of the two pages where the reveal moved (docs/features.md, Soft iris). LVGL task only. */
@@ -19,7 +20,9 @@ void iris_fx_set(int radius);
 uint16_t *iris_fx_frame(int *radius);
 /* Even-aligned area just painted there. */
 void iris_fx_painted(const lv_area_t *a);
+/* bot_view_sweep_t, while no reveal runs. A later call replaces what still waits. */
+bool iris_fx_sweep(const iris_rect_t *r, int n, const bot_view_sweep_ops_t *ops);
 /* Ends a running reveal and redraws the screen whole. */
 void iris_fx_cancel(void);
-/* Whether the refresh running now goes through a reveal, and the pixels and transfers it has sent so far. */
+/* Whether the refresh running now goes through a reveal; the pixels and transfers sent so far, a sweep's too. */
 bool iris_fx_sent(int *px, int *sends);

@@ -2,6 +2,7 @@
 
 #include "bot_behavior.h"
 #include "ember_host.h"
+#include "iris.h"
 #include "lvgl.h"
 
 #define BOT_VIEW_EYE_SCALE 1.15
@@ -44,9 +45,19 @@ bool bot_view_glint_deg(double t, float *deg);
 void bot_view_label_fx(float opa, int shift_x, int shift_y);
 /* Draws the eyes of a pose expected next on the other core; an update with exactly those eyes then takes them. */
 void bot_view_prepare(const bot_pose_t *p);
-/* While frame (472 x 466 RGB565, the page as LVGL draws it) is set, ordinary eye and glint changes go straight into it, each reported to painted, not to LVGL; nothing outside the bot page may lie over them. Beyond radius px from the centre nothing shows yet: the glint waits. NULL ends it. */
+/* While frame (472 x 466 RGB565, the page as LVGL draws it) is set, bot_view_tick paints what changed straight into it, each area reported to painted, not to LVGL; nothing outside the bot page may lie over it. Beyond radius px from the centre nothing shows yet: the glint waits. NULL ends it. */
 typedef void (*bot_view_painted_t)(const lv_area_t *a);
 void bot_view_direct(uint16_t *frame, int radius, bot_view_painted_t painted);
+/* begin: right before the areas go out; false: the page can no longer be painted, and nothing goes out. paint: rows of r, packed, to out, on both cores. end: always, last. */
+typedef struct {
+    bool (*begin)(void);
+    void (*paint)(uint16_t *out, const iris_rect_t *r);
+    void (*end)(bool sent);
+} bot_view_sweep_ops_t;
+/* Sends the areas, top to bottom, after this frame's refresh. False: it cannot. */
+typedef bool (*bot_view_sweep_t)(const iris_rect_t *r, int n, const bot_view_sweep_ops_t *ops);
+/* Without a frame a new outline goes out through sweep, only where it changed; NULL: LVGL redraws it as one area. Set it only when nothing but the page dots (their area, or an empty one) may lie over the bot page. */
+void bot_view_sweep(bot_view_sweep_t sweep, const lv_area_t *dots);
 /* Before bot_view_update each frame; both false restores a wiped label. LVGL task only. */
 void bot_view_chase(bool merge, bool wipe);
 /* LVGL task only: the tool icon of the host label steps aside (off) or returns. a: its screen box, even-aligned; false

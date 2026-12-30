@@ -549,7 +549,7 @@ body "$BVC" label_render | grep -qF 'bool marked = bot_label_mark(mood);' &&
     body "$BVC" label_render | grep -qF 'bool icon = marked && (' || WIRING="$WIRING label-icon-from-bot_label_mark"
 body "$BVC" label_render | grep -qxF '    const char *sub = mood == BOT_WAITING || mood == BOT_DONE ? s_host.sub : "";' &&
     body "$BVC" label_render | grep -qF '(sub[0] ? LABEL_ICON_SUB_R : LABEL_ICON_R)' &&
-    body "$BVC" label_render | grep -qxF '    arc_line(&layer, &lv_font_montserrat_18, sub, LABEL_SUB_R, text_c);' || WIRING="$WIRING host-line-only-while-waiting-or-done"
+    body "$BVC" label_render | grep -qxF '    n += arc_line(&layer, &lv_font_montserrat_18, sub, LABEL_SUB_R, text_c, from - n, end - n);' || WIRING="$WIRING host-line-only-while-waiting-or-done"
 body "$BVC" bot_view_create | awk '/s_badge_gap = circle_create\(/ {g = NR} /s_badge_dot = circle_create\(/ {d = NR}
     /s_eye\[e\]\.canvas = canvas_create\(/ {e = NR} END {exit !(g && d && e && g < d && d < e)}' || WIRING="$WIRING badge-created-before-the-eye-canvases"
 body "$BVC" bot_view_rim_pose | grep -qxF '    s_rim_want = bot_rim_key(p->mood, p->asleep);' &&
@@ -807,6 +807,8 @@ body "$MAINC" ota_frame | awk '/^            s_ota_paused = true;$/ {p = NR} /^ 
 ! grep -qE 's_(scene_|chase|half|cue|acting|moment_mood|mm_|wxm|orbit)|\b(gc|wxm|mm)_[a-z_]+\(' "$MAINC" || WIRING="$WIRING scene-moment-and-chase-state-stays-behind-their-seams"
 ! grep -qE '\bs_(wipe|dots|reset_|hold_|day_ui|ctl_batch)|\b(day_ui|ctl_batch|lv_arc)_[a-z_]+\(' "$MAINC" || WIRING="$WIRING page-effects-overlays-and-page-ops-stay-behind-their-seams"
 body "$MAINC" page_bot_frame | grep -qxF '    bot_view_direct(s_join_shown == JOIN_NONE ? frame : NULL, open, page_fx_painted);' || WIRING="$WIRING no-direct-paint-under-the-connection-label"
+body "$MAINC" page_bot_frame | grep -qxF '    bool bare = !page_fx_wipe_start() && page_fx_clear(&dots);' &&
+    body "$MAINC" page_bot_frame | grep -qxF '    bot_view_sweep(bare ? iris_fx_sweep : NULL, &dots);' || WIRING="$WIRING no-outline-sweep-under-anything-but-the-dots"
 PFC="$D/../../main/page_fx.c"
 OVC="$D/../../main/overlays.c"
 grep -qxF 'static EXT_RAM_BSS_ATTR double s_wipe_t0, s_dots_until;' "$PFC" && grep -qxF 'static EXT_RAM_BSS_ATTR lv_obj_t *s_hold_layer, *s_hold_arc, *s_hold_label;' "$OVC" &&
@@ -1012,18 +1014,18 @@ if [ -d "$LV" ]; then
     mkdir -p "$OUT_DIR/lv"
     find "$LV/src" -name '*.c' -print0 | CC="$CC" LVDEF="$LVDEF" LV="$LV" LVO="$OUT_DIR/lv" xargs -0 -P 8 -n 1 \
         sh -c '"$CC" -std=c11 -O1 -w $LVDEF -I"$LV" -c "$1" -o "$LVO/$(printf "%s" "$1" | tr / _).o"' sh
-    "$CC" $CFLAGS $FPC $LVDEF -I"$OUT_DIR" -I"$D/view_stubs" -I"$LV" -I"$D/../../main" -I"$C/include" -I"$H/include" -I"$U/include" -I"$W/include" -I"$LS/include" -I"$SS/include" -I"$D/idf_stubs" "$D/../../main/bot_view.c" "$D/../../main/moment_view.c" "$U/usage_draw.c" "$W/wx_clock.c" \
+    "$CC" $CFLAGS $FPC $LVDEF -I"$OUT_DIR" -I"$D/view_stubs" -I"$LV" -I"$D/../../main" -I"$C/include" -I"$H/include" -I"$U/include" -I"$W/include" -I"$LS/include" -I"$SS/include" -I"$G/include" -I"$LV/src" -I"$D/idf_stubs" "$D/../../main/bot_view.c" "$D/../../main/bot_paint.c" "$D/../../main/two_core.c" "$D/../../main/moment_view.c" "$U/usage_draw.c" "$W/wx_clock.c" \
         "$W/wx_moment.c" "$W/wx_moment_paint.c" "$W/wx_moment_print.c" "$W/wx_moment_poly.c" "$W/wx_moment_room.c" "$W/weather_face.c" "$W/wx_temp.c" "$W/wx_shift.c" "$W/wx_rain.c" "$W/wx_paint.c" "$W/wx_faces.c" \
         "$W/wx_cast.c" "$W/wx_wind.c" "$W/wx_days.c" "$W/wx_sun.c" "$W/wx_air.c" \
         "$C/bot_behavior.c" "$C/bot_shape.c" "$C/bot_raster.c" "$C/ring_glint.c" "$C/arc_text.c" "$C/tool_marks.c" "$C/label_wipe.c" \
         "$C/rim_job.c" "$C/rim_beat.c" "$C/rim_slots.c" "$C/offline_glyph.c" "$H/ember_host.c" "$LS/join_label.c" "$D/../../main/join_view.c" "$D/test_eye_view.c" "$OUT_DIR"/lv/*.o -lm -lpthread -o "${OUT}_eye_view"
     "$CC" $CFLAGS $FPC $LVDEF -I"$OUT_DIR" -I"$D/view_stubs" -I"$LV" -I"$LV/src" -I"$D/../../main" -I"$C/include" -I"$H/include" -I"$U/include" -I"$LS/include" -I"$SS/include" -I"$G/include" -I"$PG/include" -I"$V/include" -I"$PCV/include" -I"$RT/include" -I"$W/include" -I"$D/idf_stubs" \
-        "$D/../../main/iris_fx.c" "$D/../../main/two_core.c" "$D/../../main/page_fx.c" "$D/../../main/bot_view.c" "$G/iris.c" "$G/touch_swipe.c" "$PCV/page_canvas.c" "$U/usage_draw.c" "$W/wx_clock.c" \
+        "$D/../../main/iris_fx.c" "$D/../../main/two_core.c" "$D/../../main/page_fx.c" "$D/../../main/bot_view.c" "$D/../../main/bot_paint.c" "$G/iris.c" "$G/touch_swipe.c" "$PCV/page_canvas.c" "$U/usage_draw.c" "$W/wx_clock.c" \
         "$C/bot_behavior.c" "$C/bot_shape.c" "$C/bot_raster.c" "$C/ring_glint.c" "$C/arc_text.c" "$C/tool_marks.c" "$C/label_wipe.c" "$C/rim_job.c" "$C/rim_beat.c" "$C/rim_slots.c" \
         "$C/offline_glyph.c" "$H/ember_host.c" "$D/test_iris_view.c" "$OUT_DIR"/lv/*.o -lm -lpthread -o "${OUT}_iris_view"
     "$CC" $CFLAGS $FPC -O2 $LVDEF -DHOST_HEAP_FAIL -DHOST_HEAP_ALLOCED -DHOST_HEAP_FREED -I"$OUT_DIR" -I"$D/view_stubs" -I"$LV" -I"$LV/src" -I"$D/../../main" -I"$C/include" -I"$BSTY/include" -I"$BSOL/include" -I"$BCOM/include" \
         -I"$H/include" -I"$U/include" -I"$LS/include" -I"$SS/include" -I"$G/include" -I"$PG/include" -I"$V/include" -I"$PCV/include" -I"$RT/include" -I"$W/include" -I"$D/idf_stubs" \
-        "$D/../../main/bot_face.c" "$D/../../main/bot_view.c" "$D/../../main/moment_view.c" "$D/../../main/music_view.c" "$D/../../main/join_view.c" "$D/../../main/iris_fx.c" "$D/../../main/two_core.c" "$D/../../main/page_fx.c" \
+        "$D/../../main/bot_face.c" "$D/../../main/bot_view.c" "$D/../../main/bot_paint.c" "$D/../../main/moment_view.c" "$D/../../main/music_view.c" "$D/../../main/join_view.c" "$D/../../main/iris_fx.c" "$D/../../main/two_core.c" "$D/../../main/page_fx.c" \
         "$BSTY/bot_style.c" "$BSOL/bot_sol.c" "$BSOL/bot_sol_draw.c" "$BCOM/comet.c" "$BCOM/comet_paint.c" "$G/iris.c" "$G/touch_swipe.c" "$U/usage_draw.c" "$LS/join_label.c" "$H/ember_host.c" \
         "$W/wx_moment.c" "$W/wx_moment_paint.c" "$W/wx_moment_print.c" "$W/wx_moment_poly.c" "$W/wx_moment_room.c" "$W/weather_face.c" "$W/wx_temp.c" "$W/wx_shift.c" "$W/wx_rain.c" "$W/wx_paint.c" "$W/wx_faces.c" \
         "$W/wx_cast.c" "$W/wx_wind.c" "$W/wx_days.c" "$W/wx_sun.c" "$W/wx_air.c" "$W/wx_clock.c" "$C/bot_behavior.c" "$C/bot_shape.c" "$C/bot_raster.c" "$C/ring_glint.c" "$C/arc_text.c" "$C/tool_marks.c" "$C/label_wipe.c" \

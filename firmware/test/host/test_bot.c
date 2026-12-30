@@ -4194,7 +4194,21 @@ static void test_done_reward(void)
     CHECK(!any && idle_after, "working ring off: no lap, and nothing keeps the frame rate up for it");
 }
 
-static void rs_wake_nop(void *ctx) { (void)ctx; }
+static int s_wakes;
+static void rs_wake_nop(void *ctx) { (void)ctx, s_wakes++; }
+static void rs_show_nop(void *ctx, void *buf) { (void)ctx, (void)buf; }
+static void rs_yield_nop(void *ctx) { (void)ctx; }
+static void rs_count(void *ctx, void *buf, int shape, int tone, float sx, float sy)
+{
+    (void)buf, (void)shape, (void)tone, (void)sx;
+    int *drawn = ctx, slot = RIM_SLOT_SPARE;
+    for (int v = 0; v < RIM_SLOTS; v++) {
+        double x, y;
+        bot_rim_variant(v - RIM_SLOT_BASE, &x, &y);
+        if ((float)y == sy) slot = v;
+    }
+    drawn[slot == RIM_SLOT_BASE ? RIM_SLOT_SPARE : slot]++;
+}
 
 static void test_rim_beat(void)
 {
@@ -4334,6 +4348,23 @@ static void test_rim_beat(void)
     bool off = sl.beat.off;
     rim_slots_feed(&sl, idle, true, &ops);
     CHECK(off && !sl.beat.off, "rim_slots_feed tells the beat whether the bot page shows");
+
+    static int drawn[RIM_SLOTS];
+    rim_slots_few(&sl, true, &ops);
+    rim_slots_sync(&sl, idle, idle, 1.0f, 0, &ops);
+    ops.show = rs_show_nop;
+    rim_slots_run(&sl, rs_count, rs_yield_nop, drawn);
+    int few = 0, all = 0;
+    for (int v = 0; v < RIM_SLOTS; v++) few += drawn[v];
+    CHECK(few == 3 && drawn[RIM_SLOT_SPARE] == 1 && drawn[RIM_SLOT_BASE - 1] == 1 && drawn[RIM_SLOT_BASE + 1] == 1, "few: the base, -1 and +1 (%d outlines)", few);
+    s_wakes = 0;
+    rim_slots_few(&sl, true, &ops);
+    CHECK(!s_wakes, "few twice wakes nobody");
+    rim_slots_few(&sl, false, &ops);
+    CHECK(s_wakes == 1, "the rest wakes the task");
+    rim_slots_run(&sl, rs_count, rs_yield_nop, drawn);
+    for (int v = 0; v < RIM_SLOTS; v++) all += drawn[v];
+    CHECK(all == RIM_SLOTS - 1, "then the others, none twice (%d outlines)", all);
 }
 
 typedef struct {

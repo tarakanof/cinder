@@ -16,7 +16,7 @@ static const char *const NAMES[SPAN_COUNT] = {"update", "fade", "label", "v15_re
                                               "last_multi", "last_one", "next_draw", "next_gap",
                                               "next_idle", "next_prep", "next_wait", "next_pose", "next_plain", "next_empty", "after_gap",
                                               "iris_keep", "iris_mix", "iris_new", "iris_new_px", "wipe_px", "wipe_sends",
-                                              "face_step", "face_draw", "face_px",
+                                              "face_step", "face_draw", "face_px", "sweep",
                                               STRIPS("gap_"), "gap_25", "gap_26", "gap_27", "gap_28", "gap_29", "gap_30",
                                               STRIPS("prep_"),
                                               STRIPS("draw_"), STRIPS("frame_")};

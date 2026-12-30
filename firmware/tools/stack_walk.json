@@ -146,8 +146,12 @@
   "flush": [
    "display_manager_flush_cb_v9"
   ],
+  "mix_rows": [
+   "sweep_paint"
+  ],
   "take_rows": [
    "draw_rows",
+   "frame_rows",
    "mix_rows",
    "paint_rows"
   ],

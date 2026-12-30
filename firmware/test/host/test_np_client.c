@@ -575,8 +575,8 @@ static void test_demo_music_moment(void)
 
 enum {
     PSRAM_READ = 1273 * 1024,
-    PSRAM_STATIC_SINCE = 203092 - 198524,
-    PSRAM_HEAP_SINCE = (16 - 8) * 1024 + (4096 - 2560),
+    PSRAM_STATIC_SINCE = 209972 - 198524,
+    PSRAM_HEAP_SINCE = (16 - 8) * 1024 + (4096 - 2560) + 11 * 480,
     PSRAM_FREE = PSRAM_READ - PSRAM_STATIC_SINCE - PSRAM_HEAP_SINCE
 };
 

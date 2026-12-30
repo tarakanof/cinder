@@ -4,6 +4,7 @@
 
 #include "core/lv_refr_private.h"
 #include "display/lv_display_private.h"
+#include "bot_paint.h"
 #include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -14,7 +15,11 @@
 
 #define BAND_ROWS 60
 #define LATER 20
+#define REDO 32
 #define MIX_ROWS 8
+#define BAND_LEAD 48
+#define BAND_WAITS 2
+#define BUSY_PX 18000
 
 static lv_display_t *s_disp;
 static uint16_t *s_old, *s_new, *s_keep;
@@ -22,10 +27,14 @@ static EXT_RAM_BSS_ATTR uint8_t s_map[IRIS_MAP_BYTES];
 static iris_pages_t s_pages;
 static lv_display_flush_cb_t s_flush;
 static bool s_on, s_capturing, s_running, s_through;
-static int s_radius, s_shown, s_drawn_rows, s_px, s_sends, s_new_px;
-static EXT_RAM_BSS_ATTR lv_area_t s_later[LATER], s_redo[LATER];
+static int s_radius, s_shown, s_drawn_rows, s_waited, s_busy_px, s_px, s_sends, s_new_px;
+static EXT_RAM_BSS_ATTR lv_area_t s_later[LATER], s_redo[REDO];
 static EXT_RAM_BSS_ATTR iris_rect_t s_ring[IRIS_RECTS], s_rest[IRIS_REST];
 static int s_later_n, s_redo_n;
+static EXT_RAM_BSS_ATTR iris_rect_t s_swept[BP_BOXES];
+static int s_swept_n;
+static const bot_view_sweep_ops_t *s_ops;
+static bool s_sweeping;
 
 static bool reaches(const lv_area_t *a, int r)
 {
@@ -58,7 +67,7 @@ static void add_area(lv_area_t *list, int *n, int cap, const lv_area_t *a, uint3
 static void send_again(const lv_area_t *changed)
 {
     lv_area_t a = *changed, open = disc_box(s_shown > IRIS_BAND ? s_shown - IRIS_BAND : 0);
-    if (reaches(&a, s_shown - IRIS_BAND) && lv_area_intersect(&a, &a, &open)) add_area(s_redo, &s_redo_n, LATER, &a, IRIS_SEND_PX);
+    if (reaches(&a, s_shown - IRIS_BAND) && lv_area_intersect(&a, &a, &open)) add_area(s_redo, &s_redo_n, REDO, &a, IRIS_SEND_PX);
 }
 
 static int plan_bands(lv_area_t out[2])
@@ -80,6 +89,13 @@ static int plan_bands(lv_area_t out[2])
     }
     s_drawn_rows = to;
     return n;
+}
+
+static bool band_waits(int busy_px)
+{
+    if (busy_px < BUSY_PX || s_drawn_rows >= IRIS_CY || s_drawn_rows < s_radius + BAND_LEAD || s_waited >= BAND_WAITS) return false;
+    s_waited++;
+    return true;
 }
 
 static void plan_drawing(void)
@@ -105,9 +121,11 @@ static void plan_drawing(void)
         }
         s_later_n = kept;
     }
-    if (s_running) m += plan_bands(&inv[m]);
     s_new_px = 0;
     for (int i = 0; i < m; i++) s_new_px += (int)lv_area_get_size(&inv[i]);
+    int bands = s_running && !band_waits(s_new_px + s_busy_px) ? plan_bands(&inv[m]) : 0;
+    for (int i = 0; i < bands; i++) s_new_px += (int)lv_area_get_size(&inv[m++]);
+    s_busy_px = 0;
     memset(s_disp->inv_area_joined, 0, sizeof s_disp->inv_area_joined);
     s_disp->inv_p = (uint32_t)m;
 }
@@ -129,7 +147,8 @@ static void mix_rows(const void *job, int from, int end)
 {
     const stripe_t *m = job;
     int w = m->r.x2 - m->r.x1 + 1;
-    iris_mix(m->out + from * w, w, &s_pages, &(iris_rect_t){m->r.x1, m->r.y1 + from, m->r.x2, m->r.y1 + end - 1});
+    if (s_sweeping) s_ops->paint(m->out + from * w, &(iris_rect_t){m->r.x1, m->r.y1 + from, m->r.x2, m->r.y1 + end - 1});
+    else iris_mix(m->out + from * w, w, &s_pages, &(iris_rect_t){m->r.x1, m->r.y1 + from, m->r.x2, m->r.y1 + end - 1});
 }
 
 static void mix_start(const iris_rect_t *r, uint16_t *out)
@@ -142,16 +161,16 @@ static void mix_finish(void)
 {
     int64_t t0 = timing_now();
     two_core_finish();
-    timing_add(SPAN_IRIS_MIX, timing_now() - t0);
+    if (!s_sweeping) timing_add(SPAN_IRIS_MIX, timing_now() - t0);
 }
 
-static void flush(const iris_rect_t *r)
+static void flush(const iris_rect_t *r, lv_display_flush_cb_t to_panel)
 {
     lv_area_t a = {r->x1, r->y1, r->x2, r->y2};
     lv_draw_buf_reshape(s_disp->buf_act, LV_COLOR_FORMAT_RGB565, (uint32_t)lv_area_get_width(&a), (uint32_t)lv_area_get_height(&a), LV_STRIDE_AUTO);
     s_disp->flushing = 1;
     lv_display_send_event(s_disp, LV_EVENT_FLUSH_START, &a);
-    s_flush(s_disp, &a, s_disp->buf_act->data);
+    to_panel(s_disp, &a, s_disp->buf_act->data);
     lv_display_send_event(s_disp, LV_EVENT_FLUSH_FINISH, &a);
     s_px += (int)lv_area_get_size(&a);
     s_sends++;
@@ -166,7 +185,7 @@ static void push(const iris_rect_t *r)
         wait_sent();
         mix_start(r, (uint16_t *)s_disp->buf_act->data);
         mix_finish();
-        flush(r);
+        flush(r, s_sweeping ? s_disp->flush_cb : s_flush);
         return;
     }
     lv_draw_buf_t *next = s_disp->buf_act == s_disp->buf_1 ? s_disp->buf_2 : s_disp->buf_1;
@@ -178,7 +197,7 @@ static void push(const iris_rect_t *r)
     }
     if (r) mix_start(r, (uint16_t *)next->data);
     if (s_waits) {
-        flush(&s_ready);
+        flush(&s_ready, s_sweeping ? s_disp->flush_cb : s_flush);
         s_disp->buf_act = s_disp->buf_act == s_disp->buf_1 ? s_disp->buf_2 : s_disp->buf_1;
     }
     s_waits = r != NULL;
@@ -213,6 +232,19 @@ static void send_mix(void)
     if (s_shown >= IRIS_END) finish();
 }
 
+static void sweep(void)
+{
+    int64_t t0 = timing_now();
+    int n = s_swept_n;
+    s_swept_n = 0;
+    s_sweeping = s_ops->begin();
+    for (int i = 0; i < n && s_sweeping; i++) send(&s_swept[i]);
+    if (s_waits) push(NULL);
+    s_ops->end(s_sweeping);
+    if (s_sweeping) timing_add(SPAN_SWEEP, timing_now() - t0);
+    s_sweeping = false;
+}
+
 static void refresh_cb(lv_event_t *e)
 {
     lv_event_code_t code = lv_event_get_code(e);
@@ -223,7 +255,10 @@ static void refresh_cb(lv_event_t *e)
         s_through = s_on;
         s_px = s_sends = 0;
     }
-    if (!s_on) return;
+    if (!s_on) {
+        if (code == LV_EVENT_REFR_READY && s_swept_n) sweep();
+        return;
+    }
     if (code == LV_EVENT_RENDER_START) plan_drawing();
     if (code != LV_EVENT_REFR_READY || !s_running) return;
     timing_add(SPAN_IRIS_NEW, timing_now() - started);
@@ -300,12 +335,23 @@ void iris_fx_start(void)
     lv_display_set_flush_cb(s_disp, keep_cb);
     s_on = true;
     s_running = false;
-    s_radius = s_shown = s_drawn_rows = s_later_n = s_redo_n = 0;
+    s_swept_n = 0;
+    s_radius = s_shown = s_drawn_rows = s_waited = s_busy_px = s_later_n = s_redo_n = 0;
+}
+
+static const lv_area_t corner = {0, 0, 1, 1};
+
+bool iris_fx_sweep(const iris_rect_t *r, int n, const bot_view_sweep_ops_t *ops)
+{
+    if (!s_new || s_on || n > BP_BOXES || lv_inv_area(s_disp, &corner) != LV_RESULT_OK) return false;
+    memcpy(s_swept, r, (size_t)n * sizeof *r);
+    s_swept_n = n;
+    s_ops = ops;
+    return true;
 }
 
 void iris_fx_set(int radius)
 {
-    static const lv_area_t corner = {0, 0, 1, 1};
     if (!s_on) return;
     s_running = true;
     if (radius > s_radius) s_radius = radius;
@@ -318,12 +364,17 @@ uint16_t *iris_fx_frame(int *radius)
     return s_on && s_running ? s_new : NULL;
 }
 
-void iris_fx_painted(const lv_area_t *a) { send_again(a); }
+void iris_fx_painted(const lv_area_t *a)
+{
+    s_busy_px += (int)lv_area_get_size(a);
+    send_again(a);
+}
 
 void iris_fx_cancel(void)
 {
-    if (!s_on) return;
-    finish();
+    if (!s_on && !s_swept_n) return;
+    if (s_on) finish();
+    s_swept_n = 0;
     lv_obj_invalidate(lv_screen_active());
 }
 

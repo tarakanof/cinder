@@ -35,7 +35,11 @@ static pages_nav_t s_nav = {.order = {BOT, WEATHER, POMO}, .n = PAGES_HERE};
 static const char *s_shots;
 
 void esp_log_host(esp_log_level_t level, const char *tag, const char *fmt, ...) { (void)level, (void)tag, (void)fmt; }
-void timing_add(int span, int64_t us) { (void)span, (void)us; }
+static int s_sweeps;
+void timing_add(int span, int64_t us) {
+    (void)us;
+    if (span == SPAN_SWEEP) s_sweeps++;
+}
 
 int64_t esp_timer_get_time(void)
 {
@@ -178,6 +182,7 @@ static void bot_frame(double t, double lid)
     int open;
     uint16_t *frame = iris_fx_frame(&open);
     bot_view_direct(frame, open, iris_fx_painted);
+    bot_view_sweep(page_fx_wipe_start() ? NULL : iris_fx_sweep, &(lv_area_t){0, 0, -1, -1});
     bot_view_rim_feed(p.mood, p.asleep, true);
     bot_view_rim_pose(&p, t);
     if (!s_drawn && page_fx_wipe_start()) s_drawn = bot_view_update_rows(&p, t, y1, y2);
@@ -425,6 +430,25 @@ static void test_cancel(void)
     CHECK(!s_sends && !page_fx_lid(t0 + 0.2), "nothing of the reveal is left");
 }
 
+static void test_sweep(void)
+{
+    double t = start_on(BOT) + 2;
+    for (int k = 0; k < 4; k++) {
+        int before = s_sweeps;
+        s_done = !(k & 1);
+        s_lap_at = t + 100;
+        for (int i = 0; i < 400 && s_sweeps < before + 1; i++, usleep(1000)) step(t += 1 / 60.0, false);
+        CHECK(s_sweeps > before, "a new outline is swept");
+        for (int i = 0; i < 20; i++) {
+            step(t += 1 / 60.0, false);
+            memcpy(s_inc, s_fb, sizeof s_fb);
+            whole();
+            CHECK(!memcmp(s_inc, s_fb, sizeof s_fb), "the panel after a sweep equals a full redraw");
+        }
+    }
+    s_done = false;
+}
+
 int main(int argc, char **argv)
 {
     s_shots = argc > 1 ? argv[1] : NULL;
@@ -487,6 +511,8 @@ int main(int argc, char **argv)
             run(WEATHER, -1, 60, "weather to the done bot's lap");
         }
         s_done = false;
+        start_on(BOT);
+        test_sweep();
         start_on(BOT);
         test_cancel();
         run(WEATHER, -1, 60, "weather to bot");
