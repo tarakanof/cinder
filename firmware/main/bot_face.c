@@ -475,25 +475,43 @@ static bool shows(const paint_t *p, const comet_rect_t *r)
     return dx * dx + dy * dy < p->open * p->open;
 }
 
+static void gather(comet_dirty_t *d, comet_rect_t r)
+{
+    for (int i = 0; i < d->n;) {
+        const comet_rect_t a = d->r[i];
+        int x = a.x < r.x ? a.x : r.x, y = a.y < r.y ? a.y : r.y;
+        int w = (a.x + a.w > r.x + r.w ? a.x + a.w : r.x + r.w) - x, h = (a.y + a.h > r.y + r.h ? a.y + a.h : r.y + r.h) - y;
+        if (!cross(&a, &r) || w * h > a.w * a.h + r.w * r.h) {
+            i++;
+            continue;
+        }
+        r = (comet_rect_t){x, y, w, h};
+        d->r[i] = d->r[--d->n];
+        i = 0;
+    }
+    d->r[d->n++] = r;
+}
+
 static void hidden_wait(paint_t *p, bool busy)
 {
-    comet_dirty_t *h = &F.hidden;
-    int n = 0, kept = 0, room = busy ? 0 : HIDDEN_PX;
-    for (int i = 0; i < p->d.n; i++) {
-        if (!shows(p, &p->d.r[i]) && h->n < COMET_MAX_RECTS) h->r[h->n++] = p->d.r[i];
-        else p->d.r[n++] = p->d.r[i];
+    comet_dirty_t *h = &F.hidden, *d = &p->d;
+    int fresh = d->n, held, room = busy ? 0 : HIDDEN_PX;
+    d->n = 0;
+    for (int i = 0; i < fresh; i++) {
+        const comet_rect_t r = d->r[i];
+        gather(!shows(p, &r) && h->n < COMET_MAX_RECTS ? h : d, r);
     }
-    for (int i = 0; i < h->n; i++) {
+    held = h->n;
+    h->n = 0;
+    for (int i = 0; i < held; i++) {
         const comet_rect_t r = h->r[i];
-        if (n == COMET_MAX_RECTS || (!shows(p, &r) && room <= 0)) {
-            h->r[kept++] = r;
+        if (d->n == COMET_MAX_RECTS || (!shows(p, &r) && room <= 0)) {
+            h->r[h->n++] = r;
             continue;
         }
         room -= r.w * r.h;
-        p->d.r[n++] = r;
+        gather(d, r);
     }
-    p->d.n = n;
-    h->n = kept;
 }
 
 static bool hidden_shows(const paint_t *p)

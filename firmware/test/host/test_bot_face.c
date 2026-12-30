@@ -479,17 +479,22 @@ static void test_drift(void)
     }
 }
 
+static bool moment_begins(const wxm_moment_t *m)
+{
+    double at = s_t + (m->quiet ? 0 : WXM_PRE_S);
+    for (int i = 0; i < 3000; i++) {
+        if (!i || s_t < at) s_t += 1 / 60.0;
+        step(s_t);
+        if (moment_view_poll(s_t) >= 0) return true;
+        usleep(1000);
+    }
+    return false;
+}
+
 static void play(const wxm_moment_t *m, const char *name, const char *top, const char *sub, const char *dir)
 {
     CHECK(moment_view_start(m, s_t), "%s starts", name);
-    double tau = -1;
-    for (int i = 0; i < 3000 && tau < 0; i++) {
-        s_t += 1 / 60.0;
-        step(s_t);
-        tau = moment_view_poll(s_t);
-        if (tau < 0) usleep(1000);
-    }
-    CHECK(tau >= 0, "%s plays", name);
+    CHECK(moment_begins(m), "%s plays", name);
     bool shown = false;
     for (int i = 0; moment_view_busy() && i < 400; i++) {
         s_t += 1 / 60.0;
@@ -520,11 +525,7 @@ static void test_moments(const char *dir)
     run_for(0.5, "working again");
     CHECK(line_shown(0) && !strcmp(lv_label_get_text(line(0)), "Working"), "the status is back after a quiet moment");
     CHECK(moment_view_start(&m, s_t), "one to cut");
-    for (int i = 0; i < 3000 && moment_view_poll(s_t) < 0; i++) {
-        s_t += 1 / 60.0;
-        step(s_t);
-        usleep(1000);
-    }
+    CHECK(moment_begins(&m), "and it plays");
     run_for(1, "playing");
     bot_face_swipe(1, s_t);
     run_for(0.3, "the next face mid-moment");
@@ -1349,6 +1350,15 @@ static void test_scenes(void)
     drift_home();
 }
 
+static void test_phases(void)
+{
+    bot_set_mood(&s_bot, BOT_WORKING, s_t);
+    for (int k = 0; k < 6; k++) {
+        s_t += 0.61;
+        test_scenes();
+    }
+}
+
 static void test_late_label(void)
 {
     bot_style_t style = bot_face_style();
@@ -1523,10 +1533,7 @@ static void test_ink(void)
     inks("error on new labels", top, error);
     wxm_moment_t m;
     CHECK(wxm_print_moment(WXM_PRINT_ATTENTION, false, "Printer needs you", &m) && moment_view_start(&m, s_t), "attention");
-    for (int i = 0; i < 3000 && moment_view_poll(s_t) < 0; i++) {
-        step(s_t += 1 / 60.0);
-        usleep(1000);
-    }
+    CHECK(moment_begins(&m), "and it plays");
     run_for(1.5, "attention");
     inks("the printer alert", top, comet ? 0xFFFDF4 : 0x451B12);
     moment_view_stop();
@@ -1950,6 +1957,9 @@ int main(int argc, char **argv)
         test_late_label();
         test_text();
         if (style == BOT_STYLE_COMET) test_wire();
+    } else if (!strcmp(what, "phases")) {
+        to_style(BOT_STYLE_COMET);
+        test_phases();
     } else if (!strcmp(what, "wire")) {
         to_style(BOT_STYLE_COMET);
         test_wire();

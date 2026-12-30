@@ -2895,7 +2895,7 @@ A constant Working could not be measured: a live session kept reporting Waiting.
 
 **What changed.**
 
-- **Comet: one job a frame.** The iris leaves its band for the next frame when 18,000 px or more are due anyway, twice a reveal at most and only while the drawn part is 48 px ahead of the circle. The hidden comet is painted at about 5,000 px a frame, none in the frame of a new text, and at once where the iris arrives. Sol gains from the first rule.
+- **Comet: one job a frame.** The iris leaves its band for the next frame when 18,000 px or more are due anyway, twice a reveal at most and only while the drawn part is 48 px ahead of the circle. The hidden comet is painted at about 5,000 px a frame, none in the frame of a new text, and at once where the iris arrives. Boxes that wait and overlap become one: the eyes move behind the iris too, and c8ec0b2 painted their old boxes again, up to five times over ("The CI failure at 3513b93" below). Sol gains from the first rule.
 - **Classic: one painter for all its layers** (`bot_paint.c`): outline, usage arc, glint, badge, eyes, label, row by row on both cores, pixel for pixel what LVGL makes of the same objects. During a reveal LVGL draws nothing of Classic. Each row of an outline image is known to be empty outside a few columns, so the ring, the triangle, the squash steps and a hop cost their own pixels. Of a fading badge only the two rings that move are painted.
 - **After the reveal, and in every later mood change, the new outline is swept**: only the areas where the old or the new one has colour, composed in the draw buffers and sent top to bottom right after LVGL's refresh. LVGL's whole-box redraw stays for a hop, a moment, a chase, a print tint, the offline glyph and anything on top but the page dots, which the sweep cuts out.
 - **The outline rasteriser** does the same arithmetic without the library calls and touches only the columns a stroke reaches. During a reveal the task draws the base and the two settle steps. The other eight, which only a hop shows, follow after it.
@@ -2910,7 +2910,7 @@ Moods, colours, texts, the curve, lids, drift, settle and rates are as before.
 | | 437680e | Now |
 | --- | ---: | ---: |
 | Classic, LVGL after the bands, Working / Waiting / Error | 26,212 / 27,932 / 172,176 px | 48 px each |
-| Comet, drawn and painted in the frame of a new status, to Working | 73,512 px | 42,264 px |
+| Comet, drawn and painted in the frame of a new status, to Working | 73,512 px | 41,040 px |
 | Sol, drawn before its outer parts show | 47,820 px | 45,488 px |
 | A swap after the reveal, sent | 164,000 to 172,000 px in one area | at most 124,228 px in a frame, circle to triangle |
 
@@ -2925,10 +2925,10 @@ Moods, colours, texts, the curve, lids, drift, settle and rates are as before.
 | Classic, the same with a new label | 25.3 / 43.2 / 65.2 | 25.1 / 37.0 / 45.7 | 56 | 16 |
 | Classic, Working to Waiting | 24.5 / 39.4 / 65.8 | 24.1 / 36.5 / 42.2 | 41 | 22 |
 | Classic, Working to Error | 24.5 / 38.8 / 84.4 | 22.8 / 33.5 / 49.3 | 47 | 22 |
-| Comet, constant Working | 22.1 / 36.1 / 40.7 | 22.2 / 35.9 / 40.7 | 2 | 3 |
-| Comet, Waiting to Working | 21.9 / 32.8 / 38.3 | 21.1 / 30.4 / 34.1 | 0 | 0 |
-| Comet, Working to Waiting | 22.6 / 37.7 / 45.4 | 21.5 / 36.8 / 45.4 | 40 | 35 |
-| Comet, Working to Error | 22.7 / 42.2 / 51.0 | 21.6 / 37.5 / 47.3 | 57 | 46 |
+| Comet, constant Working | 22.1 / 36.1 / 40.7 | 22.1 / 35.7 / 41.0 | 2 | 2 |
+| Comet, Waiting to Working | 21.9 / 32.8 / 38.3 | 21.1 / 30.3 / 34.1 | 0 | 0 |
+| Comet, Working to Waiting | 22.6 / 37.7 / 45.4 | 21.6 / 36.7 / 44.9 | 40 | 35 |
+| Comet, Working to Error | 22.7 / 42.2 / 51.0 | 21.5 / 38.1 / 47.4 | 57 | 46 |
 | Sol, constant Working | 19.6 / 25.7 / 28.2 | the same | 0 | 0 |
 | Sol, Waiting to Working | 21.8 / 31.1 / 43.4 | 21.1 / 29.4 / 38.9 | 11 | 0 |
 
@@ -2944,6 +2944,13 @@ Moods, colours, texts, the curve, lids, drift, settle and rates are as before.
 **Not changed:** the idle time in the first gap is shorter because the outline is ready sooner, but a held blink still makes a gap without any work in it. Judge that gap by `next_prep` + `next_draw`. Comet's changes *from* Working, a hop outside a reveal (the whole box through LVGL) and the wait before the first frame are as before.
 
 **Checks.** `test_swaps`, `test_eyes_clear` and `test_drift_step` compare the painter with a full redraw as before, now with the usage arc, the triangle and hops painted. `test_late_swaps` is new: 40 returns with the swap after the reveal, on drifted pages, beside the visible dots, 1,360 frames and 155 sweeps, none differs. `test_iris_view.c` sweeps with one and two buffers through the wire that reads late. `test_scenes` now holds Classic to 500 px of LVGL and Comet to the limits above; 437680e fails both. `cost/run.sh` holds the rasteriser. Taking out the page clip, the arc, the old glint of a hop, the cut around the dots, the redraw of the dots, the band's wait or the spread comet makes a test fail. Painting the rest of the hidden comet when the orbit starts is a precaution that no test reaches. Thread sanitizer: clean.
+
+**The CI failure at 3513b93.** `test_scenes` passed on the Mac and failed in CI: 29,816 px painted in one frame on Comet's way to Error, limit 24,000.
+
+- **The fault was real.** The eyes follow the bot while the iris still covers them. Each frame put their new boxes on the waiting list beside the old, nearly equal ones. When the opening reached them, one frame painted them all, up to 37,720 px for about 8,000 on the glass. The picture was right, the work was not.
+- **Neither the compiler nor the OS decided it, one frame did.** The tests waited for a moment's sprites with the test clock running. The slower runner needed one more poll, so every later scene began 1/60 s later in the bot's motion. One extra frame on the Mac gives CI's twelve pixel counts exactly.
+- **Fix.** `gather()` in `bot_face.c` joins a box with a waiting one when they overlap and the joined box is no larger than both. Over 112 start phases 88 broke a limit before, none does now. The most painted in a frame fell from 37,720 to 19,212 px, painted and drawn together from 57,152 to 48,720. No limit changed. The replay moves by 0.6 ms at most, up or down: Comet to Waiting or Error still passes 40 ms in it.
+- **Tests.** `test_bot_face phases` runs the scenes from six fixed phases, and c8ec0b2 fails six checks in it. `moment_begins()` holds the clock at the moment's planned start until the sprites are ready. Logs with a bake 0, 60 and 400 ms longer are byte for byte the same.
 
 **Memory.** Image 2,737,440 to 2,742,560 B, static internal RAM +1,088 B, static PSRAM +6,880 B, PSRAM heap +5,280 B. `test_np_client.c` counts both PSRAM figures. No new task, timer or per-frame allocation. `two_core` still needs an estimated 2,064 of 4,096 B.
 

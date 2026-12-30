@@ -1141,6 +1141,8 @@ if [ "$TITLE_FONT" = 1 ]; then
     FACE_JOBS+=($!)
     "${OUT}_bot_face" load >"$OUT_DIR/face-2-load.log" 2>&1 &
     FACE_JOBS+=($!)
+    "${OUT}_bot_face" phases >"$OUT_DIR/face-5-phases.log" 2>&1 &
+    FACE_JOBS+=($!)
     for FACE in sol comet; do
         "${OUT}_bot_face" "$FACE" ${BOT_FACE_SHOTS:+"$BOT_FACE_SHOTS"} >"$OUT_DIR/face-3-$FACE.log" 2>&1 &
         FACE_JOBS+=($!)
