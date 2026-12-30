@@ -49,7 +49,8 @@ def summary(log):
     for key, scale, unit in (("switch", 1000, "ms"), ("iris_keep", 1000, "ms"), ("reveal", 1000, "ms"), ("wx_ready", 1000, "ms"),
                              ("wipe_prep", 1000, "ms"), ("wipe", 1000, "ms"), ("iris_new", 1000, "ms"), ("iris_new_px", 1, "px"),
                              ("iris_mix", 1000, "ms"), ("wipe_px", 1, "px"),
-                             ("wipe_sends", 1, ""), ("wipe_last", 1000, "ms"), ("next_gap", 1000, "ms"), ("after_gap", 1000, "ms")):
+                             ("wipe_sends", 1, ""), ("wipe_last", 1000, "ms"), ("next_gap", 1000, "ms"), ("after_gap", 1000, "ms"),
+                             ("after_prep", 1000, "ms"), ("after_draw", 1000, "ms"), ("rim_wait", 1000, "ms")):
         seen = [r[key] for r in reveals if r.get(key, (0,))[0]]
         if seen:
             avg = sum(n * a for n, a, _ in seen) / sum(n for n, _, _ in seen)

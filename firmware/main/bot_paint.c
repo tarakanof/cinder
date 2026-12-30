@@ -131,7 +131,8 @@ static int cut(const iris_rect_t *c, const bool *on, uint8_t from[CELLS + 1])
         best[end] = INT_MAX;
         for (int b = end - 1; b >= 0 && on[b]; b--) {
             run = hull(&run, &c[b]);
-            int all = best[b] + cost(&run);
+            int own = cost(&run), all = best[b] + own;
+            if (own >= best[end]) break;
             if (all < best[end]) best[end] = all, from[end] = (uint8_t)b;
         }
     }

@@ -557,7 +557,7 @@ body "$BVC" bot_view_rim_pose | grep -qxF '    s_rim_want = bot_rim_key(p->mood,
     body "$BVC" bot_view_rim_pose | grep -qxF '    rim_sync(t);' &&
     body "$BVC" bot_view_update_rows | grep -qxF '    rim_sync(t);' || WIRING="$WIRING outline-job-from-the-mood-and-swap-from-the-face"
 ! body "$BVC" bot_view_update_rows | grep -q 'rim_raster(' || WIRING="$WIRING no-outline-render-on-the-lvgl-task"
-body "$RSC" rim_slots_run | awk '/if \(!atomic_load\(&s->own\) && atomic_load\(&s->base_gen\) != gen\) \{/ {o = NR} /raster\(ctx, s->buf\[RIM_SLOT_SPARE\], shape, tone, 1\.0f, 1\.0f\);/ {r = NR}
+body "$RSC" rim_slots_run | awk '/if \(!atomic_load\(&s->own\) && atomic_load\(&s->base_gen\) != gen\) \{/ {o = NR} /if \(!raster\(ctx, s->buf\[RIM_SLOT_SPARE\], gen, shape, tone, 1\.0f, 1\.0f\)\) return;/ {r = NR}
     /atomic_store\(&s->base_gen, gen\);/ {g = NR} /\(v == RIM_SLOT_SPARE && !atomic_load\(&s->own\)\)\) continue;/ {s = NR} END {exit !(o && r == o + 1 && g > r && s > g)}' ||
     WIRING="$WIRING rim_task-base-first-into-the-spare-slot"
 body "$RSC" slots_start | awk '/rim_slots_show\(s, RIM_SLOT_BASE, ops\);/ {s = NR} /atomic_store\(&s->own, false\);/ {o = NR} /rim_job_new\(/ {j = NR} END {exit !(o && s < o && o < j)}' ||
@@ -806,7 +806,7 @@ body "$MAINC" ota_frame | awk '/^            s_ota_paused = true;$/ {p = NR} /^ 
     END {exit !(p && i == p + 1 && e == i + 1 && r == e + 1 && q == r + 1)}' || WIRING="$WIRING ota-ends-a-playing-or-offered-demo"
 ! grep -qE 's_(scene_|chase|half|cue|acting|moment_mood|mm_|wxm|orbit)|\b(gc|wxm|mm)_[a-z_]+\(' "$MAINC" || WIRING="$WIRING scene-moment-and-chase-state-stays-behind-their-seams"
 ! grep -qE '\bs_(wipe|dots|reset_|hold_|day_ui|ctl_batch)|\b(day_ui|ctl_batch|lv_arc)_[a-z_]+\(' "$MAINC" || WIRING="$WIRING page-effects-overlays-and-page-ops-stay-behind-their-seams"
-body "$MAINC" page_bot_frame | grep -qxF '    bot_view_direct(s_join_shown == JOIN_NONE ? frame : NULL, open, page_fx_painted);' || WIRING="$WIRING no-direct-paint-under-the-connection-label"
+body "$MAINC" page_bot_frame | grep -qxF '    bot_view_direct(s_join_shown == JOIN_NONE ? frame : NULL, open, page_fx_painted, iris_fx_later);' || WIRING="$WIRING no-direct-paint-under-the-connection-label"
 body "$MAINC" page_bot_frame | grep -qxF '    bool bare = !page_fx_wipe_start() && page_fx_clear(&dots);' &&
     body "$MAINC" page_bot_frame | grep -qxF '    bot_view_sweep(bare ? iris_fx_sweep : NULL, &dots);' || WIRING="$WIRING no-outline-sweep-under-anything-but-the-dots"
 PFC="$D/../../main/page_fx.c"

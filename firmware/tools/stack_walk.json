@@ -146,11 +146,15 @@
   "flush": [
    "display_manager_flush_cb_v9"
   ],
+  "due_rows$isra$0": [
+   "later_rows"
+  ],
   "mix_rows": [
    "sweep_paint"
   ],
   "take_rows": [
    "draw_rows",
+   "due_part",
    "frame_rows",
    "mix_rows",
    "paint_rows"

@@ -36,7 +36,8 @@ typedef struct {
     int shown;
 } rim_slots_t;
 
-typedef void (*rim_slots_raster_t)(void *ctx, void *buf, int shape, int tone, float sx, float sy);
+/* False: it stopped half way because rim_job_live(job, gen) no longer holds; the slot stays unready. */
+typedef bool (*rim_slots_raster_t)(void *ctx, void *buf, unsigned gen, int shape, int tone, float sx, float sy);
 
 void rim_slots_init(rim_slots_t *s, void *const buf[RIM_SLOTS]);
 /* rim task, once woken: the job's base into the spare slot while it is not swapped, then its missing variants, until

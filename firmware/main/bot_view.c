@@ -63,6 +63,7 @@ static TaskHandle_t s_rim_task;
 static int s_rim_want = -1, s_rim_face = -1;
 static float s_rim_ratio = 1.0f;
 static int s_rim_pose_dy;
+static int64_t s_rim_asked;
 static int s_rim_shape = -1;
 static bot_mood_t s_rim_mood = (bot_mood_t)-1;
 static int s_rim_dy;
@@ -201,7 +202,9 @@ typedef struct {
     bot_raster_scratch_t scratch;
 } rim_work_t;
 
-static void rim_raster(rim_image_t *img, int shape, int tone, float sx, float sy, rim_work_t *wk)
+#define RIM_STRIP_ROWS 16
+
+static bool rim_raster(rim_image_t *img, unsigned gen, int shape, int tone, float sx, float sy, rim_work_t *wk)
 {
     double *bx = wk->bx, *by = wk->by;
     float *rx = wk->rx, *ry = wk->ry;
@@ -228,13 +231,17 @@ static void rim_raster(rim_image_t *img, int shape, int tone, float sx, float sy
     img->y = y0 < 0 ? 0 : y0 & ~1;
     img->w = (x1 >= SCREEN_W ? SCREEN_W : (x1 | 1) + 1) - img->x;
     img->h = (y1 >= SCREEN_H ? SCREEN_H : (y1 | 1) + 1) - img->y;
-    bot_raster_stroke(&wk->scratch, img->pixels, NULL, img->w, img->h, img->x, img->y, rx, ry, BOT_RING_POINTS, segs,
-                      (float)(RIM_PX / 2), mood_rgb(bot_rim_mood(tone)), bot_rim_alpha(tone));
+    for (int y = 0; y < img->h; y += RIM_STRIP_ROWS) {
+        if (!rim_job_live(&s_slots.job, gen)) return false;
+        bot_raster_stroke(&wk->scratch, img->pixels + y * img->w, NULL, img->w, LV_MIN(RIM_STRIP_ROWS, img->h - y), img->x, img->y + y, rx, ry, BOT_RING_POINTS, segs,
+                          (float)(RIM_PX / 2), mood_rgb(bot_rim_mood(tone)), bot_rim_alpha(tone));
+    }
     bp_ring_scan(&img->ring, img->pixels, img->x, img->y, img->w, img->h);
     timing_add(SPAN_RIM, timing_now() - t0);
+    return true;
 }
 
-static void rim_raster_cb(void *ctx, void *buf, int shape, int tone, float sx, float sy) { rim_raster(buf, shape, tone, sx, sy, ctx); }
+static bool rim_raster_cb(void *ctx, void *buf, unsigned gen, int shape, int tone, float sx, float sy) { return rim_raster(buf, gen, shape, tone, sx, sy, ctx); }
 
 static void rim_yield(void *ctx)
 {
@@ -350,12 +357,13 @@ static void icon_fill(const uint8_t body[8], const uint8_t feat[8], uint32_t bod
 static uint16_t *s_frame;
 static int s_open_r;
 static bot_view_painted_t s_painted;
+static bot_view_later_t s_later;
 static bot_view_sweep_t s_sweep;
 static lv_area_t s_sweep_dots;
 static bool s_quiet;
 static EXT_RAM_BSS_ATTR bp_boxes_t s_dirty;
 static EXT_RAM_BSS_ATTR bp_ring_t s_was;
-static bool s_ring_dirty;
+static bool s_ring_dirty, s_badge_moves, s_live, s_swept;
 typedef struct {
     int x, y;
     float in, out;
@@ -386,7 +394,7 @@ static void area_add(lv_area_t *a, bool *any, int x1, int y1, int x2, int y2)
     if (y2 > a->y2) a->y2 = y2;
 }
 
-static bool recording(void) { return (s_frame || s_ring_dirty) && lv_obj_is_visible(lv_obj_get_parent(s_label)); }
+static bool recording(void) { return (s_frame || s_ring_dirty || s_live) && lv_obj_is_visible(lv_obj_get_parent(s_label)); }
 
 /* LVGL: a layout pass with invalidation off also swallows the pending moves of other objects, so those go first (docs/features.md, Mood changes in a reveal). */
 static bool quiet_begin(void)
@@ -778,6 +786,8 @@ void bot_view_sweep(bot_view_sweep_t sweep, const lv_area_t *dots)
 {
     s_sweep = sweep;
     s_sweep_dots = *dots;
+    s_live = sweep && s_badge_moves && !s_rim_dy && !s_rim_pose_dy;
+    s_badge_moves = false;
 }
 
 static float glint_head(int idx) { return (float)idx * 360.0f / GLINT_STEPS - 90.0f; }
@@ -1037,6 +1047,7 @@ static void rim_wake(void *ctx)
 static void rim_swapped(void *ctx, int key)
 {
     (void)ctx;
+    timing_add(SPAN_RIM_WAIT, timing_now() - s_rim_asked);
     s_rim_shape = key & BOT_RIM_TRIANGLE ? 1 : 0;
     s_rim_mood = bot_rim_mood(key);
     lv_obj_remove_flag(s_rim_canvas, LV_OBJ_FLAG_HIDDEN);
@@ -1049,8 +1060,9 @@ static void rim_swapped(void *ctx, int key)
 
 static const rim_slots_ops_t RIM_OPS = {.show = rim_canvas_show, .wake = rim_wake, .swapped = rim_swapped};
 
-void bot_view_direct(uint16_t *frame, int radius, bot_view_painted_t painted)
+void bot_view_direct(uint16_t *frame, int radius, bot_view_painted_t painted, bot_view_later_t later)
 {
+    s_later = later;
     s_frame = frame;
     s_open_r = radius;
     s_painted = painted;
@@ -1083,7 +1095,9 @@ bool bot_view_rim_feed(bot_mood_t m, bool asleep, bool shown)
 void bot_view_rim_pose(const bot_pose_t *p, double t)
 {
     if (!s_rim_task) return;
+    int was = s_rim_want;
     s_rim_want = bot_rim_key(p->mood, p->asleep);
+    if (s_rim_want != was) s_rim_asked = timing_now();
     s_rim_face = bot_rim_key(p->face, p->asleep);
     rim_sync(t);
 }
@@ -1162,7 +1176,10 @@ typedef struct {
 } paint_t;
 static paint_t s_paint;
 static EXT_RAM_BSS_ATTR bp_ring_t s_is;
-static atomic_int s_paint_px;
+static atomic_int s_paint_px, s_paint_us;
+static EXT_RAM_BSS_ATTR bp_boxes_t s_job_boxes;
+static EXT_RAM_BSS_ATTR arc_t s_job_arcs[ARCS];
+static int s_job_arcs_n;
 
 static void disc_add(bp_disc_t *d, lv_obj_t *obj, uint32_t rgb, lv_draw_sw_mask_radius_param_t *mask)
 {
@@ -1224,7 +1241,8 @@ static int arc_row(const arc_t *r, uint16_t *out, int y)
 
 static void frame_rows(const void *job, int from, int end)
 {
-    const bp_boxes_t *b = job;
+    (void)job;
+    const bp_boxes_t *b = &s_job_boxes;
     int px = 0;
     for (int y = from; y < end; y++) {
         uint16_t *out = &s_frame[y * SCREEN_W];
@@ -1233,7 +1251,7 @@ static void frame_rows(const void *job, int from, int end)
             bp_row(&s_paint.layers, out, y, b->r[i].x1, b->r[i].x2);
             px += b->r[i].x2 - b->r[i].x1 + 1;
         }
-        for (int i = 0; i < s_arcs_n; i++) px += arc_row(&s_arcs[i], out, y);
+        for (int i = 0; i < s_job_arcs_n; i++) px += arc_row(&s_job_arcs[i], out, y);
         if (!s_paint.ringed) continue;
         int x1[4], x2[4], n = bp_ring_spans(&s_was, &s_is, y, x1, x2);
         for (int i = 0; i < n; i++) {
@@ -1242,6 +1260,41 @@ static void frame_rows(const void *job, int from, int end)
         }
     }
     atomic_fetch_add(&s_paint_px, px);
+}
+
+static void later_rows(int from, int end)
+{
+    int64_t started = timing_now();
+    frame_rows(NULL, from, end);
+    atomic_fetch_add(&s_paint_us, (int)(timing_now() - started));
+}
+
+static void later_end(bool last)
+{
+    layers_end();
+    if (!last) return;
+    timing_add(SPAN_FACE_LATE, atomic_load(&s_paint_us));
+    timing_add(SPAN_FACE_PX, atomic_load(&s_paint_px));
+}
+
+static void frame_paint(void)
+{
+    static const bot_view_rows_ops_t LATER = {layers_begin, later_rows, later_end};
+    int64_t started = timing_now();
+    bool later = s_later && s_later(&LATER);
+    s_paint.ringed = s_ring_dirty;
+    s_job_boxes = s_dirty;
+    memcpy(s_job_arcs, s_arcs, sizeof s_job_arcs);
+    s_job_arcs_n = s_arcs_n;
+    atomic_store(&s_paint_px, 0);
+    atomic_store(&s_paint_us, 0);
+    if (later) return;
+    layers_begin();
+    two_core_start(frame_rows, NULL, SCREEN_H, 8);
+    two_core_finish();
+    layers_end();
+    timing_add(SPAN_FACE_DRAW, timing_now() - started);
+    timing_add(SPAN_FACE_PX, atomic_load(&s_paint_px));
 }
 
 static void sweep_paint(uint16_t *out, const iris_rect_t *r)
@@ -1257,16 +1310,20 @@ static bool plain(void)
 
 static bool sweep_begin(void)
 {
-    if (!s_ring_dirty || !plain()) return false;
+    if (!s_swept || !plain()) return false;
     layers_begin();
+    if (s_glint_idx >= 0 && s_drawn_glint != s_glint_idx) {
+        s_drawn_glint = s_glint_idx;
+        s_glint_changed = true;
+    }
     return true;
 }
 
 static void sweep_end(bool sent)
 {
     if (sent) layers_end();
-    else if (s_ring_dirty) lv_obj_invalidate(s_glint);
-    s_ring_dirty = false;
+    else if (s_swept) lv_obj_invalidate(s_glint);
+    s_ring_dirty = s_swept = false;
     s_dirty.n = 0;
 }
 
@@ -1303,16 +1360,8 @@ static void dirty_paint(void)
         bp_ring_boxes(&s_was, &s_is, &ring);
     }
     if (frame) {
-        int64_t started = timing_now();
-        layers_begin();
-        s_paint.ringed = s_ring_dirty;
-        atomic_store(&s_paint_px, 0);
-        two_core_start(frame_rows, &s_dirty, SCREEN_H, 8);
-        two_core_finish();
-        layers_end();
+        frame_paint();
         for (int i = 0; i < s_arcs_n; i++) s_painted(&s_arcs[i].box);
-        timing_add(SPAN_FACE_DRAW, timing_now() - started);
-        timing_add(SPAN_FACE_PX, atomic_load(&s_paint_px));
         for (int i = 0; i < s_dirty.n; i++) s_painted(&(lv_area_t){s_dirty.r[i].x1, s_dirty.r[i].y1, s_dirty.r[i].x2, s_dirty.r[i].y2});
         for (int i = 0; i < ring.n; i++) s_painted(&(lv_area_t){ring.r[i].x1, ring.r[i].y1, ring.r[i].x2, ring.r[i].y2});
         s_ring_dirty = false;
@@ -1321,7 +1370,10 @@ static void dirty_paint(void)
         s_arcs_n = 0;
         for (int i = 0; i < s_dirty.n; i++) bp_box(&ring, s_dirty.r[i]);
         static const bot_view_sweep_ops_t OPS = {sweep_begin, sweep_paint, sweep_end};
-        if (!s_frame && s_ring_dirty && s_sweep && plain() && off_dots(&ring) && s_sweep(ring.r, ring.n, &OPS)) return;
+        if (!s_frame && (s_ring_dirty || s_live) && s_sweep && plain() && off_dots(&ring) && s_sweep(ring.r, ring.n, &OPS)) {
+            s_swept = true;
+            return;
+        }
         for (int i = 0; i < s_dirty.n; i++) lv_obj_invalidate_area(s_glint, &(lv_area_t){s_dirty.r[i].x1, s_dirty.r[i].y1, s_dirty.r[i].x2, s_dirty.r[i].y2});
         if (s_ring_dirty) {
             lv_area_t whole;
@@ -1523,6 +1575,9 @@ static void circle_hide(lv_obj_t *c)
 
 static void badge_show(const bot_pose_t *p)
 {
+    static double was;
+    s_badge_moves |= p->badge != was;
+    was = p->badge;
     if (p->badge <= 0.01) {
         circle_hide(s_badge_gap);
         circle_hide(s_badge_dot);

@@ -55,7 +55,8 @@ that prepared the next pixel refresh, including any intervening callbacks.
 next_prep and next_wait cover preparation and the wait for refresh start.
 next_pose and next_plain group draw durations by pose update. next_empty
 records elapsed time to a prepared refresh completing without pixels.
-after_gap measures the interval to the second pixel refresh after the wipe.
+after_gap measures the interval to the second pixel refresh after the wipe. after_idle and
+after_prep split it like next_idle and next_prep, and after_draw is that refresh, a sweep included.
 A quiet page can leave long idle intervals here.
 reveal runs from the page-change frame through that same refresh, including any
 wait for artwork. Use isolated switches, since interruptions can cancel or replace a
@@ -69,7 +70,10 @@ pixels sent, transfers and pixels drawn per refresh. reveal_stats.py summarises 
 reveals.
 
 face_step is one step of Sol or Comet with its text, face_draw one area drawn, and face_px the pixels
-a step marked (not a time).
+a step marked (not a time). Classic in a reveal: face_late is the time both cores together spent painting
+it during a refresh, inside draw_NN, and face_draw stays empty; face_px counts its pixels.
+sweep times the areas Classic sends itself after a refresh, inside its duration. rim_wait runs from a new
+mood's outline being asked for to the frame that shows it, a held blink included.
 
 The port is opened with raw termios and DTR/RTS left alone, so opening it does not reset
 the knob. A CINDER1 message lowers the knob's log level to WARN for 30 s.

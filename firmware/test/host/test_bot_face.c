@@ -26,6 +26,10 @@
 #include "two_core.h"
 #include "wx_shift.h"
 
+#ifdef OUTLINE_STALE
+#define bot_view_direct(frame, radius, painted, later) bot_view_direct(frame, radius, painted)
+#endif
+
 #define W IRIS_W
 #define H IRIS_H
 #define LIMIT 4096
@@ -43,6 +47,7 @@ static int s_wants, s_want = -1, s_live, s_fail_from = -1, s_sends, s_px, s_step
 static pthread_mutex_t s_heap = PTHREAD_MUTEX_INITIALIZER;
 static pages_nav_t s_nav = {.order = {0, 1}, .n = 2};
 static double s_t = 100, s_turn;
+static bool s_no_refresh;
 
 static int s_new_px, s_lv_px, s_lv_areas;
 static wx_shift_t s_drift;
@@ -50,7 +55,7 @@ static int s_drifts;
 static char s_warned[200];
 static int s_ahead, s_face_px, s_face_draws, s_painted;
 static bool s_painted_ever;
-static int s_labels, s_outlines, s_sweeps;
+static int s_labels, s_outlines, s_sweeps, s_lates;
 static double s_label_ms, s_ahead_ms;
 static bool s_lettered;
 
@@ -125,6 +130,7 @@ void timing_add(int span, int64_t us)
     if (span == SPAN_FACE_STEP) s_steps++;
     if (span == SPAN_FACE_PX) s_face_px = (int)us;
     if (span == SPAN_FACE_DRAW) s_face_draws++;
+    if (span == SPAN_FACE_LATE) s_lates++;
     if (span == SPAN_IRIS_NEW_PX) s_new_px = (int)us;
     if (span == SPAN_LABEL_AHEAD) s_ahead_ms += label_ms() * (1 - LABEL_COPY), s_lettered = true;
     if (span == SPAN_HOST_LABEL) s_labels++, s_label_ms += s_lettered ? label_ms() * LABEL_COPY : label_ms(), s_lettered = false;
@@ -275,7 +281,7 @@ static void classic_frame(const bot_pose_t *p, double t)
     if (!revealing || p->mood != BOT_WORKING || was != BOT_WORKING) bot_view_set_host(&s_host);
     was = p->mood;
     bot_view_set_offline(s_offline);
-    bot_view_direct(iris_fx_frame(&open), open, painted_cb);
+    bot_view_direct(iris_fx_frame(&open), open, painted_cb, iris_fx_later);
     lv_area_t dots;
     bool bare = !page_fx_wipe_start() && page_fx_clear(&dots);
     bot_view_sweep(bare ? iris_fx_sweep : NULL, &dots);
@@ -330,7 +336,7 @@ static void step(double t)
     }
     bot_face_tick(t, false);
     s_sends = s_px = s_new_px = s_lv_px = s_lv_areas = 0;
-    lv_refr_now(s_disp);
+    if (!s_no_refresh) lv_refr_now(s_disp);
 }
 
 static int whole_diff(int *at)
@@ -963,6 +969,9 @@ static void scenes(int returns, double paint_ms)
 /* Milliseconds the 280 measured returns of 437680e add to the pixels' (docs/features.md, The knob run at 437680e). */
 #define AREA_MS 3.0
 #define BESIDE_MS 4.0
+/* 2b8316d on the knob: face_draw for 1,000 painted px, and how long core 0 waits for the panel for 1,000 sent (wipe_io), of which two thirds count as free for painting. */
+#define PAINT_MS 0.172
+#define IDLE_MS 0.052
 #ifdef RASTER_SLOW
 #define OUTLINE_S 0.21
 #define EYE_MS 0.70
@@ -977,7 +986,9 @@ static double replay_ms(double paint_ms)
 {
     static const double PREP[] = {[BOT_STYLE_CLASSIC] = 4.6, [BOT_STYLE_SOL] = 3.1, [BOT_STYLE_COMET] = 4.4};
     const bot_style_t style = bot_face_style();
-    double prep = PREP[style] + (s_ahead_ms > 0 ? LETTERS_MS : 0) + (s_label_ms > 10 ? 17 : s_label_ms > 0 ? 2.1 : 0) + paint_ms * 1e-3 * (style == BOT_STYLE_CLASSIC && !s_face_px ? s_inner_px + s_ring_px / 2 : style == BOT_STYLE_CLASSIC ? s_face_px : s_painted), draw;
+    const bool late = style == BOT_STYLE_CLASSIC && s_lates;
+    const double beside_wire = late ? PAINT_MS * 1e-3 * s_face_px : 0;
+    double prep = PREP[style] + (s_ahead_ms > 0 ? LETTERS_MS : 0) + (s_label_ms > 10 ? 17 : s_label_ms > 0 ? 2.1 : 0) + paint_ms * 1e-3 * (style == BOT_STYLE_CLASSIC && !s_face_px ? s_inner_px + s_ring_px / 2 : style == BOT_STYLE_CLASSIC ? s_face_px : s_painted) - beside_wire, draw;
     if (style == BOT_STYLE_CLASSIC && s_eyes_drawn == s_t && !s_eyes_ahead) {
         int most = 0;
         for (int e = 0; e < 2; e++) {
@@ -988,7 +999,7 @@ static double replay_ms(double paint_ms)
         prep += EYE_MS * 1e-3 * most;
     }
     if (page_fx_wipe_start() || page_fx_finishing(s_t)) {
-        draw = 0.26 + (s_lv_px ? 0.75 : 0) + 0.245e-3 * s_lv_px + 0.108e-3 * s_px + 0.133 * s_sends;
+        draw = 0.26 + (s_lv_px ? 0.75 : 0) + 0.245e-3 * s_lv_px + 0.108e-3 * s_px + 0.133 * s_sends + fmax(0, beside_wire - IDLE_MS * 1e-3 * s_px);
     } else {
         int own = s_px > s_lv_px ? s_px - s_lv_px : 0;
         draw = 0.5 + 0.113e-3 * s_lv_px + 0.108e-3 * own + (own > 4 ? 0.133 * s_sends : 0);
@@ -1001,6 +1012,9 @@ static double replay_ms(double paint_ms)
 
 /* Gaps before the outline's swap, in its frame and after it. */
 static struct { double sum[3], most[3]; int n[3]; } s_part;
+
+/* When core 1 has the new outline after the page opens, and its next ones; 0: OUTLINE_S after the mood. */
+static double s_first_s, s_each_s;
 
 typedef struct {
     double worst, next, after, late_work;
@@ -1021,15 +1035,15 @@ static replay_t replay_return(const scene_t *sc, double late, double paint_ms, d
         if (!changed && s_t >= t0 + late - 1e-6) {
             changed = true;
             stale = moves && outline_begun(5);
-            ready = s_t + (stale ? 1.5 : 1) * OUTLINE_S;
+            ready = s_first_s > 0 ? t0 + s_first_s : s_t + (stale ? 1.5 : 1) * OUTLINE_S;
             bot_set_mood(&s_bot, sc->to, s_t);
             if (sc->place) s_host = s_place[1];
         }
         if (changed && moves && !stale && s_t >= ready) {
             if (outline_begun(5)) outline_pass();
-            ready = s_t + OUTLINE_S;
+            ready = s_t + (s_first_s > 0 ? s_each_s : OUTLINE_S);
         }
-        s_labels = 0;
+        s_labels = s_lates = 0;
         s_label_ms = s_ahead_ms = 0;
         step(s_t);
         if (stale) outline_pass(), stale = false;
@@ -1103,6 +1117,43 @@ static void replays(int returns, double paint_ms)
         if (s_part.n[1])
             printf("replay %s, %s: mean / max gap %.1f / %.1f ms before the outline's swap, %.1f / %.1f in its frame (%d), %.1f / %.1f after it\n", bot_style_name(bot_face_style()), sc->name,
                    s_part.sum[0] / fmax(1, s_part.n[0]), s_part.most[0], s_part.sum[1] / s_part.n[1], s_part.most[1], s_part.n[1], s_part.sum[2] / fmax(1, s_part.n[2]), s_part.most[2]);
+    }
+}
+
+/* The knob run of 2b8316d: the mood changes in the frame that opens the page. OUTLINE_STALE: core 1 first ends an outline of the old mood. */
+#ifdef OUTLINE_STALE
+#define STALE_S 0.2
+#else
+#define STALE_S 0
+#endif
+
+static void landings(int returns, double paint_ms)
+{
+    static double gap[60000];
+    static const int PICK[] = {2, 5};
+    scene_places();
+    for (int c = 0; c < 2; c++) {
+        scene_t sc = SCENES[PICK[c]];
+        double all = 0, next = 0, after = 0, most_next = 0, most_after = 0;
+        int n = 0, late = 0, slow = 0;
+        sc.from = BOT_WAITING;
+        for (int j = 0; j < returns; j++) {
+            scene_reset(&sc);
+            s_t += 0.01 * (j % 17);
+            s_first_s = STALE_S + 0.18 + 0.045 * (j * 5 % 11) / 10;
+            s_each_s = 0.1;
+            replay_t r = replay_return(&sc, 0, paint_ms, gap + n);
+            n += r.gaps;
+            late += r.late > 0;
+            next += r.next, after += r.after;
+            most_next = fmax(most_next, r.next), most_after = fmax(most_after, r.after);
+            slow += r.after >= 30;
+        }
+        s_first_s = 0;
+        qsort(gap, (size_t)n, sizeof *gap, by_double);
+        for (int i = 0; i < n; i++) all += gap[i];
+        printf("landing Classic, waiting %s, %d returns: gap mean %.2f, p95 %.2f, max %.2f ms, %d returns over 40; after the reveal: first gap mean %.2f, max %.2f, second mean %.2f, max %.2f, %d of 30 ms or more\n", sc.name, returns,
+               all / n, gap[n * 95 / 100], gap[n - 1], late, next / returns, most_next, after / returns, most_after, slow);
     }
 }
 
@@ -1214,6 +1265,72 @@ static void test_late_swaps(void)
     CHECK(s_sweeps - sweeps > 60 && beside > 40, "%d sweeps, %d beside the page dots", s_sweeps - sweeps, beside);
     CHECK(most < 130000, "a sweep's frame sends %d px", most);
     printf("late swaps: %d sweeps, %d beside the page dots, at most %d px a frame, %d frames equal a full redraw\n", s_sweeps - sweeps, beside, most, frames);
+}
+
+/* The knob run of 2b8316d: the mood changes in the frame that opens the page, so the badge still fades when the reveal ends. */
+static void test_landings(void)
+{
+    static const bot_mood_t TO[] = {BOT_WORKING, BOT_ERROR, BOT_DONE};
+    static const int OFF[][2] = {{0, 0}, {-4, 2}, {2, -4}, {4, 4}};
+    static const double FPS[] = {60, 50, 45, 40};
+    int seen = s_ahead, frames = 0, lates = 0, draws = 0, fading = 0, skipped = 0;
+    s_paced = true;
+    s_nav = (pages_nav_t){.order = {0, 1, 1, 1, 1, 1, 1}, .n = 7};
+    dots_refresh(&s_nav);
+    s_drift = (wx_shift_t){0};
+    for (int k = 0; k < 48 && failures < 20; k++) {
+        int before = failures, at, after = 0;
+        bool beside = OFF[k / 4 % 4][0] > 2, hopped = false;
+        double fps = FPS[k % 4];
+        lv_obj_set_style_translate_x(s_page, OFF[k / 4 % 4][0], 0);
+        lv_obj_set_style_translate_y(s_page, OFF[k / 4 % 4][1], 0);
+        page_go(&s_nav, 1, s_t += 1 / 60.0);
+        for (int i = 0; i < 40; i++) step(s_t += 1 / 60.0);
+        bot_set_mood(&s_bot, k & 1 ? BOT_WAITING : BOT_DONE, s_t);
+        outline_wait();
+        for (int i = 0; i < 60 + k; i++) step(s_t += 1 / 60.0);
+        s_lates = s_face_draws = 0;
+        double t0 = s_t += 1 / 60.0;
+        outlines_hold(true);
+        page_go(&s_nav, -1, t0);
+        bot_set_mood(&s_bot, TO[k % 3] == BOT_DONE && !(k & 1) ? BOT_WORKING : TO[k % 3], t0);
+        double ready = t0 + 0.16 + 0.02 * (k % 5);
+        for (int i = 0; after < 14; i++) {
+            s_no_refresh = k % 5 == 4 && i % 7 == 5 && page_fx_wipe_start();
+            step(s_t = t0 + i / fps);
+            if (s_t >= ready) outline_pass(), ready += 0.1;
+            if (s_no_refresh) {
+                s_no_refresh = false;
+                skipped++;
+                continue;
+            }
+            if (page_fx_wipe_start()) {
+                ahead("a landing");
+                continue;
+            }
+            if (page_fx_finishing(s_t)) continue;
+            after++;
+            frames++;
+            const bot_tween_t *badge = &s_bot.badge;
+            bool fades = badge->from != badge->to && s_t < badge->start + badge->dur && !s_bot.hopping && !hopped && !beside;
+            hopped = s_bot.hopping;
+            fading += fades;
+            CHECK(!fades || s_lv_areas <= 1, "LVGL draws %d areas beside a moving badge, frame %d after the reveal", s_lv_areas, after);
+            int n = panel_diff(&at);
+            CHECK(!n, "%d px of the panel are not the page's %d frames after the reveal, first %d,%d", n, after, at % W, at / W);
+        }
+        outlines_hold(false);
+        lates += s_lates, draws += s_face_draws;
+        CHECK(failures == before, "landing %d at %.0f fps, mood to %d", k, fps, s_bot.mood);
+        for (int i = 0; i < 60; i++) step(s_t += 1 / 60.0);
+    }
+    s_paced = false;
+    s_nav = (pages_nav_t){.order = {0, 1}, .n = 2};
+    dots_refresh(&s_nav);
+    CHECK(skipped > 10, "%d frames whose refresh never came", skipped);
+    CHECK(fading > 100, "%d frames after a reveal with a fading badge", fading);
+    CHECK(lates > 300 && !draws, "%d frames painted while the panel takes others, %d before", lates, draws);
+    printf("landings: %d frames of a reveal and %d after it equal a full redraw, %d painted beside the sending\n", s_ahead - seen, frames, lates);
 }
 
 static void drift_home(void)
@@ -1945,6 +2062,8 @@ int main(int argc, char **argv)
         test_swaps();
         test_late_swaps();
         drift_home();
+        test_landings();
+        drift_home();
         test_eyes_clear();
         test_drift_step();
         test_swipes();
@@ -1953,6 +2072,7 @@ int main(int argc, char **argv)
         test_swaps();
         test_late_swaps();
         drift_home();
+        test_landings();
     } else if (!strcmp(what, "eyes")) {
         scene_places();
         test_eyes_clear();
@@ -1979,6 +2099,8 @@ int main(int argc, char **argv)
     } else if (!strcmp(what, "replay")) {
         for (int i = 0; i < BOT_STYLES; i++, to_style(bot_style_step(bot_face_style(), 1)))
             if (argc <= 3 || !strcmp(argv[3], bot_style_name(bot_face_style()))) replays(arg ? atoi(arg) : 70, 0.31);
+    } else if (!strcmp(what, "landings")) {
+        landings(arg ? atoi(arg) : 70, 0.31);
     } else if (!strcmp(what, "beats")) {
         for (int i = 0; i < BOT_STYLES; i++) {
             test_beats();

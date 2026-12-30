@@ -37,7 +37,7 @@ void rim_slots_run(rim_slots_t *s, rim_slots_raster_t raster, void (*yield)(void
     int shape, tone;
     if (!rim_job_take(&s->job, &gen, &shape, &tone)) return;
     if (!atomic_load(&s->own) && atomic_load(&s->base_gen) != gen) {
-        raster(ctx, s->buf[RIM_SLOT_SPARE], shape, tone, 1.0f, 1.0f);
+        if (!raster(ctx, s->buf[RIM_SLOT_SPARE], gen, shape, tone, 1.0f, 1.0f)) return;
         RS_RACE_POINT(s, 1);
         atomic_store(&s->base_gen, gen);
         RS_RACE_POINT(s, 2);
@@ -49,7 +49,7 @@ void rim_slots_run(rim_slots_t *s, rim_slots_raster_t raster, void (*yield)(void
         int v = s->order[k];
         if (atomic_load(&s->var_gen[v]) == gen || (v == RIM_SLOT_SPARE && !atomic_load(&s->own))) continue;
         RS_RACE_POINT(s, 3);
-        raster(ctx, s->buf[v], shape, tone, s->sx[v], s->sy[v]);
+        if (!raster(ctx, s->buf[v], gen, shape, tone, s->sx[v], s->sy[v])) return;
         RS_RACE_POINT(s, 4);
         atomic_store(&s->var_gen[v], gen);
         yield(ctx);

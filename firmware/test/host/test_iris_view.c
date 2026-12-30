@@ -183,7 +183,7 @@ static void bot_frame(double t, double lid)
     if (!page_fx_clip_rows(&y1, &y2)) y1 = 0, y2 = -1;
     int open;
     uint16_t *frame = iris_fx_frame(&open);
-    bot_view_direct(frame, open, iris_fx_painted);
+    bot_view_direct(frame, open, iris_fx_painted, iris_fx_later);
     bot_view_sweep(page_fx_wipe_start() ? NULL : iris_fx_sweep, &(lv_area_t){0, 0, -1, -1});
     bot_view_rim_feed(p.mood, p.asleep, true);
     bot_view_rim_pose(&p, t);

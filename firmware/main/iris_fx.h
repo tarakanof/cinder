@@ -20,6 +20,8 @@ void iris_fx_set(int radius);
 uint16_t *iris_fx_frame(int *radius);
 /* Even-aligned area just painted there. */
 void iris_fx_painted(const lv_area_t *a);
+/* bot_view_later_t: the rows go into the new page while the panel takes other pixels, those that LVGL draws into right before it does. */
+bool iris_fx_later(const bot_view_rows_ops_t *ops);
 /* bot_view_sweep_t, while no reveal runs. A later call replaces what still waits. */
 bool iris_fx_sweep(const iris_rect_t *r, int n, const bot_view_sweep_ops_t *ops);
 /* Ends a running reveal and redraws the screen whole. */

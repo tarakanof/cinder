@@ -35,6 +35,10 @@ static EXT_RAM_BSS_ATTR iris_rect_t s_swept[BP_BOXES];
 static int s_swept_n;
 static const bot_view_sweep_ops_t *s_ops;
 static bool s_sweeping;
+static const bot_view_rows_ops_t *s_due;
+static bool s_due_open;
+static int s_due_from;
+static EXT_RAM_BSS_ATTR bool s_row_done[IRIS_H];
 
 static bool reaches(const lv_area_t *a, int r)
 {
@@ -98,6 +102,45 @@ static bool band_waits(int busy_px)
     return true;
 }
 
+static void due_rows(const void *job, int from, int end)
+{
+    (void)job;
+    for (int y = from, to; y < end; y = to + 1) {
+        for (to = y; to < end && !s_row_done[to]; to++) s_row_done[to] = true;
+        if (to > y) s_due->rows(y, to);
+    }
+}
+
+static void due_open(void)
+{
+    if (s_due && !s_due_open) s_due->begin();
+    s_due_open = s_due != NULL;
+}
+
+static void due_close(bool last)
+{
+    if (s_due_open) s_due->end(last);
+    s_due_open = false;
+    if (last) s_due = NULL;
+}
+
+static void due_part(const void *job, int from, int end) { due_rows(job, s_due_from + from, s_due_from + end); }
+
+static void due_paint(int y1, int y2)
+{
+    due_open();
+    s_due_from = y1;
+    two_core_start(due_part, NULL, y2 - y1 + 1, MIX_ROWS);
+    two_core_finish();
+}
+
+static void due_now(void)
+{
+    if (!s_due) return;
+    due_paint(0, IRIS_H - 1);
+    due_close(true);
+}
+
 static void plan_drawing(void)
 {
     lv_area_t *inv = s_disp->inv_areas;
@@ -128,6 +171,8 @@ static void plan_drawing(void)
     s_busy_px = 0;
     memset(s_disp->inv_area_joined, 0, sizeof s_disp->inv_area_joined);
     s_disp->inv_p = (uint32_t)m;
+    for (int i = 0; i < m && s_due; i++) due_paint(inv[i].y1, inv[i].y2);
+    due_close(false);
 }
 
 static void wait_sent(void)
@@ -147,8 +192,12 @@ static void mix_rows(const void *job, int from, int end)
 {
     const stripe_t *m = job;
     int w = m->r.x2 - m->r.x1 + 1;
-    if (s_sweeping) s_ops->paint(m->out + from * w, &(iris_rect_t){m->r.x1, m->r.y1 + from, m->r.x2, m->r.y1 + end - 1});
-    else iris_mix(m->out + from * w, w, &s_pages, &(iris_rect_t){m->r.x1, m->r.y1 + from, m->r.x2, m->r.y1 + end - 1});
+    if (s_sweeping) {
+        s_ops->paint(m->out + from * w, &(iris_rect_t){m->r.x1, m->r.y1 + from, m->r.x2, m->r.y1 + end - 1});
+        return;
+    }
+    if (s_due) due_rows(NULL, m->r.y1 + from, m->r.y1 + end);
+    iris_mix(m->out + from * w, w, &s_pages, &(iris_rect_t){m->r.x1, m->r.y1 + from, m->r.x2, m->r.y1 + end - 1});
 }
 
 static void mix_start(const iris_rect_t *r, uint16_t *out)
@@ -213,11 +262,13 @@ static void send(const iris_rect_t *r)
 static void finish(void)
 {
     s_on = s_running = false;
+    due_close(true);
     lv_display_set_flush_cb(s_disp, s_flush);
 }
 
 static void send_mix(void)
 {
+    due_open();
     int n = iris_rects(s_shown, s_radius, s_ring);
     s_shown = s_radius;
     iris_open(&s_pages, s_shown);
@@ -230,6 +281,7 @@ static void send_mix(void)
     if (s_waits) push(NULL);
     s_redo_n = 0;
     if (s_shown >= IRIS_END) finish();
+    else due_now();
 }
 
 static void sweep(void)
@@ -312,6 +364,7 @@ static bool capture_page(void)
 
 static void capture_mix(void)
 {
+    due_now();
     int n = iris_rects(0, s_shown, s_ring);
     iris_open(&s_pages, s_shown);
     for (int i = 0; i < n; i++) iris_mix(s_old + s_ring[i].y1 * IRIS_W + s_ring[i].x1, IRIS_W, &s_pages, &s_ring[i]);
@@ -353,6 +406,7 @@ bool iris_fx_sweep(const iris_rect_t *r, int n, const bot_view_sweep_ops_t *ops)
 void iris_fx_set(int radius)
 {
     if (!s_on) return;
+    due_now();
     s_running = true;
     if (radius > s_radius) s_radius = radius;
     lv_inv_area(s_disp, &corner);
@@ -368,6 +422,15 @@ void iris_fx_painted(const lv_area_t *a)
 {
     s_busy_px += (int)lv_area_get_size(a);
     send_again(a);
+}
+
+bool iris_fx_later(const bot_view_rows_ops_t *ops)
+{
+    if (!s_on || !s_running) return false;
+    due_now();
+    memset(s_row_done, 0, sizeof s_row_done);
+    s_due = ops;
+    return true;
 }
 
 void iris_fx_cancel(void)
