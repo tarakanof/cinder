@@ -227,7 +227,7 @@ Run `firmware/test/host/run.sh` with LVGL present as described under Build and t
 
 After a change to the iris's sending, `two_core.c` or a renderer's row split, also run `firmware/test/host/tsan.sh` (thread sanitizer, about a minute; [scope and the one suppression](features.md#transition-stalls-2026-12-30)) and `python3 firmware/tools/stack_walk.py firmware/build/cinder.elf two_core`.
 
-`firmware/test/host/paced.sh [other firmware directory]` estimates the frame times of returns to Sol and Comet on the knob from the pixels each frame draws and sends ([method and limits](features.md#comet-on-the-ring)). It checks nothing, reads low in Comet's slowest frames and does not replace a knob run.
+`firmware/test/host/paced.sh [other firmware directory]` estimates the frame times of returns to Sol and Comet on the knob from the pixels each frame draws and sends ([method and limits](features.md#comet-on-the-ring)). With `SCENES=120` it compares returns on all three faces with a constant mood, a new label and mood changes ([what it assumes](features.md#mood-changes-in-a-reveal)). It checks nothing, reads low in Comet's slowest frames and does not replace a knob run.
 
 For the paired knob, follow the live-device rules before testing. The following optional measurement switches pages over USB. It uses the current app and resets only timing counters. Start on the working bot with weather one step forward, set `port` to the verified knob port, and run from the repo root. Use the same weather scene, bot mood and dwell sequence when comparing builds. Stop if the visible page order or mood changes. Do not replay an unacknowledged input until a snapshot confirms the current page.
 
