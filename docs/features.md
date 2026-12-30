@@ -19,7 +19,7 @@ What made it smooth (refresh ms, before → after): 3-layer glow lines 250 → e
 - **Never log from the LVGL task**: USB-Serial/JTAG console writes can stall without a reader; stats log runs in its own task.
 - LVGL task stack is 8 KB (BSP default): keep big scratch arrays static (one overflow crash seen). `tri_build`'s 5.8 KB table scratch was the last such local until 0.9.32 ("Task stacks and internal RAM").
 - `idf.py -DCMAKE_C_FLAGS=...` is cached in `build/toolchain/cflags` and silently persists; use source defines or `fullclean`.
-- **Outline squash**: 11 pre-rendered variants (5 squash, base, 5 stretch, ~4.8 MB PSRAM) drawn by a core-1 task after each mood change (~1.3 s); the LVGL task is pinned to core 0 (BSP copy). Hop frames ~40-60 ms. LVGL image scale transform was ~160 ms/frame. Redrawing only the ring as 20 slices or 4 bands was no faster (~3 ms fixed cost per area) and **broke the ring at the seams** (areas reach the panel at different times), so the outline is invalidated as one area.
+- **Outline squash**: 11 pre-rendered variants (5 squash, base, 5 stretch, ~4.8 MB PSRAM) drawn by a core-1 task after each mood change (~1.3 s); the LVGL task is pinned to core 0 (BSP copy). Hop frames ~40-60 ms. LVGL image scale transform was ~160 ms/frame. Redrawing only the ring as 20 slices or 4 bands was no faster (~3 ms fixed cost per area) and **broke the ring at the seams** (areas reach the panel at different times), so LVGL redraws the outline as one area. Since 2026-12-30 a mood change is [swept](#the-knob-run-at-437680e) past LVGL instead; a hop still takes the one area.
 - **Hop tuned for the knob** (user): 1.0 s instead of 0.62 s, squash × 0.75 (`BOT_HOP_DURATION_S`, `BOT_HOP_SQUASH`).
 - **No tear sync possible (re-checked 2026-10-05, #42)**: with TEON now sent with its parameter byte (the init table sent 0 bytes; RDDSM 0x0E reads 0x80 = TE on), no free GPIO (7, 15, 16, 18, 21, 38-42, 45-48) toggles: all follow their pull-up/pull-down, so TE is not routed to the ESP. Panel reads work over a 3-wire half-duplex SPI device on SIO0 (GPIO13) with CS (GPIO12) driven by hand at 5 MHz (0x0A → 0x9C, 0x0C → 0x55, 0xDA → 0x53, 0x52 → brightness), but GSL 0x45 always reads 0, so no scanline either. Earlier note: the schematic's "TE" on GPIO38 floats on this unit (TE waits always time out, idle level random across boots), and the adapter's TE mode needs a 440 KB full-frame buffer that only PSRAM can hold, which QSPI DMA can't send (ESP_ERR_NO_MEM). Some tearing during the hop remains; smaller per-frame motion reduces it.
 - Free memory at runtime (bot face): internal ~125 KB (largest block 54 KB), PSRAM ~3 MB before the 11 variants. Wi-Fi will need internal RAM: don't grow the DMA draw buffers.
@@ -2679,7 +2679,7 @@ A frame has 16.67 ms at 60 Hz. Besides the drawing it pays about 2 ms per area a
 
 ### Transition stalls (2026-12-30)
 
-**Status: a working Comet missed the 40 ms limit on the knob at 365c7cf, and all three faces missed it at f8be30f when the mood changed in the return. Both are changed since and wait for a new run.** At 365c7cf Classic and Sol stayed under 28 ms on every return.
+**Status: at 437680e, with a mood change in the return, Classic missed the 40 ms limit on 8 of 70 returns (15 to Error) and Comet on 6. Sol missed none. [Both are changed since](#the-knob-run-at-437680e) and wait for a new run.** At 365c7cf Classic and Sol stayed under 28 ms on every return.
 
 #### Comet on the ring
 
@@ -2757,7 +2757,7 @@ firmware/test/host/paced.sh /tmp/old/firmware                # before
 
 #### Mood changes in a reveal
 
-**Status: changed after the knob run of f8be30f, not on the knob yet.** The "before" evidence is that run (build `7bf2e78d`); every "now" figure is counted or modelled on the host.
+**Status: superseded for Classic, and measured since.** The [knob run at 437680e](#the-knob-run-at-437680e) shows what the version described here did, and what replaced its painting of the ring, eyes and badge. The "before" evidence below is the run of f8be30f (build `7bf2e78d`); every "now" figure is that version, counted or modelled on the host.
 
 **What the knob showed.** A `bot.working` demo scene started on Weather with the live session waiting, so page, mood, host label and status text changed together. Over 40 ms: Classic 2 of 40 returns (89.81 ms at worst), Sol 3 of 40 (48.17), Comet 12 of 70 (48.18). None of 90 returns with a steady mood did. The trigger alone is not the cause: on the host, returns to a constant Working stay under 34 ms on every face, and a label change alone under 21 on Classic.
 
@@ -2777,7 +2777,7 @@ Comet's orbit and the iris's ring are the load these land on, not the cause: the
 - `line_set` leaves an unchanged line alone, and a line is as wide as its text plus 2 px a side. The glyphs stay on the same pixels.
 - During a reveal Classic's ring is painted straight into the page the iris draws ahead, as its glint already was, whenever both outlines keep between 181 and 212 px from the centre: the round one and one squash step. What lies over it (badge, label, eyes, page dots) is redrawn there by LVGL.
 - The label's letters are drawn while the new outline is still being rasterised (`label_ahead`), and only copied when it shows. The angle table for the glint chase is made when a chase first needs it, so that frame has more to do.
-- **Outside a reveal the outline still swaps as one area.** Splitting it there was no faster and broke the ring at the seams (see [Bot face](#bot-face-step-2-and-rendering-performance-measured-2026-10-03)).
+- Outside a reveal the outline still swapped as one area in this version; it is [swept](#the-knob-run-at-437680e) since. Splitting it through LVGL was no faster and broke the ring at the seams (see [Bot face](#bot-face-step-2-and-rendering-performance-measured-2026-10-03)).
 
 Moods, texts, colours, timing, the curve, the lids and the orbit are as before. The label in a reveal can follow a new host one frame later.
 
@@ -2868,6 +2868,99 @@ SCENES_ICON=1 SCENES=120 firmware/test/host/paced.sh                    # labels
 5. For each return over 40 ms note `iris_new_px`, `mid_calc`, `host_label` and `label_ahead`. 164,000 px on Classic means a hop, the triangle or a swap the painter refused.
 6. Repeat step 3 on Classic with `bot.error` to size the triangle, which is expected to miss 40 ms.
 7. Watch Classic's ring, badge, label and tool icon while they change in a reveal: no gap in the ring, no hole in the icon, no strip missing from happy eyes and none left beside the eyes.
+
+#### The knob run at 437680e
+
+**Status: both causes changed since, not on the knob yet.** Everything under "Measured" is that run (build `536de393`, 0.9.115, 80 MHz, 70 returns a series, raw logs `2026-12-30-iris-536de393.zip` beside the display performance research note). Everything called modelled or counted is from the host.
+
+**Measured.** From Weather the live mood Waiting changes to Working or Error in the frame that opens the bot page. Gaps between LVGL completions, first frame not included.
+
+| Return to | Mean / p95 / max ms | Returns over 40 ms | First gap after the reveal over 40 | Second |
+| --- | ---: | ---: | ---: | ---: |
+| Classic, Working | 19.11 / 32.27 / 54.46 | 8 of 70 | 31 | 8 |
+| Classic, Error | 19.93 / 35.64 / 78.63 | 15 of 70 | 20 | 25 |
+| Sol, Working | 19.43 / 28.29 / 35.09 | 0 of 70 | 0 | 0 |
+| Comet, Working | 22.65 / 36.63 / 44.22 | 6 of 70 | 0 | 0 |
+| Waiting unchanged: Classic / Sol / Comet | max 33.24 / 25.25 / 25.86 | 0 of 210 | | |
+
+A constant Working could not be measured: a live session kept reporting Waiting.
+
+**What took the time**, from the per-frame rows of all 280 returns and the same frames on the host:
+
+1. **Comet's frame 4 or 5 is slow on nearly every return, not on six.** It takes 35.6 ms on average and more than 30 in 60 of 70. Its neighbours take 14 to 19. It is the frame of the new status. Both halves grow: preparation from 5 to 14 ms, drawing from 8 to 20. Three jobs meet there: the new text (19,500 px through LVGL), a band of the page drawn ahead (28,320 px, together the 47,820 px of the log) and the whole comet, about 25,000 px, painted where nobody can see it for another 100 ms.
+2. **Classic stays slow after its outline has changed.** Its frames take 16 to 18 ms before the swap, 41 on average in it (61 with the triangle) and then 28 to 40 until the reveal ends. The badge is why: while it fades, LVGL redraws two filled circles, a box of 118 × 118 px, on every frame, and the glint too whenever it passes under them. A small area costs LVGL about 3 ms before its first pixel.
+3. **The triangle** was refused by the painter: one LVGL redraw of 170,000 to 189,000 px.
+4. **After the reveal two different things pass 40 ms.** In the *first* gap most of the time is idle: 29 to 30 ms on average in the late ones, beside 20 to 22 ms of work. The face holds its lids shut and nothing changes until core 1 has the new outline. The *second* gap is the swap itself, 38 ms on Working and 41 to 46 on Error: the outline's whole box through LVGL.
+5. **Core 1 slows core 0.** While it rasterises outlines, plain band frames take 10 to 12 ms to draw against 6.6 to 8.5 without. It drew 7 to 10 outlines at about 200 ms each. By the cost tool half of the 106 ms of pure cycles went into library calls for `fminf` and `fmaxf`.
+
+**What changed.**
+
+- **Comet: one job a frame.** The iris leaves its band for the next frame when 18,000 px or more are due anyway, twice a reveal at most and only while the drawn part is 48 px ahead of the circle. The hidden comet is painted at about 5,000 px a frame, none in the frame of a new text, and at once where the iris arrives. Sol gains from the first rule.
+- **Classic: one painter for all its layers** (`bot_paint.c`): outline, usage arc, glint, badge, eyes, label, row by row on both cores, pixel for pixel what LVGL makes of the same objects. During a reveal LVGL draws nothing of Classic. Each row of an outline image is known to be empty outside a few columns, so the ring, the triangle, the squash steps and a hop cost their own pixels. Of a fading badge only the two rings that move are painted.
+- **After the reveal, and in every later mood change, the new outline is swept**: only the areas where the old or the new one has colour, composed in the draw buffers and sent top to bottom right after LVGL's refresh. LVGL's whole-box redraw stays for a hop, a moment, a chase, a print tint, the offline glyph and anything on top but the page dots, which the sweep cuts out.
+- **The outline rasteriser** does the same arithmetic without the library calls and touches only the columns a stroke reaches. During a reveal the task draws the base and the two settle steps. The other eight, which only a hop shows, follow after it.
+- **The label's letters** are drawn four a frame instead of all at once (14.3 ms on average on the knob, in the page's first frame). A new host during a reveal can show up to about seven frames later.
+
+**Why sweeping does not repeat the broken ring.** The [split outline](#bot-face-step-2-and-rendering-performance-measured-2026-10-03) went through LVGL at about 3 ms an area, so its parts reached the panel up to 60 ms apart. The sweep sends 11 to 19 areas of prepared pixels back to back, left and right of the same rows after each other. By the send costs of [the model](#comet-on-the-ring) that is 10 to 16 ms from first to last, against about 24 for the old single area. **This is an estimate. Tearing has not been looked at**, see step 5.
+
+Moods, colours, texts, the curve, lids, drift, settle and rates are as before.
+
+**Counted on the host**, most in one frame, 21 returns a scene:
+
+| | 437680e | Now |
+| --- | ---: | ---: |
+| Classic, LVGL after the bands, Working / Waiting / Error | 26,212 / 27,932 / 172,176 px | 48 px each |
+| Comet, drawn and painted in the frame of a new status, to Working | 73,512 px | 42,264 px |
+| Sol, drawn before its outer parts show | 47,820 px | 45,488 px |
+| A swap after the reveal, sent | 164,000 to 172,000 px in one area | at most 124,228 px in a frame, circle to triangle |
+
+**Modelled cycles**, one core, no PSRAM time: round outline 106 → 43 ms, triangle 121 → 39, happy eye 11.5 → 4.6. The pixels are identical in a one-off comparison of 20,088 strokes, all outline variants included, with the old code.
+
+**Replayed**, `REPLAY=70 firmware/test/host/paced.sh`. This model is new. It takes its costs from this run: 3 ms for each area LVGL redraws, 4 ms a frame beside the outline task, the measured label times and preparation. The mood changes 0 to 450 ms into the return and the run goes on for a second. Painting is priced at the higher 0.31 ms per 1,000 px.
+
+| Return to | Mean / p95 / max ms, 437680e | Now | Returns over 40, 437680e | Now |
+| --- | ---: | ---: | ---: | ---: |
+| Classic, constant Working | 19.0 / 27.2 / 39.5 | 18.3 / 24.9 / 28.7 | 0 | 0 |
+| Classic, Waiting to Working | 25.0 / 43.6 / 63.3 | 24.4 / 35.7 / 45.7 | 59 | 10 |
+| Classic, the same with a new label | 25.3 / 43.2 / 65.2 | 25.1 / 37.0 / 45.7 | 56 | 16 |
+| Classic, Working to Waiting | 24.5 / 39.4 / 65.8 | 24.1 / 36.5 / 42.2 | 41 | 22 |
+| Classic, Working to Error | 24.5 / 38.8 / 84.4 | 22.8 / 33.5 / 49.3 | 47 | 22 |
+| Comet, constant Working | 22.1 / 36.1 / 40.7 | 22.2 / 35.9 / 40.7 | 2 | 3 |
+| Comet, Waiting to Working | 21.9 / 32.8 / 38.3 | 21.1 / 30.4 / 34.1 | 0 | 0 |
+| Comet, Working to Waiting | 22.6 / 37.7 / 45.4 | 21.5 / 36.8 / 45.4 | 40 | 35 |
+| Comet, Working to Error | 22.7 / 42.2 / 51.0 | 21.6 / 37.5 / 47.3 | 57 | 46 |
+| Sol, constant Working | 19.6 / 25.7 / 28.2 | the same | 0 | 0 |
+| Sol, Waiting to Working | 21.8 / 31.1 / 43.4 | 21.1 / 29.4 / 38.9 | 11 | 0 |
+
+**How far to trust it.** It ranks versions. It does not predict a rate.
+
+- **On Classic it reads high.** For 437680e it gives 56 / 63 ms (mean / max) in the frame of the swap where the knob had 41 / 54, and 78 / 84 for the triangle where it had 61 / 79. After the swap it fits: 35 / 41 against 28 to 38 / 41. Scaled by those ratios, today's 45.7 would be about 39 ms and the triangle's 49.3 about 46.
+- **On Comet it reads low** in the frame of a new status: 38 ms at worst, 44 measured.
+- It changes the mood later than the knob run did, so more swaps fall beside the widest ring.
+- The price of composing a sweep is not in it.
+
+**So 40 ms is not shown for Classic.** The outline swap in the last frames of a reveal is the frame to watch, and with the error triangle it may still miss. 60 Hz is not reached beside the widest ring on any face.
+
+**Not changed:** the idle time in the first gap is shorter because the outline is ready sooner, but a held blink still makes a gap without any work in it. Judge that gap by `next_prep` + `next_draw`. Comet's changes *from* Working, a hop outside a reveal (the whole box through LVGL) and the wait before the first frame are as before.
+
+**Checks.** `test_swaps`, `test_eyes_clear` and `test_drift_step` compare the painter with a full redraw as before, now with the usage arc, the triangle and hops painted. `test_late_swaps` is new: 40 returns with the swap after the reveal, on drifted pages, beside the visible dots, 1,360 frames and 155 sweeps, none differs. `test_iris_view.c` sweeps with one and two buffers through the wire that reads late. `test_scenes` now holds Classic to 500 px of LVGL and Comet to the limits above; 437680e fails both. `cost/run.sh` holds the rasteriser. Taking out the page clip, the arc, the old glint of a hop, the cut around the dots, the redraw of the dots, the band's wait or the spread comet makes a test fail. Painting the rest of the hidden comet when the orbit starts is a precaution that no test reaches. Thread sanitizer: clean.
+
+**Memory.** Image 2,737,440 to 2,742,560 B, static internal RAM +1,088 B, static PSRAM +6,880 B, PSRAM heap +5,280 B. `test_np_client.c` counts both PSRAM figures. No new task, timer or per-frame allocation. `two_core` still needs an estimated 2,064 of 4,096 B.
+
+**Retest on the knob**, once approved:
+
+1. Do steps 1 to 3 of [Repeating the knob run](#repeating-the-knob-run) with this branch's build.
+2. Let the live mood be Waiting. On Weather start the `bot.working` scene with hold, wait 1.3 s, save `timing.py --reset`, end the scene, wait for Weather, reset again. 70 complete returns each on Classic, Sol and Comet.
+3. Repeat step 2 on Classic with `bot.error`.
+4. Run `reveal_stats.py --frames` on each log.
+   - *Comet*: frames 4 and 5 near their neighbours, about 20 ms and not 36, no gap over 40.
+   - *Classic*: `iris_new_px` at most 28,320, frames after the swap near 25 ms, p95 under 30. Note every gap over 40 with its frame number. `face_draw` is the painter's time and `face_px` its pixels.
+   - *After the reveal*: `sweep` has samples when the swap came late, with `after_gap` under 30 ms. `next_gap` may pass 40 with `next_idle` near 30.
+   - *Sol*: still none of 70 over 40.
+   - `rim` should average well under 200 ms.
+5. Film Classic's outline at the swap in slow motion, Waiting to Working and to Error, during a return and again two seconds after one: no break between left and right, no old piece left, badge, label, tool icon and dots whole. Repeat with the usage arc showing.
+6. With no session waiting, measure a constant Working: 70 returns a face. This is still open from the last run.
+7. Read the lowest free internal heap and the LVGL stack from the next checkin (39,828 and 4,632 B in this run).
 
 #### The knob run at 365c7cf
 
