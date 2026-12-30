@@ -1,4 +1,5 @@
 #include <math.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,6 +16,7 @@
 #include "page_canvas.h"
 #include "page_fx.h"
 #include "span_stats.h"
+#include "two_core.h"
 
 #define W IRIS_W
 #define H IRIS_H
@@ -44,6 +46,13 @@ int64_t esp_timer_get_time(void)
 
 static uint32_t tick_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
 
+static struct {
+    pthread_mutex_t m;
+    pthread_cond_t c;
+    lv_area_t a;
+    const uint16_t *px;
+} s_wire = {.m = PTHREAD_MUTEX_INITIALIZER, .c = PTHREAD_COND_INITIALIZER};
+
 static void flush_cb(lv_display_t *d, const lv_area_t *a, uint8_t *px)
 {
     int w = lv_area_get_width(a), stride = (int)d->buf_act->header.stride / 2;
@@ -51,8 +60,43 @@ static void flush_cb(lv_display_t *d, const lv_area_t *a, uint8_t *px)
     s_sends++;
     s_px += (int)lv_area_get_size(a);
     s_odd += a->x1 & 1 || a->y1 & 1 || !(a->x2 & 1) || !(a->y2 & 1);
-    for (int y = a->y1; y <= a->y2; y++) memcpy(&s_fb[y * W + a->x1], (uint16_t *)px + (y - a->y1) * w, (size_t)w * 2);
-    lv_display_flush_ready(d);
+    pthread_mutex_lock(&s_wire.m);
+    CHECK(!s_wire.px, "a transfer starts while the last one is still on the wire");
+    s_wire.a = *a;
+    s_wire.px = (const uint16_t *)px;
+    pthread_cond_broadcast(&s_wire.c);
+    pthread_mutex_unlock(&s_wire.m);
+}
+
+/* Reads the buffer some time after it was handed over, as the panel's DMA does. */
+static void *wire_run(void *arg)
+{
+    pthread_mutex_lock(&s_wire.m);
+    for (;;) {
+        while (!s_wire.px) pthread_cond_wait(&s_wire.c, &s_wire.m);
+        pthread_mutex_unlock(&s_wire.m);
+        usleep(60);
+        int w = lv_area_get_width(&s_wire.a);
+        for (int y = s_wire.a.y1; y <= s_wire.a.y2; y++) memcpy(&s_fb[y * W + s_wire.a.x1], s_wire.px + (y - s_wire.a.y1) * w, (size_t)w * 2);
+        pthread_mutex_lock(&s_wire.m);
+        s_wire.px = NULL;
+        lv_display_flush_ready(arg);
+        pthread_cond_broadcast(&s_wire.c);
+    }
+    return NULL;
+}
+
+static void refresh_wait(void)
+{
+    pthread_mutex_lock(&s_wire.m);
+    while (s_wire.px) pthread_cond_wait(&s_wire.c, &s_wire.m);
+    pthread_mutex_unlock(&s_wire.m);
+}
+
+static void refresh(void)
+{
+    lv_refr_now(s_disp);
+    refresh_wait();
 }
 
 static void round_cb(lv_event_t *e)
@@ -160,7 +204,7 @@ static void step(double t, bool loading)
     page_fx_frame(t, loading);
     if (s_nav.page == BOT) bot_frame(t, page_fx_lid(t));
     s_sends = s_px = 0;
-    lv_refr_now(s_disp);
+    refresh();
 }
 
 static void keep(double t, double since)
@@ -188,7 +232,7 @@ static int glass_diff(const uint16_t *a, const uint16_t *b)
 static void whole(void)
 {
     lv_obj_invalidate(lv_screen_active());
-    lv_refr_now(s_disp);
+    refresh();
 }
 
 static void compare(const char *what)
@@ -219,12 +263,12 @@ static void settle(double t)
 {
     for (int i = 0; i < 40; i++) {
         if (s_nav.page == BOT) bot_frame(t, 0);
-        lv_refr_now(s_disp);
+        refresh();
         if (s_nav.page != BOT) break;
         usleep(3000);
     }
     page_fx_frame(t, false);
-    lv_refr_now(s_disp);
+    refresh();
     whole();
 }
 
@@ -235,6 +279,7 @@ static void go(int dir, double t)
     s_drawn = false;
     s_frames = s_max_px = s_max_sends = s_sum_px = 0;
     page_go(&s_nav, dir, t);
+    refresh_wait();
     CHECK(s_sends == sends && !memcmp(s_was, s_fb, sizeof s_fb), "keeping the old page sends nothing");
 }
 
@@ -337,6 +382,7 @@ static void test_pending(void)
     lv_obj_set_pos(late, 196, 300);
     memcpy(s_inc, s_fb, sizeof s_fb);
     page_go(&s_nav, 1, t0);
+    refresh_wait();
     CHECK(memcmp(s_inc, s_fb, sizeof s_fb), "an update still due shows before the old page is kept");
     memcpy(s_was, s_fb, sizeof s_fb);
     lv_obj_delete(late);
@@ -369,13 +415,13 @@ static void test_cancel(void)
     go(1, t0);
     for (int i = 0; i < 12; i++) step(t0 + i / 60.0, false);
     page_fx_pause();
-    lv_refr_now(s_disp);
+    refresh();
     memcpy(s_inc, s_fb, sizeof s_fb);
     whole();
     CHECK(!memcmp(s_inc, s_fb, sizeof s_fb), "the OTA face's first refresh is whole and unmixed");
     page_fx_frame(t0 + 1, false);
     s_sends = 0;
-    lv_refr_now(s_disp);
+    refresh();
     CHECK(!s_sends && !page_fx_lid(t0 + 0.2), "nothing of the reveal is left");
 }
 
@@ -387,7 +433,10 @@ int main(int argc, char **argv)
     static uint16_t buf[2][W * 60];
     s_disp = lv_display_create(W, H);
     lv_display_set_flush_cb(s_disp, flush_cb);
+    pthread_t wire;
+    CHECK(!pthread_create(&wire, NULL, wire_run, s_disp), "the panel's wire");
     lv_display_add_event_cb(s_disp, round_cb, LV_EVENT_INVALIDATE_AREA, NULL);
+    CHECK(two_core_init(), "the second core helps");
     iris_fx_init(s_disp);
     lv_display_add_event_cb(s_disp, clip_cb, LV_EVENT_RENDER_START, NULL);
     page_canvas_init(s_pool, sizeof s_pool);

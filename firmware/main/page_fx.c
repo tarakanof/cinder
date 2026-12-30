@@ -18,6 +18,7 @@ static int s_active_dot, s_dirty_dots;
 static int s_wipe_dir, s_wipe_edge = -TS_WIPE_BAND_PX;
 static EXT_RAM_BSS_ATTR double s_wipe_t0, s_dots_until;
 static EXT_RAM_BSS_ATTR double s_reveal_t0, s_step_at;
+static EXT_RAM_BSS_ATTR double s_frame_t;
 static bool s_kept, s_iris, s_held, s_opened;
 static int s_radius;
 
@@ -149,6 +150,10 @@ bool page_fx_finishing(double t)
     return !s_wipe_dir && s_wipe_edge <= -TS_WIPE_BAND_PX && s_step_at == t && s_wipe_t0 > 0;
 }
 
+double page_fx_iris_at(void) { return s_iris && s_wipe_dir ? s_reveal_t0 : 0; }
+
+double page_fx_drift_dt(double dt) { return s_wipe_dir || page_fx_finishing(s_frame_t) ? 0 : dt; }
+
 int page_fx_resume_budget_ms(double t)
 {
     double left = (s_step_at - t) * 1000 + (s_iris ? 22 : 14);
@@ -226,6 +231,7 @@ static void iris_frame(double t, bool loading)
 
 void page_fx_frame(double t, bool loading)
 {
+    s_frame_t = t;
     if (s_dots && s_dots_until > 0 && t >= s_dots_until) {
         mark_dots();
         lv_obj_add_flag(s_dots, LV_OBJ_FLAG_HIDDEN);

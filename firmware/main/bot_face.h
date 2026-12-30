@@ -33,6 +33,7 @@ typedef struct {
     const bot_pose_t *pose;
     double lid;        /* the arrival's closure, 0 open */
     bool revealing;    /* a page reveal runs: spend as little as possible beside it */
+    double iris_at;    /* when an iris began to open over the page, 0 without one */
     bool gaze;         /* a knob look, a scripted act or tracking: the pose's gaze wins over Comet's own */
     int act_eyes;      /* a scripted bot_eyes_t, -1 none */
     double turn;       /* the knob's angle, radians clockwise */

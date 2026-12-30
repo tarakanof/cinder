@@ -443,7 +443,6 @@ bot_sol_dirty_t bot_sol_step(bot_sol_t *s, const bot_sol_input_t *in)
     s->angle = remainderf(s->angle + turned, (float)TAU);
 
     bot_sol_shape_t face[BOT_SOL_SHAPES];
-    want_contours(s, push);
     want_face(s, in, push, face);
     bool recolour = first || night != s->night;
     if (recolour) {
@@ -452,6 +451,7 @@ bot_sol_dirty_t bot_sol_step(bot_sol_t *s, const bot_sol_input_t *in)
     }
     s->started = true;
     if (recolour || gap > BOT_SOL_JUMP_S) {
+        want_contours(s, push);
         memcpy(s->held, s->want, sizeof s->want);
         memcpy(s->held[BOT_SOL_KNOTS], s->held[0], sizeof s->held[0]);
         calm_down(s, 0, BOT_SOL_KNOTS);
@@ -468,6 +468,8 @@ bot_sol_dirty_t bot_sol_step(bot_sol_t *s, const bot_sol_input_t *in)
         add_box(&out, &b);
         areas--;
     }
+    if (areas <= 0 || in->hold_aura) return out;
+    want_contours(s, push);
     swap_aura(s, areas, &out);
     return out;
 }

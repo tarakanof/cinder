@@ -1299,7 +1299,7 @@ void temp_face_update(const wx_obs_t *obs, bool offline, double dt)
     int a = wx_job_step(&s_job, &t, dt);
     act(a);
     if (!(a & WX_DO_PAINT)) return;
-    if (wx_shift_tick(&s_shift, &WX_SHIFT_SQUARE, dt)) shift_root();
+    if (wx_shift_tick(&s_shift, &WX_SHIFT_SQUARE, page_fx_drift_dt(dt))) shift_root();
     if (!page_fx_wipe_start()) s_t += dt;
     if (s_t >= WX_ARRIVE_S) wx_drift_tick(&s_cd, dt);
     int tick = (int)floor(s_t * ARRIVE_FPS);

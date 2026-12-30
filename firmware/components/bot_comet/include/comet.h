@@ -16,6 +16,8 @@ extern "C" {
 #define COMET_PUSH_S 0.74
 #define COMET_MAX_RECTS 24
 #define COMET_STARS 27
+/* Nothing of the orbit is nearer to the centre than this, px. */
+#define COMET_ORBIT_IN 169
 #define COMET_SKY_N 861
 #define COMET_TRAIL_N 188
 #define COMET_HALO_N 212
@@ -40,6 +42,7 @@ typedef struct {
     float shut_l, shut_r; /* 0 open, 1 shut; l is the eye on the left of the screen */
     float lids;         /* 0 open, 1 shut: the arrival's lids, over both eyes */
     float push;         /* 0..1, comet_push */
+    double orbit_from;  /* nobody sees the orbit before this time: until then it is drawn, and rests, where it will be */
 } comet_pose_t;
 
 /* Internal to the component. */

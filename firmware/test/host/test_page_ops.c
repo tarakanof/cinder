@@ -210,6 +210,8 @@ static void test_iris(lv_obj_t *wipe)
         CHECK(fabs(page_fx_lid(t0) - 0.78) < 1e-9, "the lids start 78%% closed");
         int32_t lo = 0, hi = 465;
         CHECK(!page_fx_clip_rows(&lo, &hi), "nothing of the new page shows at first");
+        CHECK(page_fx_drift_dt(0.02) == 0, "the drift waits for the reveal");
+        CHECK(page_fx_iris_at() == t0, "the iris opens from the switch");
         page_fx_frame(t0 + 0.05, false);
         CHECK(s_radius == 4, "the opening counts: radius %d", s_radius);
         page_fx_frame(t0 + 0.21, false);
@@ -219,7 +221,9 @@ static void test_iris(lv_obj_t *wipe)
         page_fx_frame(t0 + 0.42, false);
         CHECK(s_radius == IRIS_END && !page_fx_wipe_start() && page_fx_finishing(t0 + 0.42) && page_fx_lid(t0 + 0.42) == 0, "it ends open");
         CHECK(!page_fx_finishing(t0 + 0.44), "for one frame");
+        CHECK(page_fx_drift_dt(0.02) == 0 && !page_fx_iris_at(), "the drift waits for the last frame too");
         page_fx_frame(t0 + 5, false);
+        CHECK(page_fx_drift_dt(0.02) == 0.02, "then its clock runs again");
     }
     double t0 = 1100;
     page_go(&nav, 1, t0);

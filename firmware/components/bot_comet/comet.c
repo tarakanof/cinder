@@ -18,6 +18,8 @@
 #define AREA_MAX (472 * 60)
 #define TRAIL_STEPS 50
 
+_Static_assert(COMET_ORBIT_IN <= CM_ORBIT_R - CM_HALO_R - 1, "the comet's redrawn boxes stay outside COMET_ORBIT_IN");
+
 static float unit(float v) { return v > 0 ? (v < 1 ? v : 1) : 0; }
 static float signed_unit(float v) { return v > -1 ? (v < 1 ? v : 1) : (v <= -1 ? -1 : 0); }
 static float smooth(float v) { v = unit(v); return v * v * (3 - 2 * v); }
@@ -279,7 +281,7 @@ void comet_update(comet_t *c, const comet_pose_t *p, double t, comet_dirty_t *ou
 
     comet_scene_t s = {.text = p->text || p->alert, .warm = p->mood == BOT_ERROR && !p->alert};
     if (orbit) {
-        double age = t - c->orbit_at;
+        double age = (p->orbit_from > t ? p->orbit_from : t) - c->orbit_at;
         s.q = (uint16_t)((uint32_t)(fmod(age, COMET_LAP_S) / COMET_LAP_S * 65536) & 0xFFFF);
         s.comet = (uint8_t)lroundf(255 * smooth((float)(age / FADE_S)));
         if (!s.comet) s.q = 0;

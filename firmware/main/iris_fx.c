@@ -7,16 +7,14 @@
 #include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
-#include "freertos/FreeRTOS.h"
-#include "freertos/semphr.h"
-#include "freertos/task.h"
 #include "iris.h"
 #include "misc/lv_area_private.h"
 #include "timing.h"
+#include "two_core.h"
 
 #define BAND_ROWS 60
 #define LATER 20
-#define SEND_PX 2100
+#define MIX_ROWS 8
 
 static lv_display_t *s_disp;
 static uint16_t *s_old, *s_new, *s_keep;
@@ -26,6 +24,7 @@ static lv_display_flush_cb_t s_flush;
 static bool s_on, s_capturing, s_running, s_through;
 static int s_radius, s_shown, s_drawn_rows, s_px, s_sends, s_new_px;
 static EXT_RAM_BSS_ATTR lv_area_t s_later[LATER], s_redo[LATER];
+static EXT_RAM_BSS_ATTR iris_rect_t s_ring[IRIS_RECTS], s_rest[IRIS_REST];
 static int s_later_n, s_redo_n;
 
 static bool reaches(const lv_area_t *a, int r)
@@ -59,7 +58,7 @@ static void add_area(lv_area_t *list, int *n, int cap, const lv_area_t *a, uint3
 static void send_again(const lv_area_t *changed)
 {
     lv_area_t a = *changed, open = disc_box(s_shown > IRIS_BAND ? s_shown - IRIS_BAND : 0);
-    if (reaches(&a, s_shown - IRIS_BAND) && lv_area_intersect(&a, &a, &open)) add_area(s_redo, &s_redo_n, LATER, &a, SEND_PX);
+    if (reaches(&a, s_shown - IRIS_BAND) && lv_area_intersect(&a, &a, &open)) add_area(s_redo, &s_redo_n, LATER, &a, IRIS_SEND_PX);
 }
 
 static int plan_bands(lv_area_t out[2])
@@ -120,57 +119,76 @@ static void wait_sent(void)
     lv_display_send_event(s_disp, LV_EVENT_FLUSH_WAIT_FINISH, NULL);
 }
 
-static struct {
-    SemaphoreHandle_t go, done;
+typedef struct {
     uint16_t *out;
     iris_rect_t r;
-    int radius;
-} s_half;
+} stripe_t;
+static stripe_t s_mixing;
 
-static void half_task(void *arg)
+static void mix_rows(const void *job, int from, int end)
 {
-    (void)arg;
-    for (;;) {
-        xSemaphoreTake(s_half.go, portMAX_DELAY);
-        iris_mix(s_half.out, s_half.r.x2 - s_half.r.x1 + 1, &s_pages, &s_half.r, s_half.radius);
-        xSemaphoreGive(s_half.done);
-    }
+    const stripe_t *m = job;
+    int w = m->r.x2 - m->r.x1 + 1;
+    iris_mix(m->out + from * w, w, &s_pages, &(iris_rect_t){m->r.x1, m->r.y1 + from, m->r.x2, m->r.y1 + end - 1});
 }
 
-static void mix_stripe(uint16_t *px, const iris_rect_t *r)
+static void mix_start(const iris_rect_t *r, uint16_t *out)
 {
-    int w = r->x2 - r->x1 + 1, mid = (r->y1 + r->y2 + 1) / 2;
-    iris_rect_t top = {r->x1, r->y1, r->x2, mid - 1};
-    s_half.r = (iris_rect_t){r->x1, mid, r->x2, r->y2};
-    s_half.out = px + (mid - r->y1) * w;
-    s_half.radius = s_shown;
-    xSemaphoreGive(s_half.go);
-    iris_mix(px, w, &s_pages, &top, s_shown);
-    xSemaphoreTake(s_half.done, portMAX_DELAY);
+    s_mixing = (stripe_t){out, *r};
+    two_core_start(mix_rows, &s_mixing, r->y2 - r->y1 + 1, MIX_ROWS);
+}
+
+static void mix_finish(void)
+{
+    int64_t t0 = timing_now();
+    two_core_finish();
+    timing_add(SPAN_IRIS_MIX, timing_now() - t0);
+}
+
+static void flush(const iris_rect_t *r)
+{
+    lv_area_t a = {r->x1, r->y1, r->x2, r->y2};
+    lv_draw_buf_reshape(s_disp->buf_act, LV_COLOR_FORMAT_RGB565, (uint32_t)lv_area_get_width(&a), (uint32_t)lv_area_get_height(&a), LV_STRIDE_AUTO);
+    s_disp->flushing = 1;
+    lv_display_send_event(s_disp, LV_EVENT_FLUSH_START, &a);
+    s_flush(s_disp, &a, s_disp->buf_act->data);
+    lv_display_send_event(s_disp, LV_EVENT_FLUSH_FINISH, &a);
+    s_px += (int)lv_area_get_size(&a);
+    s_sends++;
+}
+
+static iris_rect_t s_ready;
+static bool s_waits;
+
+static void push(const iris_rect_t *r)
+{
+    if (!lv_display_is_double_buffered(s_disp)) {
+        wait_sent();
+        mix_start(r, (uint16_t *)s_disp->buf_act->data);
+        mix_finish();
+        flush(r);
+        return;
+    }
+    lv_draw_buf_t *next = s_disp->buf_act == s_disp->buf_1 ? s_disp->buf_2 : s_disp->buf_1;
+    if (!s_waits) {
+        next = s_disp->buf_act;
+    } else {
+        mix_finish();
+        wait_sent();
+    }
+    if (r) mix_start(r, (uint16_t *)next->data);
+    if (s_waits) {
+        flush(&s_ready);
+        s_disp->buf_act = s_disp->buf_act == s_disp->buf_1 ? s_disp->buf_2 : s_disp->buf_1;
+    }
+    s_waits = r != NULL;
+    if (r) s_ready = *r;
 }
 
 static void send(const iris_rect_t *r)
 {
     int w = r->x2 - r->x1 + 1, rows = (int)(s_disp->buf_act->data_size / 2) / w & ~1;
-    bool pair = lv_display_is_double_buffered(s_disp);
-    for (int y = r->y1; y <= r->y2; y += rows) {
-        iris_rect_t part = {r->x1, y, r->x2, y + rows - 1 < r->y2 ? y + rows - 1 : r->y2};
-        uint8_t *px = s_disp->buf_act->data;
-        lv_draw_buf_reshape(s_disp->buf_act, LV_COLOR_FORMAT_RGB565, (uint32_t)w, (uint32_t)(part.y2 - part.y1 + 1), LV_STRIDE_AUTO);
-        if (!pair) wait_sent();
-        int64_t t0 = timing_now();
-        mix_stripe((uint16_t *)px, &part);
-        timing_add(SPAN_IRIS_MIX, timing_now() - t0);
-        if (pair) wait_sent();
-        lv_area_t a = {part.x1, part.y1, part.x2, part.y2};
-        s_disp->flushing = 1;
-        lv_display_send_event(s_disp, LV_EVENT_FLUSH_START, &a);
-        s_flush(s_disp, &a, px);
-        lv_display_send_event(s_disp, LV_EVENT_FLUSH_FINISH, &a);
-        if (pair) s_disp->buf_act = s_disp->buf_act == s_disp->buf_1 ? s_disp->buf_2 : s_disp->buf_1;
-        s_px += (int)lv_area_get_size(&a);
-        s_sends++;
-    }
+    for (int y = r->y1; y <= r->y2; y += rows) push(&(iris_rect_t){r->x1, y, r->x2, y + rows - 1 < r->y2 ? y + rows - 1 : r->y2});
 }
 
 static void finish(void)
@@ -181,18 +199,17 @@ static void finish(void)
 
 static void send_mix(void)
 {
-    iris_rect_t ring[IRIS_RECTS];
-    int n = iris_rects(s_shown, s_radius, ring);
+    int n = iris_rects(s_shown, s_radius, s_ring);
     s_shown = s_radius;
+    iris_open(&s_pages, s_shown);
+    for (int i = 0; i < n; i++) send(&s_ring[i]);
     for (int i = 0; i < s_redo_n; i++) {
         const lv_area_t *a = &s_redo[i];
-        bool covered = false;
-        for (int k = 0; k < n && !covered; k++)
-            covered = a->x1 >= ring[k].x1 && a->y1 >= ring[k].y1 && a->x2 <= ring[k].x2 && a->y2 <= ring[k].y2;
-        if (!covered) send(&(iris_rect_t){a->x1, a->y1, a->x2, a->y2});
+        int m = iris_rest(&(iris_rect_t){a->x1, a->y1, a->x2, a->y2}, s_ring, n, s_rest);
+        for (int k = 0; k < m; k++) send(&s_rest[k]);
     }
+    if (s_waits) push(NULL);
     s_redo_n = 0;
-    for (int i = 0; i < n; i++) send(&ring[i]);
     if (s_shown >= IRIS_END) finish();
 }
 
@@ -227,13 +244,10 @@ void iris_fx_init(lv_display_t *disp)
     s_old = heap_caps_malloc(IRIS_W * IRIS_H * 2, MALLOC_CAP_SPIRAM);
     s_new = s_old ? heap_caps_malloc(IRIS_W * IRIS_H * 2, MALLOC_CAP_SPIRAM) : NULL;
     iris_map(s_map);
-    s_pages = (iris_pages_t){s_new, s_old, s_map};
-    s_half.go = xSemaphoreCreateBinary();
-    s_half.done = xSemaphoreCreateBinary();
-    bool ready = s_new && s_half.go && s_half.done &&
-                 xTaskCreatePinnedToCoreWithCaps(half_task, "iris", 2560, NULL, 6, NULL, 1, MALLOC_CAP_SPIRAM) == pdPASS;
-    if (!ready) {
-        heap_caps_free(s_new);
+    s_pages.fresh = s_new;
+    s_pages.old = s_old;
+    s_pages.map = s_map;
+    if (!s_new) {
         heap_caps_free(s_old);
         s_old = NULL;
         ESP_LOGW("cinder", "no memory for the iris reveal: pages change with the strip wipe");
@@ -263,9 +277,9 @@ static bool capture_page(void)
 
 static void capture_mix(void)
 {
-    iris_rect_t r[IRIS_RECTS];
-    int n = iris_rects(0, s_shown, r);
-    for (int i = 0; i < n; i++) iris_mix(s_old + r[i].y1 * IRIS_W + r[i].x1, IRIS_W, &s_pages, &r[i], s_shown);
+    int n = iris_rects(0, s_shown, s_ring);
+    iris_open(&s_pages, s_shown);
+    for (int i = 0; i < n; i++) iris_mix(s_old + s_ring[i].y1 * IRIS_W + s_ring[i].x1, IRIS_W, &s_pages, &s_ring[i]);
 }
 
 bool iris_fx_capture(void)

@@ -12,6 +12,8 @@
 #define SOL_R_OUTER 236.0f
 #define SOL_SHAPE_Q 4.0f
 
+_Static_assert(BOT_SOL_AURA_IN <= SOL_R_CORE_MIN - 1.5f, "the aura's redrawn boxes stay outside BOT_SOL_AURA_IN");
+
 enum { SOL_NONE, SOL_OVAL, SOL_STROKE };
 
 /* v within +-1024: the library's floorf and ceilf cost a call each. */

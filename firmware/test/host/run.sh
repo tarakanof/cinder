@@ -238,7 +238,7 @@ if [ -n "$WIRING" ]; then
 fi
 echo "cJSON hook wiring: app_main sets PSRAM-first hooks before anything parses"
 TFC="$D/../../main/temp_face.c"
-body "$TFC" temp_face_update | grep -qF 'if (wx_shift_tick(&s_shift, &WX_SHIFT_SQUARE, dt)) shift_root();' || WIRING="$WIRING update-steps-the-burn-in-shift"
+body "$TFC" temp_face_update | grep -qF 'if (wx_shift_tick(&s_shift, &WX_SHIFT_SQUARE, page_fx_drift_dt(dt))) shift_root();' || WIRING="$WIRING update-steps-the-burn-in-shift"
 body "$TFC" shift_root | grep -qF 'lv_obj_set_style_translate_y(s_root, dy, 0);' || WIRING="$WIRING shift-moves-the-root"
 [ "$(grep -c 'wx_bake(' "$TFC")" -eq 1 ] && body "$TFC" bake_task | grep -qF 'wx_bake(t, s_io.kind, &s_buf, &s_io.out);' ||
     WIRING="$WIRING wx_bake-only-in-bake_task"
@@ -490,6 +490,12 @@ body "$TFC" temp_face_update | awk '/^    if \(!page_fx_wipe_start\(\)\) s_t \+=
     [ "$(grep -c 'wx_drift_tick(' "$TFC")" -eq 1 ] &&
     ! grep -qE '(^|[^A-Za-z_0-9])s_cd(\.[a-z_]+(\[[^]]*\])?)? *(([-+*/%&|^]|<<|>>)?=[^=]|\+\+|--)|(\+\+|--) *s_cd([^A-Za-z_0-9]|$)' "$TFC" && ! body "$TFC" set_sprites | grep -q 's_t' ||
     WIRING="$WIRING the-drift-runs-on-its-own-clock-so-a-show-that-rewinds-s_t-never-freezes-it"
+body "$MAINC" styled_frame | grep -qxF '                        .iris_at = page_fx_iris_at(),' &&
+    body "$MAINC" app_main | awk '/two_core_init\(\);$/ {t = NR} /iris_fx_init\(/ {i = NR} END {exit !(t && i == t + 1)}' ||
+    WIRING="$WIRING the-faces-know-how-far-the-iris-is-open-and-the-second-core-starts-first"
+for F in "$MAINC" "$TFC" "$D/../../main/room_page.c"; do
+    [ "$(grep -c 'wx_shift_tick(' "$F")" -eq 1 ] && grep 'wx_shift_tick(' "$F" | grep -qE 'page_fx_drift_dt\((f->)?dt\)\)\)' || WIRING="$WIRING ${F##*/}-holds-its-drift-during-a-reveal"
+done
 CDREF=$(grep -c '&s_cd' "$TFC" || true)
 if [ "$CDREF" -ne 3 ]; then
     WIRING="$WIRING &s_cd-only-in-the-start-the-tick-and-the-step(found-$CDREF-want-3)"
@@ -621,7 +627,7 @@ if [ -n "$CNV" ]; then
 fi
 echo "page canvas wiring: lent before the views exist, every owner lets go of the memory before it gives the canvas back, the weather page only in release"
 ORB=""
-body "$MAINC" page_bot_frame | awk '/^    if \(s_usage_on\) return;$/ {r = NR} /^    if \(wx_shift_tick\(&s_bot_shift, &WX_SHIFT_ORBIT, f->dt\)\) bot_shift_root\(\);$/ {o = NR} END {exit !(r && o == r + 1)}' ||
+body "$MAINC" page_bot_frame | awk '/^    if \(s_usage_on\) return;$/ {r = NR} /^    if \(wx_shift_tick\(&s_bot_shift, &WX_SHIFT_ORBIT, page_fx_drift_dt\(f->dt\)\)\) bot_shift_root\(\);$/ {o = NR} END {exit !(r && o == r + 1)}' ||
     ORB="$ORB page_bot_frame-steps-the-orbit-only-on-screen"
 body "$MAINC" bot_shift_root | grep -qxF '    wx_shift_xy(&s_bot_shift, &WX_SHIFT_ORBIT, &dx, &dy);' &&
     body "$MAINC" bot_shift_root | grep -qxF '    lv_obj_set_style_translate_x(s_bot_page, dx, 0);' &&
@@ -1011,12 +1017,12 @@ if [ -d "$LV" ]; then
         "$C/bot_behavior.c" "$C/bot_shape.c" "$C/bot_raster.c" "$C/ring_glint.c" "$C/arc_text.c" "$C/tool_marks.c" "$C/label_wipe.c" \
         "$C/rim_job.c" "$C/rim_beat.c" "$C/rim_slots.c" "$C/offline_glyph.c" "$H/ember_host.c" "$LS/join_label.c" "$D/../../main/join_view.c" "$D/test_eye_view.c" "$OUT_DIR"/lv/*.o -lm -lpthread -o "${OUT}_eye_view"
     "$CC" $CFLAGS $FPC $LVDEF -I"$OUT_DIR" -I"$D/view_stubs" -I"$LV" -I"$LV/src" -I"$D/../../main" -I"$C/include" -I"$H/include" -I"$U/include" -I"$LS/include" -I"$SS/include" -I"$G/include" -I"$PG/include" -I"$V/include" -I"$PCV/include" -I"$RT/include" -I"$W/include" -I"$D/idf_stubs" \
-        "$D/../../main/iris_fx.c" "$D/../../main/page_fx.c" "$D/../../main/bot_view.c" "$G/iris.c" "$G/touch_swipe.c" "$PCV/page_canvas.c" "$U/usage_draw.c" "$W/wx_clock.c" \
+        "$D/../../main/iris_fx.c" "$D/../../main/two_core.c" "$D/../../main/page_fx.c" "$D/../../main/bot_view.c" "$G/iris.c" "$G/touch_swipe.c" "$PCV/page_canvas.c" "$U/usage_draw.c" "$W/wx_clock.c" \
         "$C/bot_behavior.c" "$C/bot_shape.c" "$C/bot_raster.c" "$C/ring_glint.c" "$C/arc_text.c" "$C/tool_marks.c" "$C/label_wipe.c" "$C/rim_job.c" "$C/rim_beat.c" "$C/rim_slots.c" \
         "$C/offline_glyph.c" "$H/ember_host.c" "$D/test_iris_view.c" "$OUT_DIR"/lv/*.o -lm -lpthread -o "${OUT}_iris_view"
     "$CC" $CFLAGS $FPC -O2 $LVDEF -DHOST_HEAP_FAIL -DHOST_HEAP_ALLOCED -DHOST_HEAP_FREED -I"$OUT_DIR" -I"$D/view_stubs" -I"$LV" -I"$LV/src" -I"$D/../../main" -I"$C/include" -I"$BSTY/include" -I"$BSOL/include" -I"$BCOM/include" \
         -I"$H/include" -I"$U/include" -I"$LS/include" -I"$SS/include" -I"$G/include" -I"$PG/include" -I"$V/include" -I"$PCV/include" -I"$RT/include" -I"$W/include" -I"$D/idf_stubs" \
-        "$D/../../main/bot_face.c" "$D/../../main/bot_view.c" "$D/../../main/moment_view.c" "$D/../../main/music_view.c" "$D/../../main/join_view.c" "$D/../../main/iris_fx.c" "$D/../../main/page_fx.c" \
+        "$D/../../main/bot_face.c" "$D/../../main/bot_view.c" "$D/../../main/moment_view.c" "$D/../../main/music_view.c" "$D/../../main/join_view.c" "$D/../../main/iris_fx.c" "$D/../../main/two_core.c" "$D/../../main/page_fx.c" \
         "$BSTY/bot_style.c" "$BSOL/bot_sol.c" "$BSOL/bot_sol_draw.c" "$BCOM/comet.c" "$BCOM/comet_paint.c" "$G/iris.c" "$G/touch_swipe.c" "$U/usage_draw.c" "$LS/join_label.c" "$H/ember_host.c" \
         "$W/wx_moment.c" "$W/wx_moment_paint.c" "$W/wx_moment_print.c" "$W/wx_moment_poly.c" "$W/wx_moment_room.c" "$W/weather_face.c" "$W/wx_temp.c" "$W/wx_shift.c" "$W/wx_rain.c" "$W/wx_paint.c" "$W/wx_faces.c" \
         "$W/wx_cast.c" "$W/wx_wind.c" "$W/wx_days.c" "$W/wx_sun.c" "$W/wx_air.c" "$W/wx_clock.c" "$C/bot_behavior.c" "$C/bot_shape.c" "$C/bot_raster.c" "$C/ring_glint.c" "$C/arc_text.c" "$C/tool_marks.c" "$C/label_wipe.c" \

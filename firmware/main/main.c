@@ -55,6 +55,7 @@
 #include "page_fx.h"
 #include "timing.h"
 #include "touch_swipe.h"
+#include "two_core.h"
 #include "page_ops.h"
 #include "pages.h"
 #include "provision_usb.h"
@@ -322,6 +323,7 @@ static void styled_frame(const page_frame_t *f, const ember_host_info_t *host)
                         .pose = &f->pose,
                         .lid = s_lids_opening ? page_fx_lid(t) : 0,
                         .revealing = page_fx_wipe_start() || page_fx_finishing(t),
+                        .iris_at = page_fx_iris_at(),
                         .gaze = s_bot.acting || s_bot.tracking || s_bot.gaze_hold > t,
                         .act_eyes = s_bot.acting ? s_bot.act_eyes : -1,
                         .turn = s_ring_deg * M_PI / 180,
@@ -345,7 +347,7 @@ void page_bot_frame(const page_frame_t *f)
     int64_t bind = page_fx_wipe_start() ? timing_now() : 0;
     bot_under_usage(usage_view_frame(t));
     if (s_usage_on) return;
-    if (wx_shift_tick(&s_bot_shift, &WX_SHIFT_ORBIT, f->dt)) bot_shift_root();
+    if (wx_shift_tick(&s_bot_shift, &WX_SHIFT_ORBIT, page_fx_drift_dt(f->dt))) bot_shift_root();
     bot_pose_t shown = f->pose;
     const bot_pose_t *p = &shown;
     const gc_out_t *chase = &f->chase;
@@ -725,6 +727,7 @@ void app_main(void)
     scene_init(&(scene_ctx_t){.bot = &s_bot, .nav = &s_nav});
     print_jump_ctl_init(&(print_jump_ctx_t){.nav = &s_nav, .nav_gen = &s_settings_gen});
     lv_timer_create(frame_cb, 16, handles.disp);
+    if (!s_setup) two_core_init();
     if (!s_setup) iris_fx_init(handles.disp);
     lv_display_add_event_cb(handles.disp, clip_wipe, LV_EVENT_RENDER_START, NULL);
     lv_display_add_event_cb(handles.disp, restore_refresh_period, LV_EVENT_REFR_START, NULL);

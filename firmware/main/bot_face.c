@@ -9,9 +9,11 @@
 #include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "iris.h"
 #include "join_view.h"
 #include "moment_view.h"
 #include "timing.h"
+#include "two_core.h"
 
 #define SCREEN_W 472
 #define SCREEN_H 466
@@ -28,6 +30,9 @@
 #define OPEN_S 0.14
 #define SHUT_ENOUGH 0.9
 #define BACK_S 0.25
+#define DRIFT_PX 6
+#define SHARE_PX 4000
+#define SHARE_ROWS 12
 #define BULLET "\xE2\x80\xA2 "
 #define INK_SOL 0x451B12
 #define INK_COMET 0xFFFDF4
@@ -66,6 +71,23 @@ static void drain(lv_layer_t *l)
     }
 }
 
+typedef struct {
+    uint16_t *px;
+    int stride, bx, by, bw, bh, cx, cy, cw;
+} canvas_t;
+
+static void draw_rows(const void *job, int from, int end)
+{
+    const canvas_t *c = job;
+    if (F.style == BOT_STYLE_SOL) {
+        bot_sol_target_t dst = {c->px, c->stride, c->bx, c->by, c->bw, c->bh};
+        bot_sol_draw(sol(), &dst, &(bot_sol_box_t){c->cx, c->cy + from, c->cw, end - from});
+    } else {
+        comet_dst_t dst = {c->px, c->stride, {c->bx, c->by, c->bw, c->bh}};
+        comet_draw(comet(), &dst, &(comet_rect_t){c->cx, c->cy + from, c->cw, end - from});
+    }
+}
+
 static void face_event(lv_event_t *e)
 {
     lv_area_t at;
@@ -80,16 +102,15 @@ static void face_event(lv_event_t *e)
     if (!F.state || !l->draw_buf || l->draw_buf->header.cf != LV_COLOR_FORMAT_RGB565) return;
     drain(l);
     int64_t t0 = timing_now();
-    uint16_t *px = (uint16_t *)l->draw_buf->data;
-    int stride = (int)l->draw_buf->header.stride / 2;
-    int bx = l->buf_area.x1 - at.x1, by = l->buf_area.y1 - at.y1, bw = lv_area_get_width(&l->buf_area), bh = lv_area_get_height(&l->buf_area);
-    int cx = l->_clip_area.x1 - at.x1, cy = l->_clip_area.y1 - at.y1, cw = lv_area_get_width(&l->_clip_area), ch = lv_area_get_height(&l->_clip_area);
-    if (F.style == BOT_STYLE_SOL) {
-        bot_sol_target_t dst = {px, stride, bx, by, bw, bh};
-        bot_sol_draw(sol(), &dst, &(bot_sol_box_t){cx, cy, cw, ch});
+    const canvas_t c = {(uint16_t *)l->draw_buf->data, (int)l->draw_buf->header.stride / 2, l->buf_area.x1 - at.x1, l->buf_area.y1 - at.y1,
+                        lv_area_get_width(&l->buf_area), lv_area_get_height(&l->buf_area), l->_clip_area.x1 - at.x1, l->_clip_area.y1 - at.y1,
+                        lv_area_get_width(&l->_clip_area)};
+    int rows = lv_area_get_height(&l->_clip_area);
+    if (rows * c.cw < SHARE_PX) {
+        draw_rows(&c, 0, rows);
     } else {
-        comet_dst_t dst = {px, stride, {bx, by, bw, bh}};
-        comet_draw(comet(), &dst, &(comet_rect_t){cx, cy, cw, ch});
+        two_core_start(draw_rows, &c, rows, SHARE_ROWS);
+        two_core_finish();
     }
     timing_add(SPAN_FACE_DRAW, timing_now() - t0);
 }
@@ -363,6 +384,8 @@ static void redraw(int x, int y, int w, int h, int64_t *px)
     *px += (int64_t)w * h;
 }
 
+static double seen_at(const bot_face_in_t *in, int r) { return in->iris_at > 0 ? in->iris_at + iris_time(r - DRIFT_PX) : 0; }
+
 static __attribute__((noinline)) int sol_step(const bot_face_in_t *in, const bot_msg_t *m, int64_t *px)
 {
     const bot_pose_t *p = in->pose;
@@ -378,6 +401,7 @@ static __attribute__((noinline)) int sol_step(const bot_face_in_t *in, const bot
         .push = bot_sol_push(in->t - F.push_at),
         .turn = (float)in->turn,
         .areas = in->revealing ? 1 : 0,
+        .hold_aura = in->t < seen_at(in, BOT_SOL_AURA_IN),
     };
     bot_sol_dirty_t d = bot_sol_step(sol(), &s);
     for (int i = 0; i < d.n; i++) redraw(d.box[i].x, d.box[i].y, d.box[i].w, d.box[i].h, px);
@@ -415,6 +439,7 @@ static __attribute__((noinline)) int comet_step(const bot_face_in_t *in, const b
         .shut_r = (float)p->lid_r,
         .lids = (float)fmax(in->lid, F.shut),
         .push = comet_push(in->t - F.push_at),
+        .orbit_from = seen_at(in, COMET_ORBIT_IN),
     };
     comet_dirty_t d;
     comet_update(comet(), &c, in->t, &d);

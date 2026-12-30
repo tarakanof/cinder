@@ -21,6 +21,8 @@ static void test_timing(void)
     CHECK(iris_lid(0) == 0.78 && fabs(iris_lid(0.148) - 0.78) < 1e-9 && fabs(iris_lid(0.248) - 0.39) < 1e-9 && fabs(iris_lid(0.348)) < 1e-9 &&
               iris_lid(5) == 0,
           "the lids open from 148 to 348 ms");
+    for (int r = 1; r <= IRIS_END; r++) CHECK(iris_radius(iris_time(r)) >= r && iris_radius(iris_time(r) - 1e-4) < r, "%d px at %.4f s", r, iris_time(r));
+    CHECK(iris_time(0) == 0 && iris_time(-3) == 0, "the centre is open at once");
     /* design/motion/motion.js, wipe("wake", 60) */
     static const int SIM[] = {0, 0, 1, 4, 9, 16, 25, 37, 51, 68, 86, 105, 125, 146, 166, 185, 204, 220, 235, 248, 258, 265, 270, 273, 275};
     for (int i = 0; i < (int)(sizeof SIM / sizeof SIM[0]); i++) {
@@ -64,22 +66,91 @@ static void test_rects(int from, int to)
     CHECK(area <= IRIS_W * IRIS_H, "area %d", area);
 }
 
+static int spent(const iris_rect_t *r, int n)
+{
+    int cost = 0;
+    for (int i = 0; i < n; i++) {
+        int w = r[i].x2 - r[i].x1 + 1, h = r[i].y2 - r[i].y1 + 1, rows = IRIS_SEND_MAX / w & ~1;
+        cost += w * h + (h + rows - 1) / rows * IRIS_SEND_PX;
+    }
+    return cost;
+}
+
+/* The ring cut into 48-row slabs, as it was sent before the cuts were chosen by cost. */
+static int slabs(int from, int to)
+{
+    int ro = to < IRIS_R ? to : IRIS_R, ri = from - IRIS_BAND, cost = 0, y0 = (IRIS_CY - ro) & ~1, y1 = (IRIS_CY + ro + 1) & ~1;
+    if (y0 < 0) y0 = 0;
+    if (y1 > IRIS_H) y1 = IRIS_H;
+    for (int y = y0; y < y1; y += 48) {
+        int end = y + 48 < y1 ? y + 48 : y1, a = y - IRIS_CY, b = end - IRIS_CY;
+        int near = a <= 0 && b >= 0 ? 0 : a > 0 ? a : -b, far = -a > b ? -a : b;
+        int xo = near < ro ? ((int)ceil(sqrt(ro * ro - near * near)) + 1) & ~1 : 0, xi = ri > far ? (int)sqrt(ri * ri - far * far) & ~1 : 0;
+        if (xo > IRIS_CX) xo = IRIS_CX;
+        if (xi < 24) xi = 0;
+        if (xi < xo) cost += (xi ? 2 : 1) * ((xi ? xo - xi : 2 * xo) * (end - y) + IRIS_SEND_PX);
+    }
+    return cost;
+}
+
+static void test_cost(int from, int to)
+{
+    iris_rect_t r[IRIS_RECTS];
+    int is = spent(r, iris_rects(from, to, r)), was = slabs(from, to);
+    CHECK(is <= was * 101 / 100, "%d to %d: costs %d, plain slabs %d", from, to, is, was);
+}
+
+static void test_rest(void)
+{
+    static uint8_t want[IRIS_W * IRIS_H];
+    int saved = 0, whole = 0;
+    for (int k = 0; k < 4000; k++) {
+        iris_rect_t ring[IRIS_RECTS], out[IRIS_REST];
+        int from = 43 + rand() % 230, to = from + 1 + rand() % 40, open = from - IRIS_BAND, n = iris_rects(from, to, ring);
+        iris_rect_t a = {.x1 = (IRIS_CX - open + rand() % (2 * open)) & ~1, .y1 = (IRIS_CY - open + rand() % (2 * open)) & ~1};
+        if (a.x1 < 0) a.x1 = 0;
+        if (a.y1 < 0) a.y1 = 0;
+        a.x2 = (a.x1 + rand() % 200) | 1, a.y2 = (a.y1 + rand() % 200) | 1;
+        if (a.x2 >= IRIS_W) a.x2 = IRIS_W - 1;
+        if (a.y2 >= IRIS_H) a.y2 = IRIS_H - 1;
+        memset(want, 0, sizeof want);
+        for (int y = a.y1; y <= a.y2; y++) memset(want + y * IRIS_W + a.x1, 1, (size_t)(a.x2 - a.x1 + 1));
+        for (int i = 0; i < n; i++)
+            for (int y = ring[i].y1; y <= ring[i].y2; y++) memset(want + y * IRIS_W + ring[i].x1, 0, (size_t)(ring[i].x2 - ring[i].x1 + 1));
+        int m = iris_rest(&a, ring, n, out), odd = 0, left = 0;
+        for (int i = 0; i < m; i++) {
+            odd += out[i].x1 & 1 || out[i].y1 & 1 || !(out[i].x2 & 1) || !(out[i].y2 & 1) || out[i].x1 < a.x1 || out[i].y1 < a.y1 || out[i].x2 > a.x2 ||
+                   out[i].y2 > a.y2 || out[i].x1 > out[i].x2 || out[i].y1 > out[i].y2;
+            for (int y = out[i].y1; y <= out[i].y2; y++) memset(want + y * IRIS_W + out[i].x1, 0, (size_t)(out[i].x2 - out[i].x1 + 1));
+        }
+        for (int i = 0; i < IRIS_W * IRIS_H; i++) left += want[i];
+        CHECK(m <= IRIS_REST && !odd && !left, "%d to %d, area %d,%d-%d,%d: %d rectangles, %d bad, %d px not sent", from, to, a.x1, a.y1, a.x2, a.y2, m, odd, left);
+        int cost = spent(out, m), once = spent(&a, 1);
+        CHECK(cost <= once + 4 * IRIS_SEND_PX, "%d to %d: the rest costs %d, the area %d", from, to, cost, once);
+        saved += once - cost > 0 ? (once - cost) / 1000 : 0;
+        whole += once / 1000;
+    }
+    CHECK(saved * 4 > whole, "leaving out what the ring sends saves %d of %d kpx", saved, whole);
+}
+
 static uint8_t s_map[IRIS_MAP_BYTES];
 
 static void test_blend(int d)
 {
-    const iris_pages_t p = {s_new, s_old, s_map}, q = {s_new, s_in, s_map};
+    static iris_pages_t p = {.fresh = s_new, .old = s_old, .map = s_map}, q = {.fresh = s_new, .old = s_in, .map = s_map};
     iris_rect_t r[IRIS_RECTS];
     int n = iris_rects(0, d, r), bad = 0, seam = 0;
+    iris_open(&p, d);
+    iris_open(&q, d);
     memcpy(s_px, s_old, sizeof s_px);
-    static uint16_t buf[IRIS_W * 60];
+    static _Alignas(4) uint16_t buf[IRIS_W * IRIS_H];
     for (int i = 0; i < n; i++) {
         int w = r[i].x2 - r[i].x1 + 1;
-        iris_mix(buf, w, &p, &r[i], d);
+        iris_mix(buf, w, &p, &r[i]);
         for (int y = r[i].y1; y <= r[i].y2; y++) memcpy(s_px + y * IRIS_W + r[i].x1, buf + (y - r[i].y1) * w, (size_t)w * 2);
     }
     memcpy(s_in, s_old, sizeof s_in);
-    for (int i = 0; i < n; i++) iris_mix(s_in + r[i].y1 * IRIS_W + r[i].x1, IRIS_W, &q, &r[i], d);
+    for (int i = 0; i < n; i++) iris_mix(s_in + r[i].y1 * IRIS_W + r[i].x1, IRIS_W, &q, &r[i]);
     CHECK(!memcmp(s_in, s_px, sizeof s_in), "radius %d: mixing into the old frame gives the same", d);
     for (int y = 0; y < IRIS_H; y++)
         for (int x = 0; x < IRIS_W; x++) {
@@ -100,6 +171,7 @@ int main(void)
         for (int i = 1, from = 0; from < IRIS_END; i++) {
             int to = iris_radius((double)i / FPS[k]);
             test_rects(from, to);
+            test_cost(from, to);
             from = to;
         }
     test_rects(0, IRIS_END);
@@ -107,6 +179,7 @@ int main(void)
     test_rects(130, IRIS_END);
     iris_map(s_map);
     srand(334);
+    test_rest();
     for (int i = 0; i < IRIS_W * IRIS_H; i++) {
         bool flat = (i / IRIS_W / 32) & 1;
         s_old[i] = flat ? 0xFFFF : (uint16_t)rand();

@@ -22,6 +22,10 @@ double page_fx_wipe_start(void);
 /* How far the arriving bot's lids are closed at t, 0 outside an iris. */
 double page_fx_lid(double t);
 bool page_fx_finishing(double t);
+/* When the running iris began to open, 0 without one. */
+double page_fx_iris_at(void);
+/* dt for a page's burn-in drift: 0 during a reveal, because a drift step redraws the whole page. */
+double page_fx_drift_dt(double dt);
 int page_fx_bot_period_ms(int normal);
 int page_fx_resume_budget_ms(double t);
 uint32_t page_fx_clip_areas(lv_area_t *areas, uint8_t *joined, uint32_t count, uint32_t capacity);

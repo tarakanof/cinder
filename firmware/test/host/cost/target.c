@@ -3,15 +3,22 @@
 
 #include "bot_sol.h"
 #include "comet.h"
+#include "iris.h"
 
 #define BUF_PX (472 * 60)
+#define ARRIVING 2
 
 static comet_t s_comet;
 static comet_dirty_t s_comet_dirty;
 static bot_sol_t s_sol;
 static bot_sol_dirty_t s_sol_dirty;
-static uint16_t s_buf[BUF_PX];
+static uint16_t s_buf[BUF_PX] __attribute__((aligned(4)));
 static uint8_t s_cache[460000] __attribute__((aligned(4)));
+static uint16_t s_old[IRIS_W * IRIS_H] __attribute__((aligned(4))), s_new[IRIS_W * IRIS_H] __attribute__((aligned(4)));
+static uint8_t s_map[IRIS_MAP_BYTES];
+static iris_pages_t s_pages = {.fresh = s_new, .old = s_old, .map = s_map};
+static iris_rect_t s_ring[64];
+static int s_radius;
 static int s_errno;
 
 int *__errno(void) { return &s_errno; }
@@ -58,6 +65,7 @@ int sol_step(int us, int mood, int text)
     float t = us * 1e-6f;
     bot_sol_input_t in = {.t = us * 1e-6, .mood = (bot_mood_t)mood, .pose = text ? BOT_SOL_STATUS : BOT_SOL_FACE,
                           .gaze_x = 0.4f * sinf(t * 1.1f), .gaze_y = 0.3f * sinf(t * 0.7f)};
+    if (text == ARRIVING) in.areas = 1, in.arrival = 0.4f + 0.38f * sinf(t * 9);
     s_sol_dirty = bot_sol_step(&s_sol, &in);
     return s_sol_dirty.n;
 }
@@ -72,9 +80,46 @@ int sol_paint(int i, int n)
     return a.w * a.h;
 }
 
+/* Two pages of noise; of each 32 pixels in a row, the first `same` are equal on both. */
+int iris_start(int same)
+{
+    uint32_t v = 1;
+    for (int i = 0; i < IRIS_W * IRIS_H; i++) {
+        v = v * 1664525 + 1013904223;
+        s_new[i] = (uint16_t)(v >> 16);
+        s_old[i] = i % 32 < same ? s_new[i] : (uint16_t)(v >> 8);
+    }
+    iris_map(s_map);
+    return 0;
+}
+
+int iris_ring(int from, int to)
+{
+    s_radius = to;
+#ifndef IRIS_NO_OPEN
+    iris_open(&s_pages, to);
+#endif
+    return iris_rects(from, to, s_ring);
+}
+
+int iris_paint(int i, int n)
+{
+    iris_rect_t r = s_ring[i];
+    int w = r.x2 - r.x1 + 1, h = part(r.y2 - r.y1 + 1, w, n);
+    if (h <= 0) return 0;
+    r.y1 += n * (BUF_PX / w & ~1);
+    r.y2 = r.y1 + h - 1;
+#ifdef IRIS_NO_OPEN
+    iris_mix(s_buf, w, &s_pages, &r, s_radius);
+#else
+    iris_mix(s_buf, w, &s_pages, &r);
+#endif
+    return w * h;
+}
+
 int main(void)
 {
     comet_start();
     sol_start();
-    return comet_step(0, 0, 0) + comet_paint(0, 0) + sol_step(0, 0, 0) + sol_paint(0, 0) + target_px()[0];
+    return iris_start(0) + iris_ring(0, 9) + iris_paint(0, 0) + comet_step(0, 0, 0) + comet_paint(0, 0) + sol_step(0, 0, 0) + sol_paint(0, 0) + target_px()[0];
 }

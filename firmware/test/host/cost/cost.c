@@ -6,6 +6,9 @@ int comet_step(int us, int mood, int text);
 int sol_step(int us, int mood, int text);
 int comet_paint(int i, int n);
 int sol_paint(int i, int n);
+int iris_start(int same);
+int iris_ring(int from, int to);
+int iris_paint(int i, int n);
 uint16_t *target_px(void);
 
 static void top_functions(const sum_t *s)
@@ -28,15 +31,20 @@ static long s_wrong;
 
 static int off(int a, int b) { return abs(a - b) > LEVELS; }
 
-static int paint(sum_t *s, bool sol, int i, int n)
+static int compare(int px, int own)
 {
-    int px = (int)call(s, sol ? SYM_sol_paint : SYM_comet_paint, i, n, 0), own = sol ? sol_paint(i, n) : comet_paint(i, n);
     if (px <= 0) return px;
     const uint16_t *a = MEM(call(NULL, SYM_target_px, 0, 0, 0)), *c = target_px();
     if (px != own) s_wrong += px;
     else
         for (int k = 0; k < px; k++) s_wrong += off(a[k] >> 11, c[k] >> 11) || off(a[k] >> 5 & 63, c[k] >> 5 & 63) || off(a[k] & 31, c[k] & 31);
     return px;
+}
+
+static int paint(sum_t *s, bool sol, int i, int n)
+{
+    int px = (int)call(s, sol ? SYM_sol_paint : SYM_comet_paint, i, n, 0);
+    return compare(px, sol ? sol_paint(i, n) : comet_paint(i, n));
 }
 
 static int step_both(sum_t *s, bool sol, int us, int mood, int text)
@@ -82,6 +90,25 @@ static bool scene(const scene_t *k, bool judge)
     return false;
 }
 
+/* A step of the iris's ring at 60 fps: mixing it on one core. */
+static bool ring(int from, int to, int same, double most_ms, bool judge)
+{
+    sum_t mix = {0};
+    int sends = 0;
+    s_wrong = 0;
+    call(NULL, SYM_iris_start, same, 0, 0);
+    iris_start(same);
+    int n = (int)call(NULL, SYM_iris_ring, from, to, 0);
+    s_wrong += n != iris_ring(from, to);
+    for (int i = 0; i < n; i++)
+        for (int k = 0, px; (px = compare((int)call(&mix, SYM_iris_paint, i, k, 0), iris_paint(i, k))) > 0; k++) mix.px += px, sends++;
+    double ms = mix.cyc / 240e3;
+    printf("| Iris %d to %d px, %d%% equal | %.0f | %d | %.2f | %.1f |\n", from, to, same * 100 / 32, mix.px, sends, ms, mix.cyc / mix.px);
+    if (s_wrong) printf("cost: FAIL the iris differs from the same code run natively (%ld px)\n", s_wrong);
+    else if (judge && ms > most_ms) printf("cost: FAIL the iris mixes for %.2f ms (at most %.2f)\n", ms, most_ms);
+    return !s_wrong && (!judge || ms <= most_ms);
+}
+
 int main(int argc, char **argv)
 {
     static const scene_t SCENES[] = {
@@ -89,11 +116,15 @@ int main(int argc, char **argv)
         {"Comet idle", false, 16667, 0, 0, 2.4, 1.4},            {"Comet done", false, 16667, 5, 1, 5.1, 1.0},
         {"Sol working, 60 fps", true, 16667, 2, 1, 7.1, 2},      {"Sol working, knob's 31 fps", true, 32300, 2, 1, 6.6, 2},
         {"Sol idle", true, 16667, 0, 0, 7.1, 2},                 {"Sol error", true, 16667, 4, 1, 8.5, 2},
+        {"Sol arriving, 60 fps", true, 16667, 2, 2, 7.1, 1},
     };
     bool ok = true;
     load();
     printf("| Scene | fps | areas | px a step | step ms | draw ms | worst step + draw ms | cycles a px | full redraw ms |\n|---|---|---|---|---|---|---|---|---|\n");
     for (size_t i = 0; i < sizeof SCENES / sizeof *SCENES; i++) ok &= scene(&SCENES[i], argc < 2);
+    static const struct { int from, to, same; double most_ms; } RINGS[] = {{146, 166, 0, 6.4}, {146, 166, 16, 4.3}, {220, 235, 0, 9.4}, {220, 235, 16, 6.4}, {265, 270, 16, 3.8}};
+    printf("| Ring | px | transfers | mix ms, one core | cycles a px |\n|---|---|---|---|---|\n");
+    for (size_t i = 0; i < sizeof RINGS / sizeof *RINGS; i++) ok &= ring(RINGS[i].from, RINGS[i].to, RINGS[i].same, RINGS[i].most_ms, argc < 2);
     (void)argv;
     return !ok;
 }

@@ -22,6 +22,8 @@
 #include "music_view.h"
 #include "page_fx.h"
 #include "span_stats.h"
+#include "two_core.h"
+#include "wx_shift.h"
 
 #define W IRIS_W
 #define H IRIS_H
@@ -41,6 +43,9 @@ static pthread_mutex_t s_heap = PTHREAD_MUTEX_INITIALIZER;
 static pages_nav_t s_nav = {.order = {0, 1}, .n = 2};
 static double s_t = 100, s_turn;
 
+static int s_new_px;
+static wx_shift_t s_drift;
+static int s_drifts;
 static char s_warned[200];
 
 void esp_log_host(esp_log_level_t level, const char *tag, const char *fmt, ...)
@@ -53,8 +58,8 @@ void esp_log_host(esp_log_level_t level, const char *tag, const char *fmt, ...)
 }
 void timing_add(int span, int64_t us)
 {
-    (void)us;
-    s_steps += span == SPAN_FACE_STEP;
+    if (span == SPAN_FACE_STEP) s_steps++;
+    if (span == SPAN_IRIS_NEW_PX) s_new_px = (int)us;
 }
 void config_store_want_bot_style(int style) { s_wants++, s_want = style; }
 
@@ -139,9 +144,22 @@ static void classic_frame(const bot_pose_t *p, double t)
     bot_view_tick(t, false);
 }
 
+static void drift(double dt)
+{
+    if (!wx_shift_tick(&s_drift, &WX_SHIFT_ORBIT, page_fx_drift_dt(dt))) return;
+    int dx, dy;
+    wx_shift_xy(&s_drift, &WX_SHIFT_ORBIT, &dx, &dy);
+    lv_obj_set_style_translate_x(s_page, dx, 0);
+    lv_obj_set_style_translate_y(s_page, dy, 0);
+    s_drifts++;
+}
+
 static void step(double t)
 {
     page_fx_frame(t, false);
+    static double last;
+    if (s_bot_shown) drift(t - last);
+    last = t;
     if (s_bot_shown && page_fx_wipe_start() == t) s_lids = page_fx_lid(t) > 0 && bot_arrive(&s_bot, t, t + IRIS_S);
     else if (!page_fx_wipe_start() && !page_fx_finishing(t)) s_lids = false;
     bool styled = bot_face_styled();
@@ -149,7 +167,7 @@ static void step(double t)
     bot_pose_t p = bot_pose(&s_bot, t);
     bot_view_rim_pose(&p, t);
     if (s_bot_shown && styled) {
-        bot_face_in_t in = {.t = t, .pose = &p, .lid = s_lids ? page_fx_lid(t) : 0, .revealing = page_fx_wipe_start() > 0, .turn = s_turn,
+        bot_face_in_t in = {.iris_at = page_fx_iris_at(), .t = t, .pose = &p, .lid = s_lids ? page_fx_lid(t) : 0, .revealing = page_fx_wipe_start() || page_fx_finishing(t), .turn = s_turn,
                             .gaze = s_bot.acting || s_bot.gaze_hold > t, .act_eyes = s_bot.acting ? s_bot.act_eyes : -1, .offline = s_offline,
                             .age = "5 min ago", .host = &s_host, .show_host = true, .music = music_view_busy()};
         bot_face_frame(&in);
@@ -163,7 +181,7 @@ static void step(double t)
         moment_view_frame(t);
     }
     bot_face_tick(t, false);
-    s_sends = s_px = 0;
+    s_sends = s_px = s_new_px = 0;
     lv_refr_now(s_disp);
 }
 
@@ -211,6 +229,14 @@ static void save(const char *dir, const char *name)
         fwrite(rgb, 1, 3, f);
     }
     fclose(f);
+}
+
+static void settle(double t)
+{
+    for (int i = 0; i < 60; i++) {
+        step(t);
+        usleep(2000);
+    }
 }
 
 static int by_int(const void *a, const void *b) { return *(const int *)a - *(const int *)b; }
@@ -402,6 +428,82 @@ static void reveal(int dir, double fps, double stop, const char *what, const cha
     int n = glass_diff();
     printf("reveal %s %s at %.0f fps: %d px in the largest refresh\n", bot_style_name(bot_face_style()), what, fps, max_px);
     CHECK(!n, "%s at %.0f fps: the finished page equals a full redraw (%d px)", what, fps, n);
+}
+
+#define BEATS 40
+#define BAND_PX (W * 60)
+/* Refreshes that draw the new page ahead, from the centre outwards. */
+#define BANDS 8
+
+typedef struct {
+    int open, drawn, sent, sends;
+} beat_t;
+
+/* One reveal, frame by frame: how far it is open, pixels drawn into the new page, pixels and transfers sent. The last two follow it. */
+static int beats(int dir, double fps, beat_t b[BEATS])
+{
+    double t0 = s_t += 1 / 60.0;
+    int n = 0;
+    page_go(&s_nav, dir, t0);
+    for (int after = 0; after < 2; n++) {
+        s_t = t0 + n / fps;
+        step(s_t);
+        b[n] = (beat_t){iris_radius(s_t - t0), s_new_px, s_px, s_sends};
+        if (getenv("BOT_FACE_BEATS"))
+            printf("beat %s %s %2.0f %2d: open %3d drawn %6d sent %6d in %2d\n", bot_style_name(bot_face_style()), dir > 0 ? "leave" : "return", fps, n,
+                   b[n].open, b[n].drawn, b[n].sent, b[n].sends);
+        after += !page_fx_wipe_start() && !page_fx_finishing(s_t);
+        if (n == BEATS - 1) break;
+    }
+    return n;
+}
+
+static void test_beats(void)
+{
+    static const int FPS[] = {60, 50, 45, 40};
+    static beat_t b[BEATS];
+    bot_style_t style = bot_face_style();
+    bot_set_mood(&s_bot, BOT_WORKING, s_t);
+    for (int i = 0; i < 120; i++) step(s_t += 1 / 60.0);
+    settle(s_t);
+    for (int k = 0; k < 16; k++) {
+        int fps = FPS[k % 4], most_unseen = 0, most_drawn = 0, most_sent = 0, most_sends = 0;
+        beats(1, fps, b);
+        for (int i = 0; i < 7 * k; i++) step(s_t += 1 / 60.0);
+        int n = beats(-1, fps, b);
+        for (int i = 0; i < n - 2; i++) {
+            int unseen = style == BOT_STYLE_COMET ? COMET_ORBIT_IN : BOT_SOL_AURA_IN;
+            if (i >= BANDS && b[i].open + 6 <= unseen && b[i].drawn > most_unseen) most_unseen = b[i].drawn;
+            if (b[i].drawn > most_drawn) most_drawn = b[i].drawn;
+            if (b[i].sent > most_sent) most_sent = b[i].sent;
+            if (b[i].sends > most_sends) most_sends = b[i].sends;
+        }
+        if (k < 4)
+            printf("return to %s at %d fps: at most %d px drawn a frame (%d before the outer parts show), %d px sent in %d transfers\n", bot_style_name(style),
+                   fps, most_drawn, most_unseen, most_sent, most_sends);
+        CHECK(most_unseen <= 16000, "%s at %d fps draws only the eyes before its outer parts show, not %d px", bot_style_name(style), fps, most_unseen);
+        CHECK(most_drawn <= (style == BOT_STYLE_COMET ? 72000 : BAND_PX), "%s at %d fps draws %d px in a frame", bot_style_name(style), fps, most_drawn);
+        CHECK(most_sent <= (style == BOT_STYLE_COMET ? 156000 : 136000) && most_sends <= (style == BOT_STYLE_COMET ? 20 : 18), "%s at %d fps sends %d px in %d transfers", bot_style_name(style), fps, most_sent, most_sends);
+        for (int i = 0; i < 20 + 3 * k; i++) step(s_t += 1 / 60.0);
+    }
+}
+
+static void test_drift_waits(void)
+{
+    static beat_t b[BEATS];
+    beats(1, 60, b);
+    for (int i = 0; i < 40; i++) step(s_t += 1 / 60.0);
+    s_drift.t = WX_SHIFT_S - 0.2;
+    int drifts = s_drifts, last = beats(-1, 60, b) - 2;
+    CHECK(s_drifts == drifts, "no drift step in a reveal");
+    for (int i = 0; i < last; i++) CHECK(b[i].drawn < 2 * BAND_PX + 20000, "frame %d draws %d px", i, b[i].drawn);
+    for (int i = 0; i < 30; i++) step(s_t += 1 / 60.0);
+    CHECK(s_drifts == drifts + 1, "the drift step comes after the reveal");
+    CHECK(!glass_diff(), "and moves the whole face");
+    s_drift = (wx_shift_t){0};
+    lv_obj_set_style_translate_x(s_page, 0, 0);
+    lv_obj_set_style_translate_y(s_page, 0, 0);
+    step(s_t += 1 / 60.0);
 }
 
 static int face_px(uint32_t rgb)
@@ -670,14 +772,6 @@ static void test_text(void)
     printf("text: farthest corner %.1f px from the centre over the drift\n", worst);
 }
 
-static void settle(double t)
-{
-    for (int i = 0; i < 60; i++) {
-        step(t);
-        usleep(2000);
-    }
-}
-
 static void classic_shots(FILE *out, FILE *ref)
 {
     static const struct { bot_mood_t mood; bot_eyes_t eyes; double gx, gy, lid, badge; bool asleep; } P[] = {
@@ -835,6 +929,7 @@ int main(int argc, char **argv)
     lv_display_set_flush_cb(s_disp, flush_cb);
     lv_display_add_event_cb(s_disp, round_cb, LV_EVENT_INVALIDATE_AREA, NULL);
     lv_display_set_buffers(s_disp, buf[0], buf[1], sizeof buf[0], LV_DISPLAY_RENDER_MODE_PARTIAL);
+    CHECK(two_core_init(), "the second core helps");
     iris_fx_init(s_disp);
     lv_obj_t *scr = lv_screen_active();
     lv_obj_set_style_bg_color(scr, lv_color_black(), 0);
@@ -875,6 +970,11 @@ int main(int argc, char **argv)
         test_leaks();
     } else if (!strcmp(what, "load")) {
         test_moods(60, NULL);
+    } else if (!strcmp(what, "beats")) {
+        for (int i = 0; i < BOT_STYLES; i++) {
+            test_beats();
+            to_style(bot_style_step(bot_face_style(), 1));
+        }
     } else if (style && argc > 3) {
         test_moods(atof(argv[3]), arg);
     } else if (style) {
@@ -883,6 +983,8 @@ int main(int argc, char **argv)
         test_drift();
         test_moments(arg);
         test_reveal(arg);
+        test_beats();
+        test_drift_waits();
         test_ink();
         test_plate();
         if (style == BOT_STYLE_COMET) test_arrival_gaze();
