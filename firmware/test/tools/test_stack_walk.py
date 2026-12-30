@@ -1,8 +1,10 @@
 import contextlib
+import glob
 import io
 import json
 import os
 import random
+import re
 import sys
 import tempfile
 import unittest
@@ -97,6 +99,26 @@ class StackWalk(unittest.TestCase):
                     mock.patch.object(sys, "argv", ["stack_walk.py", "x.elf"]), contextlib.redirect_stdout(out):
                 stack_walk.main()
         return {line.split()[0]: int(line.split()[3]) for line in out.getvalue().splitlines() if line[:2] in ("a ", "b ")}
+
+    def test_every_task_with_a_fixed_stack_is_in_the_config(self):
+        tools = os.path.dirname(os.path.abspath(stack_walk.__file__))
+        with open(os.path.join(tools, "stack_walk.json")) as fh:
+            listed = {t: (spec["entry"], spec["stack"]) for t, spec in json.load(fh)["tasks"].items()}
+        made = {}
+        for path in glob.glob(os.path.join(tools, "..", "main", "*.c")):
+            with open(path) as fh:
+                for entry, name, stack in re.findall(r'xTaskCreate\w*\((\w+), "([^"]+)", (\d+),', fh.read()):
+                    made[name] = (entry, int(stack))
+        self.assertGreater(len(made), 10)
+        self.assertEqual({t: listed.get(t) for t in made}, made)
+
+    def test_a_recursion_head_the_task_never_reaches_is_not_walked(self):
+        g = graph()
+        cfg = {"overhead": 0, "tasks": {"a": {"entry": "entry_fn"}}, "recursion": [{"head": "handler", "cycle": ["handler"], "depth": 9}]}
+        with mock.patch.object(g, "through", side_effect=AssertionError("walked")):
+            self.assertEqual(stack_walk.walk_task(g, cfg, "a")[:2], (32 + 64, 0))
+        g = graph({"pointers": {"dispatch": ["handler"]}})
+        self.assertEqual(stack_walk.walk_task(g, cfg, "a")[:2], (32 + 64 + 96, 8 * 96))
 
     def test_main_applies_task_leaves_to_that_task_only(self):
         rows = self.run_main({"a": {"entry": "entry_fn", "leaves": ["handler"], "leaves_via": ["dispatch"]},

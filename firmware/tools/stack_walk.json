@@ -143,6 +143,13 @@
    "display_manager_flush_cb_v9",
    "keep_cb"
   ],
+  "flush": [
+   "display_manager_flush_cb_v9"
+  ],
+  "take_rows": [
+   "draw_rows",
+   "mix_rows"
+  ],
   "lv_indev_read$part$0": [
    "tp_read"
   ],
@@ -666,9 +673,9 @@
    "entry": "rim_task",
    "stack": 2560
   },
-  "iris": {
-   "entry": "half_task",
-   "stack": 2560
+  "two_core": {
+   "entry": "helper_task",
+   "stack": 4096
   },
   "wxbake": {
    "entry": "bake_task",
