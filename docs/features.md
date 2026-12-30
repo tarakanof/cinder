@@ -2869,9 +2869,95 @@ SCENES_ICON=1 SCENES=120 firmware/test/host/paced.sh                    # labels
 6. Repeat step 3 on Classic with `bot.error` to size the triangle, which is expected to miss 40 ms.
 7. Watch Classic's ring, badge, label and tool icon while they change in a reveal: no gap in the ring, no hole in the icon, no strip missing from happy eyes and none left beside the eyes.
 
+#### The knob run at 2b8316d
+
+**Status: measured, then changed. The change has not run on the knob.** Build `b52c219a`, 0.9.115, 80 MHz, 70 returns a series, raw logs `2026-12-30-iris-b52c219a.zip` beside the display performance research note. The live mood Waiting changes to Working or Error in the frame that opens the bot page.
+
+**Measured.** Gaps between LVGL completions, first frame not included.
+
+| Return to | Mean / p95 / max ms | Returns over 40 ms | First gap after the reveal, mean / max | Second, mean / max | Second at 30 or more / over 40 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Classic, Working | 19.00 / 30.03 / 37.97 | 0 | 26.97 / 36.23 | **35.31 / 43.44** | 62 / 9 |
+| Classic, Error | 19.00 / 26.68 / **42.20** | 5 | 24.19 / 33.00 | 27.62 / 36.25 | 19 / 0 |
+| Sol, Working | 18.52 / 23.76 / 37.38 | 0 | 14.76 / 17.76 | 17.74 / 20.76 | 0 / 0 |
+| Comet, Working | 21.22 / 28.07 / 32.23 | 0 | 17.70 / 20.26 | 17.06 / 20.71 | 0 / 0 |
+
+**Cause.** `rim` counts the outlines core 1 finished in a return. It is 11 or 12, and that one outline separates the good returns from the bad:
+
+| Outlines finished | Returns | p95 / max ms | Second gap, mean | Over 40 ms |
+| --- | ---: | ---: | ---: | --- |
+| Working, 12 | 59 | 34.3 / 38.0 | 37.7 | 9 second gaps |
+| Working, 11 | 11 | 28.7 / 33.2 | 22.4 | none |
+| Error, 12 | 58 | 37.0 / 42.2 | 29.3 | all 5 returns |
+| Error, 11 | 12 | 25.2 / 26.8 | 19.5 | none |
+
+1. **Core 1 first drew an outline nobody would see.** Showing the page wakes it for the squash steps of the mood it knows, the old one. The new mood arrives within the same frame, but an outline in work could not be stopped. It took about 0.2 s, the new one another 0.2, and the bot held its blink for both. So the swap came about 420 ms into the return, in the last frames of the reveal, instead of 220. The extra outline is inferred from the count and the times, the log does not name it.
+2. **The frame of the swap is work, not waiting**: 17.8 ms of preparation (5.2 in its neighbours; 6.9 of it is painting 40,000 px) and 16.1 of drawing, 35.8 in all. With the triangle 38 to 42.
+3. **After the reveal the badge still fades**, for 0.35 s after the swap. LVGL draws it, the glint and each opening eye as 3 or 4 areas, 42,000 px on the host. `next_idle` is 0.7 ms, so the first gap is work too: 7.8 ms of preparation, 18.3 of drawing. The second was not split in this run. It has the same areas, one more, and by the first cause's table the same origin.
+4. **In the reveal core 0 waits for the panel** 4.8 ms a frame on average and up to 10 (`wipe_io`), after it has painted.
+
+**What changed**, on Classic only:
+
+- **An outline that is no longer wanted stops** within 16 rows. The new mood's starts at once, whichever of page and mood comes first. Nothing waits longer than before.
+- **While the badge moves, the painter sends the frame** the way it sends a new outline: badge, eyes and glint in one sweep right after the refresh, and LVGL draws none of them. Everything `plain()` and `page_fx_clear` refuse (a hop, a moment, a chase, the name, an overlay, the print tint) stays with LVGL.
+- **In a reveal Classic is painted during the sending.** Each group of rows is painted just before the iris reads it, while the transfer before it runs, and the rest during the last one. Rows that LVGL is about to draw into are painted first. No area, pixel, transfer or animation step is left out or put off to a later frame.
+- The search for the cheapest outline boxes stops once a run alone costs more than the best cut. Same boxes.
+
+The settle, the fade, the lids, the curve and every rate are as before. The mood shows earlier, with the settle still 0.2 s behind it.
+
+**Replayed**, `LANDINGS=70 firmware/test/host/paced.sh`. New: the mood changes in the opening frame, core 1 needs 0.18 to 0.225 s for the first outline (0.2 more on versions that cannot stop one) and 0.1 for each other.
+
+| Return to | Build | Mean / p95 / max ms | Returns over 40 | First gap after, mean / max | Second, mean / max |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Working | knob, 2b8316d | 19.0 / 30.0 / 38.0 | 0 | 27.0 / 36.2 | 35.3 / 43.4 |
+| Working | model, 2b8316d | 21.8 / 39.0 / 44.5 | 23 | 24.0 / 38.2 | 25.7 / 28.3 |
+| Working | **model, now** | 23.4 / 28.8 / 32.7 | 0 | 14.4 / 25.4 | 19.2 / 24.0 |
+| Error | knob, 2b8316d | 19.0 / 26.7 / 42.2 | 5 | 24.2 / 33.0 | 27.6 / 36.3 |
+| Error | model, 2b8316d | 22.0 / 45.6 / 48.8 | 66 | 21.7 / 26.1 | 23.7 / 37.0 |
+| Error | **model, now** | 22.7 / 29.0 / 39.0 | 0 | 15.6 / 20.7 | 16.6 / 23.4 |
+
+The older `REPLAY=70`, with the mood changing 0 to 450 ms in: Waiting to Working 36.0 → 31.7 ms p95, 45.5 → 37.5 max. To Waiting 43.3 → 36.2 max. **To Error 50.6 → 42.3 max, 3 of 70 returns still over 40** (24 before): a triangle that swaps beside the widest ring. Constant Working 24.9 → 22.3 p95. Sol and Comet: every figure identical.
+
+**How far to trust it.**
+
+- The model reads high in the reveal (39.0 ms p95 where the knob had 30.0) and **low in the second gap** (25.7 where it had 35.3). Its 19 is no promise. The knob's own returns with 11 outlines are the better guide to the first change alone.
+- The reveal's **mean gets worse** in the model, 21.8 to 23.4 ms, because an earlier swap puts more frames beside the fading badge. The knob's 11-outline returns show the same: 22.3 against 18.6. Painting during the sending is meant to win that back. How much is an estimate: two thirds of the measured wait counted as free.
+- p95 is close to its 30 ms target, and 60 Hz is not reached beside the widest ring.
+- That a sweep of a badge, two eyes and the glint does not tear is unseen, like the outline's.
+
+**Not changed:** a hop outside a reveal goes through LVGL as one box, also when a waiting bot happens to hop as the page lands. The other eight squash steps are drawn after the reveal and slow core 0 beside them.
+
+**Checks.** `test_landings` in `test_bot_face.c`: 48 returns, 829 frames in and 672 after a reveal, at four frame rates and four drift positions, with refreshes that never come, equal a full redraw. At most one area goes through LVGL beside a moving badge, and all painting happens during the sending. 2b8316d fails it on 3 areas a frame. `test_bot.c` stops outlines half way, in one case and in the race model (713 stops, no wrong or torn image). Taking out the early rows for LVGL, the painting before the mix, the sweep of the badge, the refusal under a name or the catch-up after a missed refresh makes a test fail. Finishing pending rows before a reversal keeps the old page is a precaution no test reaches. The outline in strips gives the same pixels as in one piece. Host suite with clang and gcc-16, thread sanitizer, cost budgets, 19 motion tests, IDF build and secret scan pass.
+
+**Memory.** Image +1,360 B (2,744,048), static internal RAM +48 B, static PSRAM +1,472 B. No heap, task or timer. `two_core` still needs an estimated 2,064 of 4,096 B.
+
+**New rows in `timing.py`:** `after_idle`, `after_prep`, `after_draw`, `face_late` (both cores' painting time inside `draw_NN`) and `rim_wait` (from asking for an outline to showing it). `sweep` now also counts the badge's frames. The gaps and their thresholds are unchanged.
+
+**Retest on the knob**, once approved:
+
+1. Do steps 1 to 3 of [Repeating the knob run](#repeating-the-knob-run) with this branch's build, face Classic.
+2. Make sure a live session is waiting, so the mood is Waiting, and stay on Weather.
+3. Run `python3 firmware/tools/timing.py --port "$port" --reset`.
+4. Start the `bot.working` scene with hold and wait until it plays, plus 1.3 s.
+5. Save `python3 firmware/tools/timing.py --port "$port" --reset` to the end of `classic-in`.
+6. End the scene and wait for Weather.
+7. Repeat steps 3 to 6 until `classic-in` has 70 complete returns.
+8. Repeat steps 3 to 7 with `bot.error` into `error-in`.
+9. Run `python3 firmware/tools/reveal_stats.py --frames classic-in error-in`. Expect:
+   - `interval`: p95 under 30 ms and nothing over 40, on both.
+   - `after_gap`: under 30 ms, none over 40. If it is over, `after_prep` and `after_draw` say which half, and `after_gap` minus both is idle.
+   - `rim_wait`: about 200 ms. Near 400 means an old outline still ran first.
+   - `rim`: 11 samples a return in the raw table, not 12.
+   - `face_draw`: no samples, `face_late` one a painted frame.
+10. Film Classic at 240 fps for five returns to Working and five to Error, from the swap to a second after the reveal. Look for a break in the ring, a hole or an old rim at the badge, a cut through an eye or the glint, and dots with a piece missing.
+11. Push the knob during a return, and once right after it: the hop must be whole.
+12. Swipe from Comet to Classic and start `bot.working` within a second: the name must stay whole.
+13. Repeat step 7 for Sol and Comet, 10 returns each. Their numbers should match the table above.
+14. Send back both logs, the `reveal_stats.py` output and the video.
+
 #### The knob run at 437680e
 
-**Status: both causes changed since, not on the knob yet.** Everything under "Measured" is that run (build `536de393`, 0.9.115, 80 MHz, 70 returns a series, raw logs `2026-12-30-iris-536de393.zip` beside the display performance research note). Everything called modelled or counted is from the host.
+**Status: both causes changed since and [measured at 2b8316d](#the-knob-run-at-2b8316d).** Everything under "Measured" is that run (build `536de393`, 0.9.115, 80 MHz, 70 returns a series, raw logs `2026-12-30-iris-536de393.zip` beside the display performance research note). Everything called modelled or counted is from the host.
 
 **Measured.** From Weather the live mood Waiting changes to Working or Error in the frame that opens the bot page. Gaps between LVGL completions, first frame not included.
 
