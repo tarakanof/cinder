@@ -1053,6 +1053,8 @@ CC="$CC" LV_OBJS="$LVO" "$D/sol/run.sh" >"$OUT_DIR/sol.log" 2>&1 &
 SOL_JOB=$!
 CC="$CC" LV_OBJS="$LVO" "$D/comet/run.sh" >"$OUT_DIR/comet.log" 2>&1 &
 COMET_JOB=$!
+CC="$CC" "$D/cost/run.sh" >"$OUT_DIR/cost.log" 2>&1 &
+COST_JOB=$!
 "${OUT}_bot"
 "${OUT}_pomo"
 "${OUT}_weather"
@@ -1155,8 +1157,9 @@ fi
 RENDERERS=0
 wait "$SOL_JOB" || RENDERERS=1
 wait "$COMET_JOB" || RENDERERS=1
-cat "$OUT_DIR/sol.log" "$OUT_DIR/comet.log"
-[ "$RENDERERS" = 0 ] || { echo "run.sh: FAIL a renderer suite (sol/run.sh or comet/run.sh)" >&2; exit 1; }
+wait "$COST_JOB" || RENDERERS=1
+cat "$OUT_DIR/sol.log" "$OUT_DIR/comet.log" "$OUT_DIR/cost.log"
+[ "$RENDERERS" = 0 ] || { echo "run.sh: FAIL a renderer suite (sol/run.sh, comet/run.sh or cost/run.sh)" >&2; exit 1; }
 python3 -m unittest discover -q -s "$D/../tools"
 "$CC" $CFLAGS -I"$O/include" -I"$J" "$O/ota_policy.c" "$J/cJSON.c" "$D/test_ota_rec.c" -lm -o "${OUT}_ota_rec"
 "${OUT}_ota_rec"
