@@ -11,7 +11,8 @@ import argparse
 from pathlib import Path
 from statistics import mean
 
-BUDGETS = ((60, 16667), (50, 20000), (45, 22222), (30, 33300))
+BUDGETS = ((60, 16667), (50, 20000), (45, 22222), (40, 25000), (30, 33300))
+PARTS = ("gap", "prep", "draw")
 
 
 def blocks(log):
@@ -56,9 +57,26 @@ def summary(log):
     return lines
 
 
+def frames(log):
+    """Mean and worst of each numbered frame over the reveals: where in the reveal time goes."""
+    reveals = [r for r in blocks(log) if all(r.get(k, (0,))[0] == 1 for k in ("switch", "reveal"))]
+    lines = ["frame   " + "".join(f"{p + ' mean/max ms':>20}" for p in PARTS)]
+    for i in range(1, 31):
+        cells = []
+        for part in PARTS:
+            seen = [r[f"{part}_{i:02d}"][2] / 1000 for r in reveals if r.get(f"{part}_{i:02d}", (0,))[0]]
+            cells.append(f"{mean(seen):.1f} / {max(seen):.1f}" if seen else "")
+        if any(cells):
+            lines.append(f"{i:5}   " + "".join(f"{c:>20}" for c in cells).rstrip())
+    return lines
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("log", type=Path, nargs="+")
-    for path in parser.parse_args().log:
+    parser.add_argument("--frames", action="store_true", help="also list every frame of the reveal")
+    args = parser.parse_args()
+    for path in args.log:
         print(path.name)
-        print("\n".join("  " + line for line in summary(path.read_text())))
+        text = path.read_text()
+        print("\n".join("  " + line for line in summary(text) + (frames(text) if args.frames else [])))

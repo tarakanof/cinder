@@ -36,7 +36,7 @@ dispatch, moments and pose_calc. mid_bind, mid_pose, mid_tick and mid_fx cover b
 state binding, pose rendering, view tick and overlay effects. host_label times a label
 redraw in any phase. Stage maxima may come from different frames within a wipe.
 
-Numbered rows track the first 12 intermediate refreshes in display order. frame_NN
+Numbered rows track the first 24 intermediate refreshes (gap_NN 30) in display order. frame_NN
 measures the interval between frame starts, prep_NN the page work, draw_NN the
 refresh duration and gap_NN the interval between intermediate completions. gap_01
 has no predecessor. Reset before and after one switch to correlate these values.
@@ -63,7 +63,8 @@ wipe. These timings exclude physical scanout.
 
 The iris reveal uses the same spans, counting refreshes that sent pixels; its gap_NN rows go
 to 30. iris_keep times keeping the old page, inside switch. iris_new covers LVGL drawing the new
-page in memory and iris_mix mixing one stripe. wipe_px, wipe_sends and iris_new_px are not times:
+page in memory and iris_mix the first core's share of mixing one stripe: the other core may have begun
+it during the transfer before. wipe_px, wipe_sends and iris_new_px are not times:
 pixels sent, transfers and pixels drawn per refresh. reveal_stats.py summarises a log of single
 reveals.
 

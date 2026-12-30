@@ -37,7 +37,7 @@ int main(void)
     CHECK(!strcmp(span_name(SPAN_NEXT_IDLE), "next_idle") && !strcmp(span_name(SPAN_NEXT_PREP), "next_prep") &&
           !strcmp(span_name(SPAN_NEXT_WAIT), "next_wait") && !strcmp(span_name(SPAN_AFTER_GAP), "after_gap"),
           "post-wipe timing names");
-    CHECK(!strcmp(span_name(SPAN_STRIP_GAP + 1), "gap_02") && !strcmp(span_name(SPAN_STRIP_FRAME + 11), "frame_12"),
+    CHECK(!strcmp(span_name(SPAN_STRIP_GAP + 1), "gap_02") && !strcmp(span_name(SPAN_STRIP_GAP + SPAN_GAPS - 1), "gap_30") && !strcmp(span_name(SPAN_STRIP_FRAME + SPAN_STRIPS - 1), "frame_24"),
           "strip numbers start at one");
     if (failures) return 1;
     printf("span_stats: ok\n");

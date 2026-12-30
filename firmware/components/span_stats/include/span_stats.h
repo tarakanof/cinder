@@ -3,7 +3,7 @@
 #include <stdint.h>
 
 #define SPAN_GAPS 30
-#define SPAN_STRIPS 12
+#define SPAN_STRIPS 24
 
 /* Microseconds, except SPAN_WIPE_PX, SPAN_IRIS_NEW_PX and SPAN_FACE_PX (pixels) and SPAN_WIPE_SENDS (transfers), per refresh. */
 typedef enum {

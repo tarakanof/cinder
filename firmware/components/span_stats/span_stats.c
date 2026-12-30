@@ -2,7 +2,8 @@
 
 #include <string.h>
 
-#define STRIPS(k) k "01", k "02", k "03", k "04", k "05", k "06", k "07", k "08", k "09", k "10", k "11", k "12"
+#define STRIPS(k) k "01", k "02", k "03", k "04", k "05", k "06", k "07", k "08", k "09", k "10", k "11", k "12", \
+    k "13", k "14", k "15", k "16", k "17", k "18", k "19", k "20", k "21", k "22", k "23", k "24"
 
 static const char *const NAMES[SPAN_COUNT] = {"update", "fade", "label", "v15_render", "arc_text",
                                               "ring", "m8", "cover_fetch", "cover_decode", "rim", "large", "full", "switch", "wipe",
@@ -16,8 +17,7 @@ static const char *const NAMES[SPAN_COUNT] = {"update", "fade", "label", "v15_re
                                               "next_idle", "next_prep", "next_wait", "next_pose", "next_plain", "next_empty", "after_gap",
                                               "iris_keep", "iris_mix", "iris_new", "iris_new_px", "wipe_px", "wipe_sends",
                                               "face_step", "face_draw", "face_px",
-                                              STRIPS("gap_"), "gap_13", "gap_14", "gap_15", "gap_16", "gap_17", "gap_18", "gap_19", "gap_20", "gap_21",
-                                              "gap_22", "gap_23", "gap_24", "gap_25", "gap_26", "gap_27", "gap_28", "gap_29", "gap_30",
+                                              STRIPS("gap_"), "gap_25", "gap_26", "gap_27", "gap_28", "gap_29", "gap_30",
                                               STRIPS("prep_"),
                                               STRIPS("draw_"), STRIPS("frame_")};
 
