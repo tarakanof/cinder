@@ -3005,9 +3005,11 @@ The first row was a comparison of the two builds, which the suite does not repea
 | `switch` | | 112.6 | 112.6 | 186.2 |
 
 - **`iris_keep` is LVGL's redraw, not the catch-up.** This section used to say the catch-up was the cost. On the host it is 3 to 6% of the capture on cloudy Temperature, 9 to 12 on Rain now and at most 13 on any look, in the arrival and at rest. The knob agrees: the median stayed at 57 to 59 ms from 4d87610, which had nothing to catch up, to 9b490fa.
-- **The slow captures had company on core 1.** All 20 captures over 70 ms in the four series, 12 before and 8 after, are exits where the bot's mood had changed before the turn (`moments` under 0.4 ms). Its outline was then being drawn on the other core. In all others the mood changed in the turn's frame, after the capture. Shared PSRAM is the likely link. The logs do not prove it.
-- **The three captures near 100 ms** (server 7 and 54, knob 15) are also the only blocks with a whole-page `sweep` (22.8 ms). A page in the middle of a weather fade takes LVGL 1.4 to 1.9 times as long on the host, which fits. The logs do not mark a fade.
-- **So the worst case is a coincidence, not a regression**: a fade, a busy core and a new label in one exit. The baseline series has no such exit.
+- **Slow captures go with an early mood change.** In 26 of the 279 exits in the four series, 18 before and 8 after, the bot's mood did not change in the turn's frame (`moments` under 0.4 ms), so it had probably changed before. All 20 captures over 70 ms are among them. The other six, all in the baseline (server 38, knob 1, 9, 21, 25 and 65), took 65.5 to 68.3 ms, so an early change does not always push a capture over 70. At 9b490fa the 8 took 74.1 to 100.3 ms and the other 131 at most 62.6. One of the ten rain exits had it too: 55.3 ms against 44.5 at most.
+- **Why is a hypothesis:** the new outline was then being drawn on core 1 and shared PSRAM slowed the capture. No row shows core 1 at work during the capture. The low `moments` alone does not mean a busy core: all 90 exits with a constant mood at 809aa89 have it, with captures of about 40 ms.
+- **Where the logs are.** The exits at 9b490fa are in `2026-12-31-weather-bf4c2fb9.zip`. Of the baseline that archive has only the summary (`exits.txt`), so its per-exit figures here cannot be recomputed from the archives.
+- **The three captures near 100 ms** (server 7 and 54, knob 15) are also the only blocks with a whole-page `sweep` (22.8 ms). A page in the middle of a weather fade takes LVGL 1.4 to 1.9 times as long on the host, which fits. The logs do not mark a fade, so this is a hypothesis too.
+- **The worst case is probably a coincidence**: a fade, an early mood change and a new label in one exit. Weather and load differed between the two runs, so the logs neither show nor rule out a regression.
 - **These series ended on Classic, not Comet.** `bot_setup`, `bot_pose` and `bot_tick` have a count of 1 in every block, `face_step` and `face_draw` none. Only Classic writes the first three.
 - **The motion started 34 ms late on average, 98 at worst** (`switch` - `first_draw` - one frame's preparation - 60). `reveal` minus that delay is 418 to 423 ms on average in all five logs, as the fixed curve asks for.
 
@@ -3017,6 +3019,7 @@ The first row was a comparison of the two builds, which the suite does not repea
 
 - `test_temp_view.c` compares the kept page with the panel and with LVGL's own copy: nine looks on seven faces, as the iris ends, in the arrival, without the dots, at rest, after a drift step and later, two steps of a fade, a page without artwork, and a step whose refresh never came. All equal. Under something else, on another page and on a frozen screen the page does not paint.
 - It fails when LVGL keeps the page, without the dots, with only the changed areas, without the due step, under an overlay, on a frozen screen, when the painter outlives its page, and when rows are left out.
+- `test_temp_view home` starts on Weather, as the knob does with Weather as its home page, and turns away once. It is the first page the iris ever keeps, in a process of its own. At b0ddc3a this crashed: only LVGL's way of keeping a page stored the panel's flush callback, and the iris called it empty. `iris_fx_init` now stores it once. The display adapter sets the callback when it registers the display, before `iris_fx_init`, and nothing but the iris changes it afterwards.
 - It also holds the start of the motion: 0 ms late after a first frame of 40 or 58 ms, 34 after 94, 100 after 160.
 - `cost/run.sh` has a budget for the kept page.
 - The replayed arrival (`WEATHER=20`) is the same as at b9ecbc8 in every number on all nine looks.
@@ -3044,11 +3047,11 @@ The other seven looks gain a factor of 3 to 5.5. Before the change, leaving earl
 - *The new host label letter by letter from the turn's frame*, as in later frames. It saves the 17 ms seen in exit 54 and in two of 140 baseline exits, but moves the work into the reveal: with a new mood and label the replay went from 0 to 2 of 60 returns over 40 ms, and from 5 to 8 at the slower painting rate.
 - *Showing the first pixels in the hidden refresh.* `switch` would drop by about 20 ms and nothing would look faster, because the curve would not start earlier.
 
-**Limits.** Other pages are still kept by LVGL. The outline still shares PSRAM with the first frames of the bot page. The exits over 60 ms of first frame that remain are the label's and the busy core's.
+**Limits.** Other pages are still kept by LVGL. The outline still shares PSRAM with the first frames of the bot page. In the projection, the exits that still take over 60 ms to the first frame are those with a new label or an early mood change.
 
 **New rows in `timing.py`:** `keep_paint`, the part of `iris_keep` painted without LVGL (no row: LVGL drew the page), and `reveal_lag`, how long after the turn the motion's clock starts, a wait for artwork included.
 
-**Memory.** Image +464 B (2,748,208), static internal RAM +4 B, static PSRAM +48 B. No heap, task or timer.
+**Memory.** Image +480 B (2,748,224), static internal RAM +4 B, static PSRAM +48 B. No heap, task or timer.
 
 **Matched retest on the knob**, once approved. Two builds, the same weather from a demo scene, always to the same page. About 35 minutes a build.
 
@@ -3089,19 +3092,29 @@ The other seven looks gain a factor of 3 to 5.5. Before the change, leaving earl
 6. Run `leave temp 6 old-temp-rest` 30 times, then `exits old-temp-rest`. It must say 30 exits, 0 in the arrival, 30 to Classic.
 7. Run `leave temp 0.8 old-temp-arrival` 30 times, then `exits old-temp-arrival`. All 30 must be in the arrival. If not, delete the file and repeat with another delay, and use that delay from here on. Take no snapshot between opening and leaving.
 8. Do steps 6 and 7 with `rain` instead of `temp`, into `old-rain-rest` and `old-rain-arrival`.
-9. For the slow cases, repeat the earlier series: run `python3 firmware/tools/input.py --port "$port" page -n 1` until Weather shows, make sure a session is waiting so that the live mood is Waiting, and run `live old-live` 70 times. Then run `exits old-live` and `busy old-live`. The second counts exits with the other core at work. There were 4 to 20% of them, and more visits are the only way to get more.
+9. For the slow cases, repeat the earlier series: run `python3 firmware/tools/input.py --port "$port" page -n 1` until Weather shows, make sure a session is waiting so that the live mood is Waiting, and run `live old-live` 70 times. Then run `exits old-live` and `busy old-live`. The second counts exits whose mood had changed before the turn, the slow ones so far. They were 8 of 139 at 9b490fa and 18 of 140 before, and more visits are the only way to get more.
 10. Flash this branch's build and repeat steps 3 to 9 into files that begin with `new-`.
 11. Compare the `exits` outputs, each old file with its new one. Expect in the new ones:
     - `keep_paint` in every exit. Without it LVGL drew the page.
     - `iris_keep` 12 to 25 ms at rest and in the arrival, where the old build has 40 to 60.
     - `switch` lower by the same amount. `first_draw` unchanged.
-    - `busy` captures under about 45 ms, where the old build has 59 to 100. With no busy exits in one of the files this stays open.
+    - `busy` captures under about 45 ms, the high assumption above. The earlier series had 66 to 100. With no such exits in one of the files this stays open.
     - `reveal_lag` 0 to 5 ms on average. The old build has no such row: compare `reveal`, which should fall by up to 35 ms.
 12. Run `python3 firmware/tools/reveal_stats.py --frames new-temp-rest new-temp-arrival new-rain-rest new-rain-arrival new-live`. Expect `interval` max under 40 ms and `iris_new_px` max 28,320, as before.
-13. Swipe left until Comet shows and run `leave temp 6 new-comet` 10 times, then `exits new-comet`. It must say 0 to Classic. No earlier log times this exit.
+13. Swipe left until Comet shows and run `leave temp 6 new-comet` 10 times, then `exits new-comet`. It must say 0 to Classic. For orientation only, see the older reference below.
 14. Film five exits at 240 fps. The old page must not jump or change when the circle opens over it.
 15. Restore the face the bot page had, check that no scene plays, and confirm a live checkin.
 16. Send back all files, the `exits` and `reveal_stats.py` outputs, both `fw_build` numbers, the delay from step 7 and the video.
+
+**An older reference, not a matched baseline.** `2026-12-31-iris-0d82483b.zip` has 90 returns from Weather to the bot with a constant mood at 809aa89, 30 a face. That build kept the page with LVGL. Mean / max in ms:
+
+| Log | `switch` | `iris_keep` | `first_draw` |
+| --- | ---: | ---: | ---: |
+| `classic-fixed-in` | 66.3 / 69.9 | 40.1 / 44.0 | 9.6 / 12.1 |
+| `sol-fixed-in` | 66.6 / 83.1 | 40.6 / 51.5 | 9.5 / 10.2 |
+| `comet-fixed-in` | 67.0 / 69.4 | 40.0 / 41.7 | 10.0 / 10.8 |
+
+The bot face can be read from the rows: `bot_setup` has a count of 1 only on Classic, `face_step` counts only on Sol and Comet. The Weather face cannot, and it changes what a capture costs.
 
 #### The knob run at 809aa89: weather changing while it opens
 
