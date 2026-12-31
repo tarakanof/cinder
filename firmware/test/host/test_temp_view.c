@@ -106,6 +106,13 @@ static wx_obs_t temp(int hi)
     return o;
 }
 
+static wx_obs_t reading(int value, int hi)
+{
+    wx_obs_t o = temp(hi);
+    o.temp_c = value;
+    return o;
+}
+
 static double s_clock = 100;
 static const wx_obs_t *s_obs;
 static int s_land_in;
@@ -175,14 +182,27 @@ static int glass_diff(void)
     return n;
 }
 
+static bool at_rest(void) { return s_t >= WX_ARRIVE_S && !lv_obj_has_flag(s_root, LV_OBJ_FLAG_HIDDEN); }
+
+static bool marker_off_ring(void)
+{
+    if (!at_rest() || lv_obj_has_flag(s_marker, LV_OBJ_FLAG_HIDDEN) || lv_obj_has_flag(s_lo, LV_OBJ_FLAG_HIDDEN)) return false;
+    if (s_rain || s_cast || s_wind || s_days || s_sun || s_air) return false;
+    int value = atoi(lv_label_get_text(s_value)), lo = atoi(lv_label_get_text(s_lo)), hi = atoi(lv_label_get_text(s_hi));
+    float x, y;
+    wx_gauge_xy(fminf(fmaxf((float)(value - lo) / (float)(hi - lo), 0), 1), &x, &y);
+    return fabsf(lv_obj_get_x(s_marker) + WX_MARKER / 2 - x) > 1 || fabsf(lv_obj_get_y(s_marker) + WX_MARKER / 2 - y) > 1;
+}
+
 typedef struct {
     int at;
     const wx_obs_t *obs;
 } change_t;
 
 typedef struct {
-    int peak, after, bakes, whole;
+    int peak, after, bakes, whole, off, waits;
     bool black;
+    char waiting[8];
 } visit_t;
 
 static visit_t follow(const change_t *c, int n, const char *what)
@@ -194,6 +214,11 @@ static visit_t follow(const change_t *c, int n, const char *what)
             if (ready == c[k].at) s_obs = c[k].obs;
         frame_t f = frame();
         if (ready >= 0 || !temp_face_loading()) ready++;
+        v.off += marker_off_ring();
+        if (at_rest() && wx_job_late(&s_job)) {
+            v.waits++;
+            snprintf(v.waiting, sizeof v.waiting, "%s", lv_label_get_text(s_value));
+        }
         if (f.iris) {
             if (f.px > v.peak) v.peak = f.px;
             if (ready > 0 && lv_obj_has_flag(s_root, LV_OBJ_FLAG_HIDDEN)) v.black = true;
@@ -213,6 +238,7 @@ static visit_t follow(const change_t *c, int n, const char *what)
     CHECK(v.peak <= IRIS_PEAK_PX, "%s: an iris frame draws no more of the page than the bands ahead (%d px)", what, v.peak);
     CHECK(!v.black, "%s: the face stays on while the iris opens over it", what);
     CHECK(v.after < WHOLE_PX, "%s: the redraw does not move into the arrival (%d px)", what, v.after);
+    CHECK(!v.off, "%s: the marker is where the value belongs between the two ends on screen (%d frames off)", what, v.off);
     return v;
 }
 
@@ -246,27 +272,57 @@ static void test_new_scene(void)
     CHECK(v.bakes == 1 && !v.whole && shows_air(), "there and back: nothing to bake");
 }
 
-static void test_ring(void)
+static void leave_and_return(const wx_obs_t *baking, const wx_obs_t *then)
 {
-    wx_obs_t a = temp(14), b = temp(20);
-    visit_t v = visit(&a, &(change_t){10, &b}, 1, "a new range");
-    CHECK(v.bakes == 2 && s_io.key.hi == 20 && s_io.kind == WX_BAKE_RING, "a new range: the ring follows");
-
-    visit(&a, NULL, 0, "steady temperature");
     s_never_land = true;
-    s_obs = &b;
+    s_obs = baking;
     frame();
     while (job() != WX_JOB_RUNNING) sched_yield();
     go(-1);
     settle(0.1);
+    s_obs = then;
     go(1);
     frame();
     CHECK(job() == WX_JOB_RUNNING && !temp_face_loading(), "back while the ring bakes: the face is still there");
     settle(0.1);
     land();
     s_never_land = false;
+    int px = frame().px;
+    CHECK(page_fx_wipe_start() && job() == WX_JOB_DONE && s_io.key.hi == 14 && px <= IRIS_PEAK_PX, "a ring finished in the iris waits (%d px)", px);
+}
+
+static void test_ring(void)
+{
+    wx_obs_t a = temp(14), b = temp(24), c = reading(18, 24);
+    visit_t v = visit(&a, &(change_t){10, &b}, 1, "a new range");
+    CHECK(v.bakes == 2 && s_io.key.hi == 24 && s_io.kind == WX_BAKE_RING, "a new range: the ring follows");
+    CHECK(v.waits > 0, "a new range: the old ring is seen at rest");
+
+    v = visit(&a, &(change_t){10, &c}, 1, "a new range and value");
+    CHECK(v.waits > 0 && !strcmp(v.waiting, "18\xC2\xB0"), "a new range and value: the new value does not wait (%s)", v.waiting);
+
+    visit(&a, NULL, 0, "steady temperature");
+    s_obs = &b;
+    int off = 0, baking = 0;
+    for (int i = 0; i < FPS; i++) {
+        frame();
+        baking += job() != WX_JOB_IDLE;
+        off += marker_off_ring();
+    }
+    CHECK(baking && s_io.key.hi == 24 && !off, "a new range on an open page: the marker moves with the ring (%d frames off)", off);
+
+    visit(&a, NULL, 0, "steady temperature");
+    leave_and_return(&c, &c);
     v = follow(NULL, 0, "a ring landing in the iris");
-    CHECK(v.whole >= OPENING_FRAMES && s_io.key.hi == 20 && job() == WX_JOB_IDLE, "a ring landing in the iris: shown after the arrival");
+    CHECK(v.whole >= OPENING_FRAMES && s_io.key.hi == 24 && job() == WX_JOB_IDLE, "a ring landing in the iris: shown after the arrival");
+    CHECK(v.waits > 0 && !strcmp(v.waiting, "18\xC2\xB0"), "a ring landing in the iris: the newest value meanwhile (%s)", v.waiting);
+
+    visit(&a, NULL, 0, "steady temperature");
+    leave_and_return(&b, &a);
+    CHECK(!wx_job_late(&s_job), "the range back as it was: nothing is put off");
+    v = follow(NULL, 0, "a ring landing in the iris after the range went back");
+    CHECK(v.whole >= OPENING_FRAMES, "after the range went back: the finished ring stays out of the opening (%d frames)", v.whole);
+    CHECK(s_io.key.hi == 14 && !strcmp(lv_label_get_text(s_hi), "14\xC2\xB0") && job() == WX_JOB_IDLE, "after the range went back: its ring in the end");
 }
 
 static void open_late(const wx_obs_t *then)
@@ -280,11 +336,30 @@ static void open_late(const wx_obs_t *then)
     CHECK(page_fx_wipe_start() && wx_job_late(&s_job) && job() == WX_JOB_IDLE, "a change waits for the iris");
 }
 
+static void test_waiting_scene_keeps_its_values(void)
+{
+    wx_obs_t cool = temp(14), grey = reading(18, 24);
+    grey.cloud = 100;
+    open_late(&cool);
+    int rest = 0, other = 0;
+    while (wx_job_late(&s_job)) {
+        rest += at_rest();
+        other += strcmp(lv_label_get_text(s_value), "--\xC2\xB0") != 0;
+        frame();
+    }
+    CHECK(rest && !other, "a face without data shows no number until the new one is baked (%d of the frames did, %d at rest)", other, rest);
+    settle(2);
+    CHECK(!strcmp(lv_label_get_text(s_value), "12\xC2\xB0"), "then the number (%s)", lv_label_get_text(s_value));
+
+    visit_t v = visit(&cool, &(change_t){10, &grey}, 1, "another sky and value");
+    CHECK(v.waits && !strcmp(v.waiting, "12\xC2\xB0"), "another sky: the old one keeps its value (%s)", v.waiting);
+    CHECK(!strcmp(lv_label_get_text(s_value), "18\xC2\xB0"), "another sky: the new one has the new value");
+}
+
 static void test_leaving(void)
 {
     wx_obs_t bad = air(62), cool = temp(14);
     open_late(&cool);
-    CHECK(!strcmp(s_shown.value, "--\xC2\xB0"), "meanwhile the scene on screen keeps its own value (%s)", s_shown.value);
     int n = bakes();
     go(-1);
     settle(2);
@@ -365,6 +440,7 @@ int main(void)
     show(BOT);
     test_new_scene();
     test_ring();
+    test_waiting_scene_keeps_its_values();
     test_leaving();
     test_turn();
     test_scene_end();

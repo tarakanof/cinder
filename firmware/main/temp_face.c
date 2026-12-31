@@ -1214,7 +1214,7 @@ static void paint(const wx_temp_t *t, const wx_obs_t *obs, bool offline, int fo)
         set_mercury(WX_MERC_BOTTOM, GREY_RGB);
     }
     bool temp = !s_rain && !s_cast && !s_wind && !s_days && !s_sun && !s_air;
-    if (temp) set_marker(t->frac * (float)a, t->have);
+    if (temp) set_marker(wx_temp_frac(t, &s_io.key) * (float)a, t->have);
     set_sprites(sprite_opa, temp && s_t >= WX_ARRIVE_S);
     double sf = (s_t - WX_ARRIVE_S) / SUB_FADE_S;
     int sub_opa = (sf <= 0 ? 0 : sf >= 1 ? 255 : 85 * (1 + (int)(sf * 3))) * fo / 255;

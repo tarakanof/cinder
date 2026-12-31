@@ -59,7 +59,6 @@ typedef struct {
     int value;
     bool has_range;
     int lo, hi;
-    float frac;
     bool night;
     int cloud_band; /* 0 none, 1 one cloud, 2 two, 3 light grey, 4 overcast */
     wx_hero_t hero;
@@ -86,6 +85,8 @@ const char *wx_uv_advice(int uv);
 
 enum { WX_BAKE_RING = 1, WX_BAKE_HERO = 2, WX_BAKE_SCENE = 4, WX_BAKE_FULL = 7 };
 
+/* Where t's value belongs on the ring baked for ring, 0..1; past its ends the nearer end. */
+float wx_temp_frac(const wx_temp_t *t, const wx_temp_t *ring);
 /* obs NULL or without a temperature: have false. */
 void wx_temp_from(const wx_obs_t *obs, wx_temp_t *out);
 /* The auto face (face: Rain now while wet, else Rain forecast when wx_cast_soon, else Wind when wx_wind_strong, else Air

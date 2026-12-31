@@ -66,7 +66,7 @@ static void test_face_from(void)
     o.has_uv = true;
     o.uv = 8;
     wx_temp_from(&o, &t);
-    CHECK(t.have && t.value == 31 && t.has_range && t.lo == 24 && t.hi == 34 && fabsf(t.frac - 0.7f) < 1e-5f, "AT4 range");
+    CHECK(t.have && t.value == 31 && t.has_range && t.lo == 24 && t.hi == 34 && fabsf(wx_temp_frac(&t, &t) - 0.7f) < 1e-5f, "AT4 range");
     CHECK(t.hero == WX_HERO_SUN && t.cloud_band == 0 && !t.stars && !t.night, "AT4 sun");
     CHECK(!strcmp(t.sub, "Sunscreen & shade") && t.sub_rgb == 0xFF5050, "AT4 advice '%s'", t.sub);
     o.uv = 2;
@@ -112,7 +112,7 @@ static void test_face_from(void)
     o = obs("clouds", "2", -0.5f, -1);
     wx_temp_from(&o, &t);
     CHECK(t.have && t.value == -1 && !t.has_range && t.lo == WX_SCALE_LO && t.hi == WX_SCALE_HI, "legacy: fixed scale");
-    CHECK(fabsf(t.frac - 19.0f / 60.0f) < 1e-5f, "legacy frac %.3f", t.frac);
+    CHECK(fabsf(wx_temp_frac(&t, &t) - 19.0f / 60.0f) < 1e-5f, "legacy frac %.3f", wx_temp_frac(&t, &t));
     CHECK(!t.night && t.cloud_band == 2 && t.hero == WX_HERO_NONE && !strcmp(t.sub, "Partly cloudy"), "legacy partly");
     o = obs("clear", "0", 20, 1);
     wx_temp_from(&o, &t);
@@ -134,11 +134,11 @@ static void test_face_from(void)
     o.min_c = 10;
     o.max_c = 20;
     wx_temp_from(&o, &t);
-    CHECK(t.lo == 10 && t.hi == 50 && t.frac == 1, "range widened to the value");
+    CHECK(t.lo == 10 && t.hi == 50 && wx_temp_frac(&t, &t) == 1, "range widened to the value");
     o.temp_c = 12;
     o.min_c = o.max_c = 12;
     wx_temp_from(&o, &t);
-    CHECK(t.lo == 11 && t.hi == 13 && fabsf(t.frac - 0.5f) < 1e-6f, "flat day: 1 degree each side");
+    CHECK(t.lo == 11 && t.hi == 13 && fabsf(wx_temp_frac(&t, &t) - 0.5f) < 1e-6f, "flat day: 1 degree each side");
     o.temp_c = 31;
     o.has_today = false;
     wx_temp_from(&o, &t);

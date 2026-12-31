@@ -95,7 +95,6 @@ static void test_first_bake(void)
     CHECK(wx_job_step(&J, &a, 0.03) == WX_DO_PAINT, "same key: paint, no bake");
     wx_temp_t v = a;
     v.value = 9;
-    v.frac = 0.5f;
     CHECK(wx_job_step(&J, &v, 0.03) == WX_DO_PAINT, "a new value alone does not re-bake");
 }
 
@@ -303,6 +302,17 @@ static void test_opening_waits(void)
     CHECK(wx_job_take(&J) == NULL, "nor does another job start over it");
     wx_job_opening(&J, false);
     CHECK(wx_job_step(&J, &c, 1.0 / 30) == (WX_DO_APPLY | WX_DO_PAINT) && IO.key.lo == -2, "it lands after");
+
+    baked(a);
+    CHECK(wx_job_step(&J, &c, 1.0 / 30) == (WX_DO_BAKE | WX_DO_PAINT) && wx_job_take(&J) != NULL, "a ring bakes");
+    wx_job_opening(&J, true);
+    wx_job_done(&J, 1);
+    for (int f = 0; f < 30; f++)
+        CHECK(wx_job_step(&J, &a, 1.0 / 30) == WX_DO_PAINT && !wx_job_late(&J) && IO.key.lo == 3 && atomic_load(&J.state) == WX_JOB_DONE,
+              "the data back as it was: the finished ring does not land while opening");
+    wx_job_opening(&J, false);
+    CHECK(wx_job_step(&J, &a, 1.0 / 30) == (WX_DO_APPLY | WX_DO_PAINT), "it lands after");
+    CHECK(wx_job_step(&J, &a, 1.0 / 30) == (WX_DO_BAKE | WX_DO_PAINT) && IO.kind == WX_BAKE_RING && IO.in.lo == 3, "and the shown data's ring follows");
 
     baked(a);
     wx_job_opening(&J, true);
