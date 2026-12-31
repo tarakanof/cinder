@@ -2531,7 +2531,7 @@ Every page change that used the wipe (swipe, push and turn, page commands, the p
 - **The old page.** `page_fx_leave` redraws it just before the switch, in one LVGL refresh whose flush copies instead of sending. An update still due goes to the panel first, so the copy is what the glass shows. During a running reveal the current mix becomes the old page, so a reversal starts from the glass too. Neither frame is lent out: weather, music and Pomodoro can release or repaint the shared canvas at once.
 - **The new page.** While a reveal runs, LVGL's flush copies into it. It is drawn in bands from the centre, 60 rows per refresh, while the circle is still small. Later changes are drawn when the circle reaches them.
 
-**Sending.** After LVGL's part of each refresh, `send_mix` sends the ring that moved, in even-aligned rectangles cut for the least time, and whatever changed inside the open part ([Transition stalls](#transition-stalls-2026-12-30)). `iris_mix` copies old or new pixels outside the feather and mixes in 32 steps inside it. A quarter-frame distance map (55 KB of PSRAM) gives each pixel's step. Both cores mix each stripe (`two_core.c`: a task on core 1, stack in PSRAM) while the previous stripe is being sent. The frame's corners, more than 236 px from the centre, lie outside the round glass and are not sent. Nothing is allocated per page change or per frame.
+**Sending.** After LVGL's part of each refresh, `send_mix` sends the ring that moved, in even-aligned rectangles cut for the least time, and whatever changed inside the open part ([Transition stalls](#transition-stalls-2026-12-30)). `iris_mix` copies old or new pixels outside the feather and mixes in 32 steps inside it. A quarter-frame distance map (55 KB of PSRAM) gives each pixel's step. Both cores mix (`two_core.c`: a task on core 1, stack in PSRAM) while earlier stripes are being sent; stripes share the two draw buffers ([The widest ring](#the-widest-ring)). The frame's corners, more than 236 px from the centre, lie outside the round glass and are not sent. Nothing is allocated per page change or per frame.
 
 **The bot.** Its lids and glint change on every frame. During a reveal `bot_view.c` paints both straight into the new page with LVGL's own colour mix, pixel for pixel what LVGL draws. It falls back to LVGL when something may overlap: moments, chases, the offline glyph, done's badge, the connection label, eyes near the host label. The next frame's eyes are drawn ahead on core 1. The glint waits while its ring is still covered.
 
@@ -2753,7 +2753,7 @@ mkdir /tmp/old && git archive c7eca2f firmware | tar x -C /tmp/old
 firmware/test/host/paced.sh /tmp/old/firmware                # before
 ```
 
-**Reading the counters.** They overlap, so do not add them up. During a reveal, painting straight into the page runs before LVGL's refresh: it is part of `prep_NN`, and it is counted in both `face_step` and `face_draw`. It is not in `draw_NN`, `iris_new` or `iris_new_px`, which cover LVGL's refresh only, so a small `iris_new_px` does not mean that Comet drew little. `gap_NN` spans all of it and is the number to judge by. `BOT_FACE_BEATS=1` prints every frame of the host test's returns; the last two of each follow the reveal.
+**Reading the counters.** They overlap, so do not add them up. Up to fcdb66c, painting straight into the page ran before LVGL's refresh: it was part of `prep_NN`, and counted in both `face_step` and `face_draw`. Since then it runs [during the sending](#the-widest-ring), inside `draw_NN`, and `face_late` counts it. It was never in `draw_NN`, `iris_new` or `iris_new_px`, which cover LVGL's refresh only, so a small `iris_new_px` does not mean that Comet drew little. `gap_NN` spans all of it and is the number to judge by. `BOT_FACE_BEATS=1` prints every frame of the host test's returns; the last two of each follow the reveal.
 
 #### Mood changes in a reveal
 
@@ -3118,7 +3118,7 @@ The bot face can be read from the rows: `bot_setup` has a count of 1 only on Cla
 
 ##### Leaving Weather for Comet
 
-**Status: measured at 93ee5e5, then changed. The change has not run on the knob.** Build `d3e7785d`, 0.9.115, 80 MHz: ten exits from the held `face.temp.overcast` scene, 6 s after it played, to Comet with the live mood Waiting. Raw log `new-comet` in `2026-12-31-weather-exits-d3e7785d.zip` beside the display performance research note.
+**Status: measured at 93ee5e5, changed, and measured again at fcdb66c**: the slow frame is gone, two exits of 60 still passed 33 ms ([The widest ring](#the-widest-ring)). Before, build `d3e7785d`, 0.9.115, 80 MHz: ten exits from the held `face.temp.overcast` scene, 6 s after it played, to Comet with the live mood Waiting. Raw log `new-comet` in `2026-12-31-weather-exits-d3e7785d.zip` beside the display performance research note.
 
 **Measured.** Gaps between LVGL completions, all ten exits:
 
@@ -3237,6 +3237,114 @@ The last two were over 40 ms in this model before. What is left is a new text be
 10. Film five exits at 240 fps. The eyes must move up behind shut lids, with no piece of the old eyes, the smile or a star left and the text whole.
 11. Go back to the face from before step 3, stop the demo session, check that no scene plays and confirm a live checkin.
 12. Send back the four logs, the `reveal_stats.py` output, both `fw_build` numbers and the video.
+
+##### The widest ring
+
+**Status: changed after fcdb66c. The change has not run on the knob.** Every figure for it is counted or modelled on the host. The latest measured baseline is fcdb66c, build `ebb82cf6`, 0.9.115, 80 MHz: 30 exits each from the held `face.temp.overcast` scene to Comet, live mood Waiting and Working. Raw logs `2026-12-31-comet-ebb82cf6.zip` beside the display performance research note.
+
+**Measured at fcdb66c.** Gaps between LVGL completions:
+
+| | Mean / p95 / max ms | Exits over 33 ms | Over 40 |
+| --- | ---: | ---: | ---: |
+| Waiting | 17.33 / 22.22 / 35.33 | 1 of 30 | 0 |
+| Working | 20.27 / 28.99 / 34.50 | 1 of 30 | 0 |
+
+**Were the two slow frames the widest ring?** Beside it, but not because of it alone. `iris_time.py` rebuilds the radius of every frame from the log.
+
+| | Waiting, block 23 | Working, block 18 | The other 58 |
+| --- | ---: | ---: | ---: |
+| Slow frame, radius | 15, 219 px | 17, 254 px | |
+| Its gap = prep + draw, about | 35.3 = 6.7 + 27.3 | 34.5 = 6.8 + 26.7 | 32.3 at most |
+| Widest ring of that exit | frame 16 | frame 16 | the longest gap is in the widest ring's frame in 32 of 60 exits |
+| Most sent in a frame of the exit | 151,936 px | 148,576 px | 136,720 px |
+| `rim_wait` | 258 ms | 304 ms | 124 to 205 ms |
+
+- **The new pose and text came 0.1 to 0.2 s later than usual** and landed next to the widest ring. `rim_wait` runs from the new mood to the frame that shows it. Subtracted from the start of these two frames, 282 and 327 ms into the return, it leaves 24 and 23 ms, the same moment in both. With a usual `rim_wait` that work falls into frames 6 to 9, where the ring is small. That it is the pose change is inferred from these counters. The log does not name it, or say why the blink came late.
+- **The block's maxima belong together only in part.** The most px sent, the longest wait (`wipe_io`) and the longest `wipe_cpu` fit the slow frame's 27 ms. `iris_new_px` peaks in the first eight frames, at 28,320 px, and says nothing here.
+- **The usual cost is the ring.** Mean gap at 215 to 237 px: 22.5 ms Waiting and 28.5 Working, of which 16.6 and 16.9 are drawing and sending. The rest is preparation: 4.9 ms, and 10.6 with the orbit, most of it painting Comet while nothing is being sent.
+
+**Where a wide frame goes.** Departures to Weather show the sending alone, because that page rests. The model of `iris_time.py` (two cores, one wire) fits their `draw_NN` to 0.28 to 0.40 ms RMS. At 215 to 237 px, about 107,000 px in 10 transfers and 12.3 to 13.9 ms:
+
+| Part | Cost |
+| --- | --- |
+| Mixing the feather | about 270 ns a px on one core, 55,000 px. 34 cycles are instructions, the rest is mostly waiting for PSRAM |
+| Copying the rest | 30 to 120 ns a px |
+| The wire, 80 MHz | 50 ns a px, 5.4 ms, overlapped with the mixing |
+| Starting a transfer | 180 to 260 us on core 0 |
+| Swapping bytes | 13 ns a px on core 0, by its instructions. The adapter did it before each transfer, **with nothing on the wire** |
+| LVGL and the timer | 0.3 to 0.7 ms a frame |
+
+Neither the wire nor the cores were busy all the time: one stripe was mixed ahead at most, so a small stripe left the wire idle and a large one left both cores idle.
+
+**What changed.** The curve, feather, radius, cuts, pixels sent, number of transfers, animation rates and panel clock are as before.
+
+- **Stripes share the two draw buffers.** As many as fit are mixed as one job, in steps of 4 rows, and core 0 puts each on the wire once it is mixed and the wire is free. A buffer is used again only after its last stripe has left. No buffer was added.
+- **The bytes are swapped while mixing**, by both cores (`iris_mix_wire`). It takes as many cycles as before, but shared, and while the wire is busy. The adapter is told so by LVGL's `RGB565_SWAPPED` format, for the length of the call. Swept areas do the same.
+- **Comet is painted during the sending**, as Classic already was: each block of 16 rows right before the iris reads it. A core that needs a block the other one is painting paints the next block meanwhile. Rows LVGL is about to draw into are still painted first.
+- **Two pixels at different levels** mix from the same two words as a pair at one level. Same bits. It is 0.5% faster by the cost tool, so no gain is claimed.
+
+Sol gains from the first two only: LVGL draws it. Classic, Weather, the other pages and reversals use the same sending.
+
+**Projected**, `firmware/test/host/iris_time.py LOG`. It replays every reveal with its own preparation and its own surplus in each frame, so the two late exits stay in. Gaps from 60 px on, in ms:
+
+| Log | Mean / p95 / max, measured | The old pipeline, replayed | **Now, replayed** | Over 33 ms, measured → now |
+| --- | ---: | ---: | ---: | ---: |
+| Comet Waiting, ebb82cf6 | 17.9 / 22.6 / 35.3 | 17.7 / 21.9 / 34.4 | 17.2 / 20.5 / **33.0** | 1 → 1 of 30 |
+| Comet Working, ebb82cf6 | 21.8 / 29.8 / 34.5 | 22.0 / 28.9 / 32.7 | 21.6 / 27.7 / **31.8** | 1 → 0 of 30 |
+| Classic Working, 0d82483b | 17.9 / 22.6 / 26.1 | 17.7 / 22.1 / 25.2 | 17.2 / 20.6 / 24.4 | 0 |
+| Sol Working, 0d82483b | 18.0 / 21.3 / 24.3 | 18.0 / 21.0 / 23.5 | 17.4 / 19.9 / 22.7 | 0 |
+| Classic to Weather, 0d82483b | 16.3 / 17.9 / 20.3 | 16.3 / 17.9 / 20.3 | 16.2 / 17.8 / 20.6 | 0 |
+
+Drawing and sending at 215 to 237 px gets 0.5 to 1.6 ms shorter in the same model, 1.3 to 1.6 on returns.
+
+**How far to trust it.**
+
+- **33 ms is not shown, and on Waiting not even projected.** That exit lands on 33.0 ms, the Working one 1.2 ms below. The model's own error on returns is 1.0 to 1.2 ms RMS, and 60 exits held only two late ones. Only the retest can tell.
+- It leaves out two things that should help such a frame: Comet's painting beside the transfers, and that its extra pixels, some 30,000, no longer wait for the byte swap either. How much is not known, so neither is counted.
+- **60 Hz is not reached beside the widest ring.** With the orbit the mean there stays above 25 ms by the model. Classic, Sol and a waiting Comet come to about 20.
+- The cost of a pixel and of a transfer are fitted together and cannot be told apart well on returns. The figures above are from departures.
+- `paced.sh` prices pixels and transfers, which have not changed, so it prints the same as for fcdb66c and cannot see this change.
+
+**Looked at and left out**
+
+- *Other cuts of the ring*: a third of the pixels sent do not change, but every cut that saves them adds transfers. Within 0.3 ms, as found before.
+- *The ESP32-S3's vector instructions* for the mix: by far the largest gain left, an estimated 2 ms or more at the widest ring. Neither the host tests nor the cost tool can run them, so it needs a knob to develop on.
+- *A third draw buffer*: 56 KB of internal RAM, more than the lowest free heap (39,828 B).
+- *Moving the late pose change, or part of it, to a later frame*: that would hide the cost.
+
+**Memory.** Against fcdb66c, both built here: image +3,072 B (2,752,544), static internal RAM +1,016 B, static PSRAM +200 B, IRAM unchanged. No heap, task, timer or draw buffer. `two_core` still needs an estimated 2,064 of 4,096 B; `stack_walk.json` names the new functions, without which it read 1,152. The `lvgl` task still has no estimate, as before.
+
+**Checks**
+
+- `test_iris.c`: every radius and pixel against exact integer arithmetic, 60 million px, and the swapped order against it, also for 3,000 random rectangles. A one-off run against fcdb66c's own `iris_mix`: 33 million px, none differs.
+- `test_iris_view.c`: the panel's wire now sums each transfer when it starts and again before it reads it, late, as DMA does. A write to a buffer on the wire, a next LVGL buffer that is still being sent or a byte order left behind fails. Also with one core, one buffer, three wire speeds, and frames that start while the last transfer still runs.
+- `test_bot_face`: Comet is painted during the refresh in every frame of 16 returns, never before it. All older limits, pixel counts and full-redraw comparisons are unchanged and pass.
+- Each of nine faults put in on purpose fails a test: no wait for a buffer, an unmixed stripe sent, a block read while it is painted, LVGL handed the buffer on the wire, bytes swapped twice, levels in the wrong order, the last frame's transfer ignored, rows left unpainted, one buffer not drained.
+- `cost/run.sh`: the budgets of the plain mix are unchanged. The swapped mix has its own, about the old mix plus the adapter's swap.
+- Thread sanitizer: clean apart from LVGL's flushing flag, as before. The test now takes a lock where the code has waited for that flag, because the sanitizer cannot read it. Without the wait it still reports the buffer.
+
+**Reading the counters.** `face_late` now also counts Comet: both cores' painting time, inside `draw_NN`. `face_draw` stays empty for Comet in a reveal except for what LVGL draws. So `prep_NN` falls and `draw_NN` may rise: compare `gap_NN`, or the sum of the two. `iris_mix` times core 0's share of a buffer's worth of stripes, no longer of one. `wipe_px`, `wipe_sends` and all gaps mean what they did.
+
+**Matched retest on the knob**, once approved. About 25 minutes a build. fcdb66c's logs are in the archive; run it again only if the weather, Ember or the background load may differ.
+
+1. Follow [Flash](workflow.md#maintainer-rules-live-device) steps 1 to 4 with fcdb66c built in its own checkout. Set `port` to the knob's port. Note `fw_build` from the checkin and the face that is chosen.
+2. Do steps 2 and 5 of the [retest of the exits](#exit-timing-of-the-weather-page), which set the variables and define `leave`.
+3. Run `python3 firmware/tools/input.py --port "$port" page -n -1` until the bot page shows, then `python3 firmware/tools/input.py --port "$port" swipe_left` until it shows Comet.
+4. Keep one session waiting for input, so that Comet says "Waiting". Take `python3 firmware/tools/snapshot.py --port "$port" --out comet-waiting.png` to confirm it.
+5. Run `leave temp 6 ring-old-waiting` 70 times. Take no snapshot in between.
+6. Run `grep -c '^switch  *1 ' ring-old-waiting`. It must say 70. Repeat step 5 for what is missing.
+7. Answer the waiting session and post a working demo session as in [Dev tools](workflow.md#dev-tools-firmwaretools). Take a snapshot: the comet must be on its orbit. Run `leave temp 6 ring-old-working` 70 times and count as in step 6.
+8. Swipe to Classic, then to Sol, and run `leave temp 6 ring-old-classic` and `leave temp 6 ring-old-sol` 30 times each, still working.
+9. Flash this branch's build and repeat steps 3 to 8 into `ring-new-waiting`, `ring-new-working`, `ring-new-classic` and `ring-new-sol`.
+10. Run `python3 firmware/tools/reveal_stats.py --frames ring-old-* ring-new-*` and `python3 firmware/test/host/iris_time.py ring-old-*`. Expect of the new build against the old:
+    - `interval`: no gap over 33.0 ms, p95 and mean lower on every face. That is the result.
+    - `wipe_px` and `wipe_sends`: the same maxima within a few percent. If they are lower, the frames got shorter, not cheaper: compare frames of the same radius.
+    - `iris_new_px` at most 28,320 on Waiting, 47,000 on Working. `iris_keep`, `keep_paint`, `reveal_lag` and `switch` as before.
+11. For every exit over 30 ms note its block, `rim_wait`, `wipe_px` and the slow frame's `prep_NN` and `draw_NN`. **The late pose change is rare**, 2 of 60 before. Count the blocks with a `rim_wait` over 230 ms: with none in `ring-new-*`, the run says nothing about that case.
+12. Film five exits to each face at 240 fps. Look for swapped colours, a torn or repeated strip in the ring, a gap between left and right, and a missing piece of the comet, an eye or the text.
+13. Turn away from Weather and back within half a second, ten times, and push during three returns: no old piece may stay.
+14. Go back to the face from step 1, stop the demo session, check that no scene plays and confirm a live checkin.
+15. Send back the eight logs, both outputs, the notes from step 11, both `fw_build` numbers and the video.
 
 #### The knob run at 809aa89: weather changing while it opens
 
