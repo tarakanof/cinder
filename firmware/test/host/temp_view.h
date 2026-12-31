@@ -43,11 +43,15 @@ int64_t esp_timer_get_time(void) { return atomic_load(&s_now_us); }
 uint32_t esp_random(void) { return 7; }
 void esp_log_host(esp_log_level_t level, const char *tag, const char *fmt, ...) { (void)level, (void)tag, (void)fmt; }
 
+static void (*s_span_hook)(int span, int64_t us);
+
 /* The bake task reports its time right before it publishes the bake: it waits here until the test lets the bake land. */
 void timing_add(int span, int64_t us)
 {
-    (void)us;
-    if (span != SPAN_WX_BAKE) return;
+    if (span != SPAN_WX_BAKE) {
+        if (s_span_hook) s_span_hook(span, us);
+        return;
+    }
     pthread_mutex_lock(&s_gate.m);
     s_gate.baked++;
     while (s_gate.let < s_gate.baked) pthread_cond_wait(&s_gate.c, &s_gate.m);

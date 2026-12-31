@@ -10,6 +10,9 @@
 /* Once, after the last object under root exists; root lies on the active screen. none: the buffer of a canvas that shows nothing. */
 void ws_init(lv_obj_t *root, const void *none);
 
+/* on: root's page is the one on screen, and leaving it keeps it for the iris without LVGL. */
+void ws_page(bool on);
+
 /* Before a frame's changes. direct: they may go straight to the panel. */
 void ws_begin(bool direct);
 /* After them. True: something changed on the page. */

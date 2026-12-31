@@ -1034,7 +1034,7 @@ if [ -d "$LV" ]; then
         "$D/../../main/iris_fx.c" "$D/../../main/two_core.c" "$D/../../main/page_fx.c" "$D/../../main/bot_view.c" "$D/../../main/bot_paint.c" "$G/iris.c" "$G/touch_swipe.c" "$PCV/page_canvas.c" "$U/usage_draw.c" "$W/wx_clock.c" \
         "$C/bot_behavior.c" "$C/bot_shape.c" "$C/bot_raster.c" "$C/ring_glint.c" "$C/arc_text.c" "$C/tool_marks.c" "$C/label_wipe.c" "$C/rim_job.c" "$C/rim_beat.c" "$C/rim_slots.c" \
         "$C/offline_glyph.c" "$H/ember_host.c" "$D/test_iris_view.c" "$OUT_DIR"/lv/*.o -lm -lpthread -o "${OUT}_iris_view"
-    "$CC" $CFLAGS $FPC $LVDEF -I"$OUT_DIR" -I"$D/view_stubs" -I"$LV" -I"$LV/src" -I"$D/../../main" -I"$C/include" -I"$BSTY/include" -I"$H/include" -I"$U/include" -I"$LS/include" -I"$SS/include" -I"$G/include" -I"$PG/include" -I"$V/include" -I"$PCV/include" -I"$RT/include" -I"$W/include" -I"$D/idf_stubs" \
+    "$CC" $CFLAGS $FPC $LVDEF -DHOST_HEAP_ALLOCED -I"$OUT_DIR" -I"$D/view_stubs" -I"$LV" -I"$LV/src" -I"$D/../../main" -I"$C/include" -I"$BSTY/include" -I"$H/include" -I"$U/include" -I"$LS/include" -I"$SS/include" -I"$G/include" -I"$PG/include" -I"$V/include" -I"$PCV/include" -I"$RT/include" -I"$W/include" -I"$D/idf_stubs" \
         "$D/../../main/iris_fx.c" "$D/../../main/two_core.c" "$D/../../main/page_fx.c" "$D/../../main/font_digits_96.c" "$D/../../main/font_face_36.c" "$G/iris.c" "$G/touch_swipe.c" "$PCV/page_canvas.c" \
         "$W/weather_face.c" "$W/wx_temp.c" "$W/wx_shift.c" "$W/wx_rain.c" "$W/wx_paint.c" "$W/wx_faces.c" "$W/wx_cast.c" "$W/wx_wind.c" "$W/wx_days.c" "$W/wx_sun.c" "$W/wx_clock.c" "$W/wx_air.c" "$W/wx_job.c" "$W/wx_layers.c" "$D/../../main/bot_paint.c" "$D/../../main/wx_stage.c" \
         "$D/test_temp_view.c" "$OUT_DIR"/lv/*.o -lm -lpthread -o "${OUT}_temp_view"
@@ -1363,6 +1363,6 @@ WT="$D/../../components/wake_turn"
     "$W/wx_sun.c" "$W/wx_clock.c" "$W/wx_air.c" "$W/wx_moment.c" "$W/wx_moment_paint.c" "$W/wx_moment_print.c" "$W/wx_moment_poly.c" "$W/wx_moment_room.c" "$J/cJSON.c" "$D/test_scene.c" -lm -o "${OUT}_scene"
 "${OUT}_scene"
 "$CC" $CFLAGS -I"$D/page_ops_stubs" -I"$D/view_stubs" -I"$D/idf_stubs" -I"$D/../../main" -I"$C/include" -I"$DM/include" -I"$PG/include" -I"$G/include" -I"$V/include" -I"$H/include" -I"$M/include" \
-    -I"$LS/include" -I"$N/include" -I"$O/include" -I"$RT/include" -I"$P/include" -I"$K/include" -I"$DY/include" -I"$PRT/include" -I"$CT/include" -I"$J" "$PFC" "$OVC" "$D/../../main/pomo_page.c" \
+    -I"$SS/include" -I"$LS/include" -I"$N/include" -I"$O/include" -I"$RT/include" -I"$P/include" -I"$K/include" -I"$DY/include" -I"$PRT/include" -I"$CT/include" -I"$J" "$PFC" "$OVC" "$D/../../main/pomo_page.c" \
     "$D/../../main/controls_page.c" "$D/../../main/np_page.c" "$G/touch_swipe.c" "$G/iris.c" "$P/pomo.c" "$LS/link_state.c" "$CT/controls.c" "$J/cJSON.c" "$D/test_page_ops.c" -lm -o "${OUT}_page_ops"
 "${OUT}_page_ops"

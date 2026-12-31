@@ -38,7 +38,8 @@ int main(void)
           !strcmp(span_name(SPAN_NEXT_WAIT), "next_wait") && !strcmp(span_name(SPAN_AFTER_GAP), "after_gap"),
           "post-wipe timing names");
     CHECK(!strcmp(span_name(SPAN_WX_LATE), "wx_late") && !strcmp(span_name(SPAN_ARRIVE_FRAME), "arrive_frame") &&
-          !strcmp(span_name(SPAN_ARRIVE_PX), "arrive_px") && !strcmp(span_name(SPAN_STRIP_GAP), "gap_01"), "arrival timing names");
+          !strcmp(span_name(SPAN_ARRIVE_PX), "arrive_px") && !strcmp(span_name(SPAN_KEEP_PAINT), "keep_paint") &&
+          !strcmp(span_name(SPAN_REVEAL_LAG), "reveal_lag") && !strcmp(span_name(SPAN_STRIP_GAP), "gap_01"), "arrival timing names");
     CHECK(!strcmp(span_name(SPAN_STRIP_GAP + 1), "gap_02") && !strcmp(span_name(SPAN_STRIP_GAP + SPAN_GAPS - 1), "gap_30") && !strcmp(span_name(SPAN_STRIP_FRAME + SPAN_STRIPS - 1), "frame_24"),
           "strip numbers start at one");
     if (failures) return 1;

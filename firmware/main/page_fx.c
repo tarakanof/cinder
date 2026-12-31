@@ -4,6 +4,7 @@
 #include "iris.h"
 #include "iris_fx.h"
 #include "lvgl.h"
+#include "timing.h"
 #include "touch_swipe.h"
 
 #define SCREEN_W 472
@@ -255,7 +256,10 @@ static void iris_frame(double t, bool loading)
     } else if (!s_opened && t - s_reveal_t0 > OPENING_S) {
         s_reveal_t0 = t - OPENING_S;
     }
-    if (t > s_wipe_t0) s_opened = true;
+    if (t > s_wipe_t0 && !s_opened) {
+        s_opened = true;
+        timing_add(SPAN_REVEAL_LAG, (int64_t)((s_reveal_t0 - s_wipe_t0) * 1e6));
+    }
     if (t <= s_step_at) {
         iris_fx_set(0);
         return;

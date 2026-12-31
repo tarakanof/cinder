@@ -197,6 +197,7 @@ void iris_fx_start(void) { s_irises++, s_radius = 0; }
 void iris_fx_set(int radius) { s_radius = radius, s_sets++; }
 void iris_fx_cancel(void) { s_cancels++; }
 void iris_fx_painted(const lv_area_t *a) { (void)a; }
+void timing_add(int span, int64_t us) { (void)span, (void)us; }
 
 static void test_iris(lv_obj_t *wipe)
 {

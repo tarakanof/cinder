@@ -1254,6 +1254,7 @@ void temp_face_show(bool on)
         s_face = -1;
     }
     int64_t hide = timing_now();
+    ws_page(on);
     ws_begin(false);
     if (!on) show_obj(s_root, false);
     ws_end();

@@ -77,13 +77,14 @@ int weather_start(int opa, int face)
     return s_n;
 }
 
-/* Rows of the n-th transfer of box i of what a heavy frame, a light one and a step of the whole page's fade send; 0 and less after the last. */
+/* Rows of the n-th transfer of box i of what a heavy frame, a light one and a step of the whole page's fade send, and of the page kept for the iris; 0 and less after the last. */
 int weather_paint(int scene, int i, int n)
 {
-    static const int16_t BOX[3][6][4] = {
+    static const int16_t BOX[4][6][4] = {
         {{2, 68, 209, 199}, {258, 56, 469, 187}, {224, 106, 267, 181}, {186, 216, 303, 287}, {436, 182, 471, 219}},
         {{224, 106, 267, 181}, {186, 216, 303, 287}, {436, 182, 471, 219}},
         {{2, 0, 469, 465}},
+        {{0, 0, 471, 465}},
     };
     const int16_t *r = BOX[scene][i];
     if (i >= 6 || !r[2]) return -1;

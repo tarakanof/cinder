@@ -11,6 +11,8 @@
 void iris_fx_init(lv_display_t *disp);
 /* Keeps what the panel shows, a running reveal's mix included. Before the page switch. False: no old page to reveal from. */
 bool iris_fx_capture(void);
+/* ops paints the whole page on screen, the page dots too, for the next captures; begin false: LVGL draws that one. NULL: LVGL draws them all. */
+void iris_fx_page(const bot_view_sweep_ops_t *ops);
 /* The refresh running now only fills the kept page. */
 bool iris_fx_capturing(void);
 /* A reveal from the captured page. Nothing is drawn before the first iris_fx_set. */

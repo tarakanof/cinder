@@ -398,6 +398,143 @@ static void test_leaving_an_arrival(void)
     }
 }
 
+static uint16_t *s_kept;
+static uint16_t s_painted[W * H];
+static int s_paints;
+static int64_t s_lag_us;
+
+/* The iris asks for its kept page first of all. */
+void *host_heap_alloced(void *p)
+{
+    if (!s_kept) s_kept = p;
+    return p;
+}
+
+static void count_spans(int span, int64_t us)
+{
+    if (span == SPAN_KEEP_PAINT) s_paints++;
+    if (span == SPAN_REVEAL_LAG) s_lag_us = us;
+}
+
+static int kept_diff(const uint16_t *with)
+{
+    int n = 0;
+    for (int i = 0; i < W * H; i++) n += s_kept[i] != with[i] && hypot(i % W + 0.5 - 236, i / W + 0.5 - 233) < 233;
+    return n;
+}
+
+/* The page kept for the iris is what the panel shows and what LVGL draws, whoever draws it. */
+static void check_kept(const char *name, const char *when, bool painted)
+{
+    s_paints = 0;
+    memset(s_kept, 0xA5, sizeof s_painted);
+    CHECK(iris_fx_capture() && s_paints == painted, "%s, %s: %s", name, when, painted ? "kept without LVGL" : "kept by LVGL");
+    memcpy(s_painted, s_kept, sizeof s_painted);
+    CHECK(!kept_diff(s_fb), "%s, %s: the kept page is the one on the panel (%d px differ)", name, when, kept_diff(s_fb));
+    iris_fx_page(NULL);
+    memset(s_kept, 0x5A, sizeof s_painted);
+    CHECK(iris_fx_capture() && s_paints == painted, "%s, %s: LVGL keeps the reference", name, when);
+    CHECK(!kept_diff(s_painted), "%s, %s: the kept page is LVGL's (%d px differ)", name, when, kept_diff(s_painted));
+    if (s_job.visible) ws_page(true);
+    CHECK(!s_disp->inv_p, "%s, %s: nothing is left to redraw", name, when);
+}
+
+static void test_kept_page(void)
+{
+    s_span_hook = count_spans;
+    for (int i = 0; i < LOOKS; i++) {
+        const look_t *l = &looks()[i];
+        open_look(l);
+        check_kept(l->name, "as the iris ends", true);
+        settle(0.35);
+        check_kept(l->name, "in its arrival, with the dots", true);
+        settle(1.15);
+        check_kept(l->name, "without the dots", true);
+        settle(3);
+        check_kept(l->name, "at rest", true);
+        s_shift.t = WX_SHIFT_S;
+        frame();
+        check_kept(l->name, "after a drift step", true);
+        for (int k = 0; k < 40; k++) frame();
+        check_kept(l->name, "some steps later", true);
+    }
+
+    static wx_obs_t grey;
+    grey = weather(18, 100);
+    open_look(&looks()[0]);
+    settle(3);
+    s_obs = &grey;
+    for (int opa = 170; opa > 0; opa -= 85) {
+        while (s_shown.face_opa > opa) frame();
+        check_kept("a new sky", "while the page fades", true);
+    }
+
+    open_look(&looks()[0]);
+    settle(0.2);
+    lv_obj_t *over = lv_obj_create(lv_layer_top());
+    lv_obj_set_size(over, 200, 90);
+    lv_obj_set_pos(over, 130, 170);
+    frame();
+    check_kept("under something else", "in the arrival", false);
+    lv_obj_delete(over);
+    frame();
+    check_kept("under nothing again", "in the arrival", true);
+
+    settle(0.1);
+    s_clock += 1.0 / FPS;
+    atomic_store(&s_now_us, (long long)(s_clock * 1e6));
+    page_fx_frame(s_clock, false);
+    CHECK(temp_face_update(s_obs, false, 1.0 / FPS) && s_disp->inv_p, "a step waits for its refresh");
+    check_kept("a step whose refresh never came", "in the arrival", true);
+
+    s_paints = 0;
+    lv_display_enable_invalidation(s_disp, false);
+    CHECK(!iris_fx_capture() && !s_paints, "a frozen screen keeps nothing");
+    lv_display_enable_invalidation(s_disp, true);
+
+    home();
+    s_paints = 0;
+    CHECK(iris_fx_capture() && !s_paints && !kept_diff(s_fb), "another page is LVGL's to keep");
+
+    s_never_land = true;
+    s_obs = &looks()[3].obs;
+    go(1);
+    settle(1.3);
+    CHECK(temp_face_loading() && !page_fx_wipe_start(), "a page without its artwork is black");
+    check_kept("a page without its artwork", "after the iris", true);
+    if (job() != WX_JOB_IDLE) land();
+    home();
+    s_span_hook = NULL;
+}
+
+/* The first response to a turn: the motion begins with the turn unless the first frame took longer than it may skip. */
+static void test_reveal_lag(void)
+{
+    static const struct {
+        double first_s;
+        int lag_ms;
+    } RUN[] = {{0.040, 0}, {0.058, 0}, {0.094, 34}, {0.160, 100}};
+    s_span_hook = count_spans;
+    for (int i = 0; i < 4; i++) {
+        open_look(&looks()[0]);
+        settle(0.4);
+        s_lag_us = -1;
+        go(-1);
+        page_fx_frame(s_clock, false);
+        lv_refr_now(s_disp);
+        CHECK(s_lag_us < 0, "the frame of the turn shows nothing yet");
+        s_clock += RUN[i].first_s;
+        atomic_store(&s_now_us, (long long)(s_clock * 1e6));
+        page_fx_frame(s_clock, false);
+        lv_refr_now(s_disp);
+        int px, sends;
+        CHECK(iris_fx_sent(&px, &sends) && px > 0, "the frame after it does");
+        CHECK(llabs(s_lag_us - RUN[i].lag_ms * 1000) < 100, "a first frame of %.0f ms: the motion starts %.1f ms late", RUN[i].first_s * 1000, s_lag_us / 1000.0);
+        settle(1);
+    }
+    s_span_hook = NULL;
+}
+
 static void test_reading_the_objects(void)
 {
     open_look(&looks()[0]);
@@ -420,6 +557,8 @@ int main(void)
     test_lying_over();
     test_missed_refresh();
     test_leaving_an_arrival();
+    test_kept_page();
+    test_reveal_lag();
     test_reading_the_objects();
     if (failures) printf("temp_view: %d FAILURES\n", failures);
     else printf("temp_view: ok\n");

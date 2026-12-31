@@ -1,4 +1,6 @@
 /* What an arrival of the weather page costs on the knob, estimated from what each frame draws (docs/workflow.md, Display regression checks). Runs this version's page or an older one's; checks nothing. */
+#include <time.h>
+
 #include "temp_view.h"
 
 #define FRAME_S 0.016
@@ -99,10 +101,66 @@ static void arrivals(const char *name, const wx_obs_t *obs, int face, int visits
     printf("| %s | %.0f | %.0f | %.1f / %.1f / %.1f | %.1f | %.1f | %.1f | %.1f |\n", name, next, after, sum / n, gap[n * 95 / 100], gap[n - 1], busy, (double)late / visits, shown / span, work);
 }
 
+static double host_ms(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (double)t.tv_sec * 1e3 + (double)t.tv_nsec / 1e6;
+}
+
+static double s_keep[1000];
+
+static double keeping(int visits)
+{
+    qsort(s_keep, (size_t)visits, sizeof *s_keep, by_size);
+    return s_keep[visits / 2];
+}
+
+static void keep(int v)
+{
+    double t0 = host_ms();
+    CHECK(iris_fx_capture(), "the page is kept");
+    s_keep[v] = host_ms() - t0;
+}
+
+/* Milliseconds on this computer, not the knob: compare builds, looks and moments with each other. */
+static void departures(const look_t *l, int visits)
+{
+    static const double AFTER[] = {0.4, 6};
+    printf("| %s |", l->name);
+    for (int i = 0; i < 2; i++) {
+        for (int v = 0; v < visits; v++) {
+            open_look(l);
+            settle(AFTER[i] + 0.2 * v / visits);
+            keep(v);
+        }
+        printf(" %.3f |", keeping(visits));
+    }
+    wx_obs_t next = l->obs;
+    next.cloud = next.cloud > 50 ? 3 : 100;
+    next.has_now_rain = !next.has_now_rain;
+    bool fades = l->face == WXF_TEMP || l->face == WXF_RAIN;
+    for (int v = 0; v < visits && fades; v++) {
+        open_look(l);
+        settle(3);
+        s_obs = &next;
+        for (int k = 0; k < 2 * FPS && s_shown.face_opa != 170; k++) frame();
+        CHECK(s_shown.face_opa == 170, "%s: new weather fades the page", l->name);
+        keep(v);
+    }
+    if (fades) printf(" %.3f |\n", keeping(visits));
+    else printf(" |\n");
+}
+
 int main(int argc, char **argv)
 {
     int visits = argc > 1 ? atoi(argv[1]) : 20;
     view_init();
+    if (getenv("WEATHER_EXITS")) {
+        printf("| Page kept, host ms | in the arrival | at rest | in a fade |\n|---|---:|---:|---:|\n");
+        for (int i = 0; i < LOOKS; i++) departures(&looks()[i], visits < 1000 ? visits : 1000);
+        return failures != 0;
+    }
     lv_display_add_event_cb(s_disp, areas_cb, LV_EVENT_RENDER_START, NULL);
     printf("| Arrival | first gap ms | second | gap mean / p95 / max | without a rest: max | over 40 | refreshes a second | longest frame ms |\n|---|---:|---:|---:|---:|---:|---:|---:|\n");
     for (int i = 0; i < LOOKS; i++) arrivals(looks()[i].name, &looks()[i].obs, looks()[i].face, visits);

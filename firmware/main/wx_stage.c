@@ -301,16 +301,16 @@ static void dot_alpha(void)
     lv_draw_sw_mask_free_param(&m);
 }
 
-static void add_dots(set_t *s)
+static void add_dots(set_t *s, bool whole)
 {
     int x, y, pitch, n = page_fx_dots(&x, &y, &pitch);
     for (int i = 0; i < n; i++, y += pitch) {
         const area_t a = at(x, y, DOT, DOT);
-        if (waits(&a)) add_layer(s, &(wx_layer_t){a.x1, a.y1, a.x2, a.y2, a.x1, a.y1, DOT, WX_LAYER_MASK, 255, rgb565(page_fx_dot_rgb(i)), NULL, s_dot});
+        if (whole || waits(&a)) add_layer(s, &(wx_layer_t){a.x1, a.y1, a.x2, a.y2, a.x1, a.y1, DOT, WX_LAYER_MASK, 255, rgb565(page_fx_dot_rgb(i)), NULL, s_dot});
     }
 }
 
-static bool sweep_begin(void)
+static bool layers_begin(bool whole)
 {
     lv_area_t dots;
     s_layers = 0;
@@ -320,11 +320,15 @@ static bool sweep_begin(void)
     for (int i = 0; i < s_n; i++) {
         s.n = &s_node[i];
         s.p = &s_place[i];
-        if (s.n->kind != BOX && s.p->on && !empty(&s.p->clip) && waits(&s.p->clip)) add_node(&s);
+        if (s.n->kind != BOX && s.p->on && !empty(&s.p->clip) && (whole || waits(&s.p->clip))) add_node(&s);
     }
-    add_dots(&s);
-    return s.ok && s_wait.n;
+    add_dots(&s, whole);
+    return s.ok;
 }
+
+static bool sweep_begin(void) { return layers_begin(false) && s_wait.n; }
+
+static bool page_begin(void) { return layers_begin(true); }
 
 static void sweep_paint(uint16_t *out, const iris_rect_t *r) { wx_layers_paint(s_layer, s_layers, out, r->x1, r->y1, r->x2, r->y2); }
 
@@ -332,6 +336,14 @@ static void sweep_end(bool sent)
 {
     if (sent) s_wait.n = 0;
     else redraw_wait();
+}
+
+static void page_end(bool painted) { (void)painted; }
+
+void ws_page(bool on)
+{
+    static const bot_view_sweep_ops_t OPS = {page_begin, sweep_paint, page_end};
+    iris_fx_page(on ? &OPS : NULL);
 }
 
 /* The 2 x 2 px corner is iris_fx_sweep starting a refresh, not a redraw of the page. */

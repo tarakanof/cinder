@@ -55,6 +55,8 @@ int main(void)
     ok &= frame("Arrival, clouds step", 0, 170, 255, 10.8);
     ok &= frame("Arrival, between the steps", 1, 170, 255, 1.9);
     ok &= frame("Whole page, a step of its fade", 2, 255, 170, 26);
+    ok &= frame("Whole page, kept for the iris", 3, 255, 255, 10.6);
+    ok &= frame("Whole page, kept in a fade", 3, 255, 170, 26);
     ok &= prepare("Mercury", SYM_weather_mercury, 200, 368, 3192, 1.4);
     ok &= prepare("Forecast drop", SYM_weather_drop, 0, 1440, 1156, 1.6);
     return !ok;

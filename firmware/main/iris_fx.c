@@ -35,6 +35,7 @@ static EXT_RAM_BSS_ATTR iris_rect_t s_swept[BP_BOXES];
 static int s_swept_n;
 static const bot_view_sweep_ops_t *s_ops;
 static bool s_sweeping;
+static const bot_view_sweep_ops_t *s_page_ops;
 static const bot_view_rows_ops_t *s_due;
 static bool s_due_open;
 static int s_due_from;
@@ -345,11 +346,32 @@ void iris_fx_init(lv_display_t *disp)
     lv_display_add_event_cb(disp, refresh_cb, LV_EVENT_REFR_READY, NULL);
 }
 
+static void page_rows(const void *job, int from, int end)
+{
+    (void)job;
+    s_page_ops->paint(s_old + from * IRIS_W, &(iris_rect_t){0, from, IRIS_W - 1, end - 1});
+}
+
+static bool paint_page(void)
+{
+    if (!s_page_ops || !lv_display_is_invalidation_enabled(s_disp)) return false;
+    int64_t t0 = timing_now();
+    bool painted = s_page_ops->begin();
+    if (painted) {
+        two_core_start(page_rows, NULL, IRIS_H, MIX_ROWS);
+        two_core_finish();
+        timing_add(SPAN_KEEP_PAINT, timing_now() - t0);
+    }
+    s_page_ops->end(painted);
+    return painted;
+}
+
 static bool capture_page(void)
 {
     lv_obj_update_layout(lv_screen_active());
     lv_obj_update_layout(lv_layer_top());
     if (s_disp->inv_p) lv_refr_now(s_disp);
+    if (paint_page()) return true;
     s_flush = s_disp->flush_cb;
     s_keep = s_old;
     s_capturing = true;
@@ -379,6 +401,8 @@ bool iris_fx_capture(void)
     timing_add(SPAN_IRIS_KEEP, timing_now() - t0);
     return kept;
 }
+
+void iris_fx_page(const bot_view_sweep_ops_t *ops) { s_page_ops = ops; }
 
 bool iris_fx_capturing(void) { return s_capturing; }
 

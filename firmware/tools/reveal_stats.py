@@ -46,7 +46,8 @@ def summary(log):
         late = ", ".join(f"{sum(g > us for g in gaps)} over {us / 1000:.1f}" for _, us in BUDGETS)
         lines.append(f"interval ms: n {len(gaps)}, mean {mean(gaps) / 1000:.2f}, p95 {percentile(gaps, 95) / 1000:.2f}, "
                      f"max {max(gaps) / 1000:.2f}; {late}")
-    for key, scale, unit in (("switch", 1000, "ms"), ("iris_keep", 1000, "ms"), ("reveal", 1000, "ms"), ("wx_ready", 1000, "ms"),
+    for key, scale, unit in (("switch", 1000, "ms"), ("iris_keep", 1000, "ms"), ("keep_paint", 1000, "ms"), ("first_draw", 1000, "ms"),
+                             ("reveal_lag", 1000, "ms"), ("reveal", 1000, "ms"), ("wx_ready", 1000, "ms"),
                              ("wipe_prep", 1000, "ms"), ("wipe", 1000, "ms"), ("iris_new", 1000, "ms"), ("iris_new_px", 1, "px"),
                              ("iris_mix", 1000, "ms"), ("wipe_px", 1, "px"),
                              ("wipe_sends", 1, ""), ("wipe_last", 1000, "ms"), ("next_gap", 1000, "ms"), ("after_gap", 1000, "ms"),
