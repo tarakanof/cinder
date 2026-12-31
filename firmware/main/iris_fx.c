@@ -403,10 +403,11 @@ bool iris_fx_sweep(const iris_rect_t *r, int n, const bot_view_sweep_ops_t *ops)
     return true;
 }
 
+void iris_fx_catch_up(void) { due_now(); }
+
 void iris_fx_set(int radius)
 {
     if (!s_on) return;
-    due_now();
     s_running = true;
     if (radius > s_radius) s_radius = radius;
     lv_inv_area(s_disp, &corner);

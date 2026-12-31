@@ -192,6 +192,7 @@ bool iris_fx_capture(void)
     s_kept_at_step = s_steps;
     return s_keep;
 }
+void iris_fx_catch_up(void) {}
 void iris_fx_start(void) { s_irises++, s_radius = 0; }
 void iris_fx_set(int radius) { s_radius = radius, s_sets++; }
 void iris_fx_cancel(void) { s_cancels++; }

@@ -1333,6 +1333,63 @@ static void test_landings(void)
     printf("landings: %d frames of a reveal and %d after it equal a full redraw, %d painted beside the sending\n", s_ahead - seen, frames, lates);
 }
 
+/* All outline variants of a mood, so that no worker takes part in what follows. */
+static void outlines_all(bot_mood_t mood)
+{
+    bot_set_mood(&s_bot, mood, s_t);
+    outline_wait();
+    for (int still = 0, last = -1; still < 100; still++) {
+        step(s_t);
+        usleep(1000);
+        pthread_mutex_lock(&s_gate_m);
+        if (s_outlines != last) still = 0, last = s_outlines;
+        pthread_mutex_unlock(&s_gate_m);
+    }
+}
+
+/* The refresh of a reveal's last frame never comes while a push moves the outline, which moves again in the next frame. */
+static void test_last_refresh(void)
+{
+    static const int OFF[][2] = {{0, 0}, {-4, 2}, {2, -4}, {4, 4}};
+    static const double FPS[] = {60, 50, 45, 40};
+    int moving = 0, frames = 0;
+    s_drift = (wx_shift_t){0};
+    for (int k = 0; k < 96 && failures < 20; k++) {
+        int before = failures, at, missed = 0;
+        double fps = FPS[k % 4], push = IRIS_S - 0.1 - 0.01 * (k / 4);
+        bool pushed = false, moved = false;
+        if (k % 48 == 0) outlines_all(k ? BOT_ERROR : BOT_WORKING);
+        lv_obj_set_style_translate_x(s_page, OFF[k / 4 % 4][0], 0);
+        lv_obj_set_style_translate_y(s_page, OFF[k / 4 % 4][1], 0);
+        page_go(&s_nav, 1, s_t += 1 / 60.0);
+        for (int i = 0; i < 40; i++) step(s_t += 1 / 60.0);
+        double t0 = s_t += 1 / 60.0;
+        page_go(&s_nav, -1, t0);
+        for (int i = 0, after = 0; after < 10; i++) {
+            s_t = t0 + i / fps;
+            if (!pushed && s_t >= t0 + push) bot_push(&s_bot, s_t), pushed = true;
+            s_no_refresh = true;
+            step(s_t);
+            s_no_refresh = false;
+            if (!page_fx_wipe_start() && missed <= k % 2) {
+                moving += missed++ && moved && s_painted > 12000;
+                moved = s_painted > 12000;
+                continue;
+            }
+            lv_refr_now(s_disp);
+            if (page_fx_wipe_start()) continue;
+            moving += !after++ && moved && s_painted > 12000;
+            frames++;
+            int n = panel_diff(&at);
+            CHECK(!n, "%d px of the panel are not the page's, frame %d after %d missed refreshes, first %d,%d", n, after, missed, at % W, at / W);
+        }
+        CHECK(failures == before, "return %d at %.0f fps whose last refresh never came", k, fps);
+        for (int i = 0; i < 40; i++) step(s_t += 1 / 60.0);
+    }
+    CHECK(moving > 10, "the outline moves in a missed frame and in the next one %d times", moving);
+    printf("last refresh missed: %d frames after 96 reveals equal a full redraw, the outline moving on %d times\n", frames, moving);
+}
+
 static void drift_home(void)
 {
     s_drift = (wx_shift_t){0};
@@ -2064,6 +2121,8 @@ int main(int argc, char **argv)
         drift_home();
         test_landings();
         drift_home();
+        test_last_refresh();
+        drift_home();
         test_eyes_clear();
         test_drift_step();
         test_swipes();
@@ -2073,6 +2132,8 @@ int main(int argc, char **argv)
         test_late_swaps();
         drift_home();
         test_landings();
+        drift_home();
+        test_last_refresh();
     } else if (!strcmp(what, "eyes")) {
         scene_places();
         test_eyes_clear();

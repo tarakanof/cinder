@@ -255,6 +255,7 @@ static void iris_frame(double t, bool loading)
 void page_fx_frame(double t, bool loading)
 {
     s_frame_t = t;
+    iris_fx_catch_up();
     if (s_dots && s_dots_until > 0 && t >= s_dots_until) {
         mark_dots();
         lv_obj_add_flag(s_dots, LV_OBJ_FLAG_HIDDEN);

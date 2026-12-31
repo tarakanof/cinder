@@ -15,6 +15,8 @@ bool iris_fx_capture(void);
 bool iris_fx_capturing(void);
 /* A reveal from the captured page. Nothing is drawn before the first iris_fx_set. */
 void iris_fx_start(void);
+/* Every frame, before the outline can move: paints the rows of iris_fx_later that a missed refresh left. */
+void iris_fx_catch_up(void);
 void iris_fx_set(int radius);
 /* The new page as drawn so far, for painting a small change without LVGL; NULL when no reveal draws one. radius: how far it is open. */
 uint16_t *iris_fx_frame(int *radius);
