@@ -142,13 +142,19 @@ static void due_now(void)
     due_close(true);
 }
 
+bool iris_fx_drawn(lv_area_t *rows)
+{
+    *rows = (lv_area_t){0, (IRIS_CY - s_drawn_rows) & ~1, IRIS_W - 1, ((IRIS_CY + s_drawn_rows + 1) & ~1) - 1};
+    return s_drawn_rows > 0;
+}
+
 static void plan_drawing(void)
 {
     lv_area_t *inv = s_disp->inv_areas;
     uint32_t n = s_disp->inv_p;
     int m = 0;
-    lv_area_t ready = {0, (IRIS_CY - s_drawn_rows) & ~1, IRIS_W - 1, ((IRIS_CY + s_drawn_rows + 1) & ~1) - 1};
-    if (s_running && s_drawn_rows) {
+    lv_area_t ready;
+    if (iris_fx_drawn(&ready) && s_running) {
         for (uint32_t i = 0; i < n; i++) {
             lv_area_t a = inv[i];
             if (!s_disp->inv_area_joined[i] && lv_area_intersect(&a, &a, &ready)) add_area(s_later, &s_later_n, LATER, &a, 0);

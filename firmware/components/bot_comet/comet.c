@@ -15,12 +15,14 @@
 #define ROWS 24
 #define BANDS ((COMET_SIZE + ROWS - 1) / ROWS)
 #define AREA_COST 16384
-#define FINE_MAX (COMET_MAX_RECTS - 4)
+#define FINE_MAX 20
+#define HIDES_MAX 14
 #define AREA_MAX (472 * 60)
 #define TRAIL_STEPS 50
 #define EYES_X 104
 #define EYES_GAP 24
 
+_Static_assert(FINE_MAX + 4 + 1 + HIDES_MAX + 1 <= COMET_MAX_RECTS, "the orbit, both poses' eyes, the smile, the stars that text hides and one that twinkles");
 _Static_assert(COMET_ORBIT_IN <= CM_ORBIT_R - CM_HALO_R - 1, "the comet's redrawn boxes stay outside COMET_ORBIT_IN");
 
 static float unit(float v) { return v > 0 ? (v < 1 ? v : 1) : 0; }
@@ -56,7 +58,8 @@ void comet_invalidate(comet_t *c)
 
 bool cm_star_shown(const comet_t *c, int i, bool text)
 {
-    return !text || c->star_y[i] < -0.12f * hypotf(c->star_x[i], c->star_y[i]);
+    const float x = c->star_x[i], y = c->star_y[i];
+    return !text || (y < 0 && y * y > 0.0144f * (x * x + y * y));
 }
 
 float cm_eye_x(const comet_scene_t *s) { return s->gx * 22.0f / CM_LEVELS; }
@@ -137,7 +140,7 @@ static void put(comet_dirty_t *d, float x0, float y0, float x1, float y1)
         d->r[0] = (comet_rect_t){0, 0, COMET_SIZE, COMET_SIZE};
         return;
     }
-    d->r[d->n++] = (comet_rect_t){ax, ay, bx - ax, by - ay};
+    d->r[d->n++] = (comet_rect_t){(int16_t)ax, (int16_t)ay, (int16_t)(bx - ax), (int16_t)(by - ay)};
 }
 
 typedef struct { float x0, y0, x1, y1; } span_t;
@@ -254,8 +257,9 @@ static span_t eyes_box(const comet_scene_t *s, float x0, float x1)
     float x = cm_eye_x(s), y = cm_eye_y(s), up = 0, down = 0;
     for (int e = 0; e < 2; e++) {
         bool open = s->shape[e] == CM_OPEN;
-        up = fmaxf(up, open ? cm_eye_h(s, e) + 1.5f : 27);
-        down = fmaxf(down, open ? cm_eye_h(s, e) + 1.5f : 17);
+        float shut = s->shape[e] == CM_SHUT_LINE ? 1 : (float)s->shut[e] / CM_SHUT;
+        up = fmaxf(up, open ? cm_eye_h(s, e) + 1.5f : 27 - 20 * shut);
+        down = fmaxf(down, open ? cm_eye_h(s, e) + 1.5f : 17 - 4 * shut);
     }
     return (span_t){x + x0, y - up, x + x1, y + down};
 }
@@ -273,6 +277,25 @@ static void put_smile(comet_dirty_t *d, const comet_scene_t *was, const comet_sc
     put(d, x0 - 64, y0 + 90, x1 + 64, y1 + 115);
 }
 
+static void put_star(comet_dirty_t *d, const comet_t *c, int i)
+{
+    const float r = CM_TWINKLE_R + 1;
+    put(d, c->star_x[i] - r, c->star_y[i] - r, c->star_x[i] + r, c->star_y[i] + r);
+}
+
+static void put_pose(comet_dirty_t *d, const comet_t *c, const comet_scene_t *was, const comet_scene_t *is)
+{
+    const comet_scene_t *smiles = was->text ? is : was;
+    for (int k = 0; k < 2; k++) {
+        const comet_scene_t *s = k ? is : was;
+        put_eyes(d, s, s, -EYES_X, -EYES_GAP);
+        put_eyes(d, s, s, EYES_GAP, EYES_X);
+    }
+    put_smile(d, smiles, smiles);
+    for (int i = 0; i < COMET_STARS; i++)
+        if (!cm_star_shown(c, i, true)) put_star(d, c, i);
+}
+
 static void step_stars(comet_t *c, bool still, bool text, comet_dirty_t *out)
 {
     int64_t slot = (int64_t)floor(c->t * STAR_SLOTS);
@@ -283,8 +306,7 @@ static void step_stars(comet_t *c, bool still, bool text, comet_dirty_t *out)
     uint8_t a = (uint8_t)lroundf(256 * (0.55f + 0.35f * drift((double)slot / STAR_SLOTS + i / 0.7, 0.7)));
     if (a == c->star[i]) return;
     c->star[i] = a;
-    float r = CM_TWINKLE_R + 1;
-    if (cm_star_shown(c, i, text)) put(out, c->star_x[i] - r, c->star_y[i] - r, c->star_x[i] + r, c->star_y[i] + r);
+    if (cm_star_shown(c, i, text)) put_star(out, c, i);
 }
 
 static bool eyes_same(const comet_scene_t *a, const comet_scene_t *b)
@@ -327,7 +349,8 @@ void comet_update(comet_t *c, const comet_pose_t *p, double t, comet_dirty_t *ou
     if (was.comet != s.comet || was.q != s.q) put_comet(out, &was, &s, p->fine);
     bool eyes = !eyes_same(&was, &s);
     if (was.text != s.text) {
-        put(out, -184, -132, 184, 184);
+        if (p->fine) put_pose(out, c, &was, &s);
+        else put(out, -184, -132, 184, 184);
     } else if (eyes) {
         if (p->fine) {
             put_eyes(out, &was, &s, -EYES_X, -EYES_GAP);

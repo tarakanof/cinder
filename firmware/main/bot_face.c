@@ -436,7 +436,7 @@ static void handoff(const bot_face_in_t *in, bool want, bool at_once, double dt)
 
 typedef struct {
     uint16_t *px;
-    lv_area_t at;
+    lv_area_t at, rows;
     comet_rect_t dots;
     comet_dirty_t d;
     int open;
@@ -464,11 +464,13 @@ static bool paint_start(paint_t *p, bool music)
 {
     lv_area_t dots;
     p->px = iris_fx_frame(&p->open);
-    if (!p->px || !p->open || bot_face_named() || music || moment_view_busy() || !page_fx_clear(&dots)) return false;
+    if (!p->px || !p->open || !iris_fx_drawn(&p->rows) || bot_face_named() || music || moment_view_busy() || !page_fx_clear(&dots)) return false;
     lv_obj_get_coords(F.face, &p->at);
     p->dots = (comet_rect_t){dots.x1 - p->at.x1, dots.y1 - p->at.y1, lv_area_get_width(&dots), lv_area_get_height(&dots)};
     return true;
 }
+
+static bool on_text(const comet_rect_t *r) { return cross(r, &COMET_TEXT_TOP) || cross(r, &COMET_TEXT_BOTTOM); }
 
 static bool shows(const paint_t *p, const comet_rect_t *r)
 {
@@ -487,27 +489,57 @@ static void gather(comet_dirty_t *d, comet_rect_t r)
             i++;
             continue;
         }
-        r = (comet_rect_t){x, y, w, h};
+        r = (comet_rect_t){(int16_t)x, (int16_t)y, (int16_t)w, (int16_t)h};
         d->r[i] = d->r[--d->n];
         i = 0;
     }
     d->r[d->n++] = r;
 }
 
+static void lines_wipe(paint_t *p)
+{
+    lv_display_t *disp = lv_obj_get_display(F.face);
+    if (p->d.n + 2 > COMET_MAX_RECTS) return;
+    lv_display_enable_invalidation(disp, false);
+    for (int i = 0; i < 2; i++) {
+        lv_area_t a;
+        lv_obj_get_coords(F.line[i], &a);
+        hide(F.line[i], true);
+        if (lv_area_get_width(&a) > 0 && lv_area_get_height(&a) > 0)
+            gather(&p->d, (comet_rect_t){(int16_t)(a.x1 - p->at.x1), (int16_t)(a.y1 - p->at.y1), (int16_t)lv_area_get_width(&a), (int16_t)lv_area_get_height(&a)});
+    }
+    lv_display_enable_invalidation(disp, true);
+}
+
+static void trim(comet_dirty_t *d, int y1, int y2)
+{
+    int n = 0;
+    for (int i = 0; i < d->n; i++) {
+        comet_rect_t r = d->r[i];
+        int a = r.y > y1 ? r.y : y1, b = r.y + r.h < y2 ? r.y + r.h : y2;
+        if (a >= b) continue;
+        r.y = (int16_t)a;
+        r.h = (int16_t)(b - a);
+        d->r[n++] = r;
+    }
+    d->n = n;
+}
+
 static void hidden_wait(paint_t *p, bool busy)
 {
     comet_dirty_t *h = &F.hidden, *d = &p->d;
     int fresh = d->n, held, room = busy ? 0 : HIDDEN_PX;
+    bool bare = F.text && !F.opa;
     d->n = 0;
     for (int i = 0; i < fresh; i++) {
         const comet_rect_t r = d->r[i];
-        gather(!shows(p, &r) && h->n < COMET_MAX_RECTS ? h : d, r);
+        gather(!shows(p, &r) && !(bare && on_text(&r)) && h->n < COMET_MAX_RECTS ? h : d, r);
     }
     held = h->n;
     h->n = 0;
     for (int i = 0; i < held; i++) {
         const comet_rect_t r = h->r[i];
-        if (d->n == COMET_MAX_RECTS || (!shows(p, &r) && room <= 0)) {
+        if (d->n == COMET_MAX_RECTS || (!shows(p, &r) && !(bare && on_text(&r)) && room <= 0)) {
             h->r[h->n++] = r;
             continue;
         }
@@ -536,7 +568,7 @@ static void paint(paint_t *p, int64_t *px)
     int n = 0;
     for (int i = 0; i < p->d.n; i++) {
         const comet_rect_t r = p->d.r[i];
-        if ((F.text || F.opa) && (cross(&r, &COMET_TEXT_TOP) || cross(&r, &COMET_TEXT_BOTTOM))) redraw(r.x, r.y, r.w, r.h, px);
+        if (F.text && F.opa && on_text(&r)) redraw(r.x, r.y, r.w, r.h, px);
         else p->d.r[n++] = r;
     }
     p->d.n = n;
@@ -582,8 +614,11 @@ static __attribute__((noinline)) int comet_step(const bot_face_in_t *in, const b
     comet_update(comet(), &c, in->t, d);
     int n = d->n;
     if (paints) {
+        if (F.opa && !F.text) lines_wipe(&direct);
+        trim(d, direct.rows.y1 - direct.at.y1, direct.rows.y2 + 1 - direct.at.y1);
+        trim(&F.hidden, direct.rows.y1 - direct.at.y1, direct.rows.y2 + 1 - direct.at.y1);
         bool rests = in->t < c.orbit_from;
-        if (rests) hidden_wait(&direct, m->kind != BOT_MSG_NONE && memcmp(m, &F.msg, sizeof *m));
+        if (rests) hidden_wait(&direct, F.text != (F.opa > 0) || (m->kind != BOT_MSG_NONE && memcmp(m, &F.msg, sizeof *m)));
         paint(&direct, px);
         if (F.hidden.n && (!rests || hidden_shows(&direct))) {
             direct.d = F.hidden;

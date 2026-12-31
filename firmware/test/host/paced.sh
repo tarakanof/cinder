@@ -51,6 +51,10 @@ if [ -n "${LANDINGS:-}" ]; then
     "$T/bot_face" landings "$LANDINGS"
     exit
 fi
+if [ -n "${EXITS:-}" ]; then
+    "$T/bot_face" exits "$EXITS"
+    exit
+fi
 "$T/bot_face" paced "${2:-360}" &
 A=$!
 "$T/bot_face" sweep "${3:-120}" >"$T/sweep" || { cat "$T/sweep"; exit 1; }

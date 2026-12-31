@@ -230,6 +230,44 @@ static void test_text_clear(void)
     CHECK(!bad, "%d px drawn in the text boxes", bad);
 }
 
+/* The pose for text comes and goes behind shut lids: with fine areas only what changes is listed, not its 370 x 318 box. */
+static void test_pose_areas(void)
+{
+    static comet_t c;
+    comet_dirty_t d;
+    int most = 0, most_n = 0, wide = 0, stale = 0, flips = 0, hides = 0;
+    for (int k = 0; k < 6 * 6 * 2 * 9 * 3; k++) {
+        const int from = k % 6, to = k / 6 % 6, look = k / 72 % 9;
+        comet_pose_t p = pose((bot_mood_t)from);
+        p.fine = p.gaze_on = true;
+        p.text = k / 36 & 1;
+        p.gaze_x = (float)(look % 3 - 1);
+        p.gaze_y = (float)(look / 3 - 1);
+        comet_init(&c, s_cache, s_cache_bytes, 0);
+        comet_update(&c, &p, 0, &d);
+        p.lids = 0.75f;
+        comet_update(&c, &p, 0.3 + 0.4 * (k / 648), &d);
+        full(&c, s_fb);
+        p.mood = (bot_mood_t)to;
+        p.text = !p.text;
+        p.lids = 0.92f;
+        comet_update(&c, &p, 0.32 + 0.4 * (k / 648), &d);
+        flips++;
+        int px = dirty_px(&d);
+        if (from != BOT_WORKING && px > most) most = px;
+        if (px > wide) wide = px;
+        if (d.n > most_n) most_n = d.n;
+        flush(&c, &d);
+        full(&c, s_full);
+        stale += differ(s_fb, s_full) > 0;
+    }
+    for (int i = 0; i < COMET_STARS; i++) hides += !cm_star_shown(&c, i, true);
+    printf("comet pose for text: %d changes, at most %d areas and %d px, %d with the comet leaving\n", flips, most_n, most, wide);
+    CHECK(!stale, "%d of %d pose changes leave old pixels", stale, flips);
+    CHECK(hides == 14, "text hides %d stars", hides);
+    CHECK(most_n <= COMET_MAX_RECTS && most <= 17000 && wide <= 38000, "a pose change lists %d areas, %d px, %d with the comet", most_n, most, wide);
+}
+
 static void test_arrival_gaze(void)
 {
     static comet_t c;
@@ -360,8 +398,8 @@ static void test_clips(void)
     comet_draw(&c, &(comet_dst_t){&one, 1, {N, 0, 1, 1}}, NULL);
     comet_draw(&c, &(comet_dst_t){&one, 1, {0, 0, 1, 0}}, NULL);
     comet_draw(&c, &(comet_dst_t){&one, 1, {0, 0, 1, 1}}, &(comet_rect_t){0, 0, 0, 1});
-    comet_draw(&c, &(comet_dst_t){&one, 1, {0, 0, 1, 1}}, &(comet_rect_t){-16777216, 0, 16777216, 1});
-    comet_draw(&c, &(comet_dst_t){&one, 1, {0, 0, 1, 1}}, &(comet_rect_t){INT32_MAX, 0, INT32_MAX, 1});
+    comet_draw(&c, &(comet_dst_t){&one, 1, {0, 0, 1, 1}}, &(comet_rect_t){INT16_MIN, 0, INT16_MAX, 1});
+    comet_draw(&c, &(comet_dst_t){&one, 1, {0, 0, 1, 1}}, &(comet_rect_t){INT16_MAX, 0, INT16_MAX, 1});
     CHECK(one == GUARD, "an empty or bad destination is written");
 }
 
@@ -594,6 +632,7 @@ int main(void)
     test_rates();
     test_leaving();
     test_text_clear();
+    test_pose_areas();
     test_gaze();
     test_arrival_gaze();
     test_alert_at_once();

@@ -22,6 +22,8 @@ void iris_fx_catch_up(void);
 void iris_fx_set(int radius);
 /* The new page as drawn so far, for painting a small change without LVGL; NULL when no reveal draws one. radius: how far it is open. */
 uint16_t *iris_fx_frame(int *radius);
+/* The rows of the new page drawn so far, false while there are none. The others are still to be drawn whole: painting there is lost. */
+bool iris_fx_drawn(lv_area_t *rows);
 /* Even-aligned area just painted there. */
 void iris_fx_painted(const lv_area_t *a);
 /* bot_view_later_t: the rows go into the new page while the panel takes other pixels, those that LVGL draws into right before it does. */

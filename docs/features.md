@@ -3116,6 +3116,101 @@ The other seven looks gain a factor of 3 to 5.5. Before the change, leaving earl
 
 The bot face can be read from the rows: `bot_setup` has a count of 1 only on Classic, `face_step` counts only on Sol and Comet. The timing rows alone do not identify the Weather face. The run note records air quality, but no snapshot confirms it for each series. Capture costs vary by face, so these figures are only a historical reference.
 
+##### Leaving Weather for Comet
+
+**Status: measured at 93ee5e5, then changed. The change has not run on the knob.** Build `d3e7785d`, 0.9.115, 80 MHz: ten exits from the held `face.temp.overcast` scene, 6 s after it played, to Comet with the live mood Waiting. Raw log `new-comet` in `2026-12-31-weather-exits-d3e7785d.zip` beside the display performance research note.
+
+**Measured.** Gaps between LVGL completions, all ten exits:
+
+| | Gaps | Mean ms | Worst ms | Drawn by LVGL in the frame |
+| --- | ---: | ---: | ---: | ---: |
+| All | 203 | 18.14 | 39.71 | |
+| One slow frame in nine exits, frame 6 (frame 7 in exit 10) | 9 | 36.65 | 39.71 | 118,296 px, 122,112 in exit 1 |
+| The others | 194 | 17.28 | 24.40 | |
+
+- **The peak and the slow frame are the same frame.** `iris_new` peaks at 25.0 to 28.7 ms in these nine exits and only frame 6 or 7 has a `draw_NN` that long (27.6 to 30.7 ms). The preparation there is ordinary, 3.9 to 4.7 ms.
+- **`wipe_px` peaks elsewhere.** Its 125,000 to 131,000 px fit only the widest ring, by the host's counts. Those are frames 13 to 16, 20 to 24 ms here and slow on every face.
+- **Exit 3 is different.** Its change came earlier, in the opening refresh: 50,592 px, `first_draw` 20.4 ms against 7.2 to 8.0, `switch` 62.6 against 44.6 to 46.3. Its worst gap was 22.7 ms.
+
+**Cause.** Comet moves its eyes up 60 px to make room for text, behind shut lids. The renderer listed that as one box of 370 × 318 px, and since the box meets the text, LVGL drew all of it. The log shows the box: `face_px` peaks at 117,660 px (370 × 318) in one exit and at 117,724, one twinkling star more, in nine. Rounded out to even columns it is 372 × 318 = 118,296. What really changes is two pairs of nearly shut eyes, the smile and 14 small stars.
+
+The scene showed no status and Waiting came with the end of the scene, so the bot's blink swapped the pose about 0.1 s into the return. That the bot was idle before is inferred from the change itself. The log does not name the mood.
+
+**Why no test saw it.** Every mood change in `test_scenes` went from one status to another, and the pose stays for those. No regression is shown: c7eca2f already had the box, and no older knob run on Comet is recorded as going from no text to text.
+
+**Which limit applies.** Classic's 28,320 px is one band of the page drawn ahead. Comet can need more: its text goes through LVGL, 13,888 px for one new line and up to 27,200 for two, and may meet a band. `test_scenes` has held Comet to 30,000 px after the bands since 437680e. This frame took four times that. Judge by `gap_NN`: painting is not in `iris_new_px`.
+
+**What changed.**
+
+- **Only what changes is listed** when the caller paints it itself (`fine`): both poses' eyes, the smile, the stars that text hides. The list holds 40 areas instead of 24, in 16-bit coordinates, so it is smaller than before (324 B, 388).
+- **Painted under a label that is not there yet.** LVGL draws only the two lines. When text leaves, their place is painted too and LVGL draws nothing.
+- **Hidden work waits in the frame of a pose change.** It already did for a new text, but a status seen before did not count as new.
+- **Nothing is painted into rows not drawn yet.** The next band draws them whole.
+- **Shut eyes have a box of their own height**, 22 rows instead of 46. That holds for every blink, outside a reveal too.
+
+Curve, lids, blink, gaze, orbit, tail, stars, text and every rate are as before: 84 settled poses a face are pixel for pixel those of 93ee5e5 (`look/run.sh`). No change is put off or spread over frames, apart from painting that is still covered. Classic, Sol, Weather and its capture are untouched.
+
+**The ten exits on the host**, `EXITS=10 firmware/test/host/paced.sh [other firmware directory]`, with the archive's 45 ms opening. The pixels are counted, the times modelled. On 93ee5e5 one exit can print 58 ms: the harness then prices the box twice, as drawn and as painted.
+
+| Exits | Most through LVGL, 93ee5e5 → now | Worst gap, 93ee5e5 → now |
+| --- | ---: | ---: |
+| 1, 2, 4 to 10 (knob: 118,296 to 122,112 px, 35.2 to 39.7 ms) | 116,064 to 118,296 → 31,136 px | about 38 → 21 ms, now beside the widest ring |
+| 3 (knob: 50,592 px) | 43,896 → 28,320 px | 21.4 → 21.4 ms |
+
+**Other changes of the pose**, 70 returns a scene, the mood 0 to 300 ms into the return, painting at 0.15 and 0.31 ms per 1,000 px as [above](#comet-on-the-ring). Modelled:
+
+| Comet | p95 ms, 93ee5e5 | Now | Worst ms, 93ee5e5 | Now | Over 40 ms, 93ee5e5 | Now |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Idle to Waiting | 25.4 / 28.2 | 22.0 / 25.7 | 56.8 / 55.5 | 34.3 / 36.7 | 42 / 41 | 0 / 0 |
+| Idle to Working | 30.6 / 31.2 | 25.6 / 30.5 | 56.3 / 56.2 | 33.7 / 38.1 | 40 / 42 | 0 / 0 |
+| Idle to Error | 25.0 / 28.2 | 22.5 / 24.5 | 56.7 / 56.2 | 30.6 / 35.5 | 40 / 39 | 0 / 0 |
+| Waiting to Idle | 29.5 / 28.2 | 22.5 / 25.9 | 57.0 / 55.9 | 27.7 / 33.2 | 41 / 41 | 0 / 0 |
+| Working to Idle | 30.4 / 30.8 | 23.8 / 29.2 | 61.1 / 64.2 | 31.7 / 38.1 | 41 / 40 | 0 / 0 |
+
+The archive showed the mild case. A mood that comes 0.2 s later meets the widest ring. For these tables the harness was changed to count only painted pixels: as committed it also counts what Comet hands to LVGL as painted, which makes 93ee5e5 look worse than it is.
+
+Constant Working and changes from one status to another stay within 0.8 ms at p95 and at worst.
+
+**Still slow, in the harsher `REPLAY=70` model**, which puts the mood up to 0.45 s into the return and charges 3 ms for each area LVGL redraws. Returns over 40 ms, 93ee5e5 → now: Idle to Waiting 40 → 15, to Working 40 → 16, to Error 41 → 11, Waiting to Idle 42 → 0, Working to Idle 42 → 4. Working to Waiting (34 → 31) and to Error (49 → 49) hardly move. Both were over 40 ms in this model before. What is left is a new text beside the widest ring.
+
+**Tried and left out.** Painting before the circle has any radius: the new text then met a band, 35,488 px in a frame instead of 28,320.
+
+**Limits**
+
+- 60 Hz is not reached beside the widest ring, 20 to 24 ms on the knob, as on every face.
+- **Outside a reveal the pose still changes as one box**, one frame of about 21 ms behind shut lids by the model. LVGL charges about 3 ms an area, so smaller boxes would not be faster there.
+- An overlay, the name of a swipe, a moment or the headphones turn painting off, and then the box comes back, as before.
+- `first_draw` was 20.4 ms in exit 3. The pixels explain about 5 ms of the difference. The rest is unexplained.
+- Sol has the same gap in its tests: from Idle to a status and back the model gives it 32.5 to 37.0 ms at worst, with up to 47,960 px. Not changed here.
+
+**Memory.** Image +1,296 B (2,749,520), static internal RAM unchanged, static PSRAM -64 B. No heap, task or timer. `two_core` still needs an estimated 2,064 of 4,096 B.
+
+**Checks**
+
+- `test_bot_face poses`: 270 returns through nine pose changes, the mood 0.12 s before to 0.39 s after the page, at five frame rates and four burn-in shifts, a third of them with refreshes that never come. 3,978 frames equal a full redraw. LVGL draws at most 47,000 px in a frame, 2,500 once text has left. 93ee5e5 draws 118,296 in both and fails. Ten more returns change the pose in the first rows: 88,536 px at 93ee5e5, limit 38,000.
+- `test_scenes` has the five scenes above on Comet. Its older limits are unchanged. The new scenes have two of their own: 30,000 px painted when text leaves, because its 18,000 to 21,000 px used to be LVGL's, and 51,000 instead of 47,000 px in all to Working, because both lines are new.
+- `test_comet.c`: 1,944 pose changes, at most 40 areas, 17,000 px without a comet and 38,000 with one leaving (34, 15,084 and 34,392 now). The old box fails.
+- Each part of the change makes a test fail when it is taken out: 13 variants.
+
+**Matched retest on the knob**, once approved. About 25 minutes a build.
+
+1. Build 93ee5e5 in its own checkout and flash it as in [Flash](workflow.md#maintainer-rules-live-device). Set `port` to the knob's port. Note `fw_build` from the checkin.
+2. Do steps 2 and 5 of the [retest above](#exit-timing-of-the-weather-page), which set the variables and define `leave`.
+3. Run `python3 firmware/tools/input.py --port "$port" page -n -1` until the bot page shows. Then run `python3 firmware/tools/input.py --port "$port" swipe_left` until it shows Comet.
+4. Keep one session waiting for input until step 7, so that Comet says "Waiting". Take `python3 firmware/tools/snapshot.py --port "$port" --out comet-waiting.png` to confirm it.
+5. Run `leave temp 6 old-comet` 30 times. Take no snapshot in between.
+6. Run `grep -c '^switch  *1 ' old-comet`. It must say 30. Repeat step 5 for what is missing.
+7. Answer the waiting session and keep a working one: post a demo session as in [Dev tools](workflow.md#dev-tools-firmwaretools). Take a snapshot: the comet must be on its orbit. Run `leave temp 6 old-comet-working` 30 times.
+8. Flash this branch's build and repeat steps 3 to 7 into `new-comet` and `new-comet-working`.
+9. Run `python3 firmware/tools/reveal_stats.py --frames old-comet new-comet old-comet-working new-comet-working`. Expect:
+    - `old-comet`: `iris_new_px` max near 118,296 and a frame 6 of about 36 ms, as in the archive. If not, the pose did not change in the return and the comparison says nothing.
+    - `new-comet`: `iris_new_px` max at most 47,000, frame 6 or 7 near its neighbours, about 15 to 20 ms, no gap over 33 ms, `interval` p95 no higher than before.
+    - `iris_keep`, `keep_paint`, `reveal_lag` and `switch` as in the old build.
+    - `face_draw` has more time and more calls than before. Painting moved there from `iris_new`.
+10. Film five exits at 240 fps. The eyes must move up behind shut lids, with no piece of the old eyes, the smile or a star left and the text whole.
+11. Go back to the face from before step 3, stop the demo session, check that no scene plays and confirm a live checkin.
+12. Send back the four logs, the `reveal_stats.py` output, both `fw_build` numbers and the video.
+
 #### The knob run at 809aa89: weather changing while it opens
 
 **Status: changed, and confirmed on the knob at 4d87610** (170 visits, 28,320 px and 30.82 ms at most in an iris frame, [what came after it](#the-arrival-of-the-weather-page)). Build `0d82483b`, 0.9.115, 80 MHz, raw logs `2026-12-31-iris-0d82483b.zip` beside the display performance research note.

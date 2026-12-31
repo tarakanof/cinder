@@ -836,12 +836,15 @@ static void paced(int returns, double paint_ms)
 typedef struct {
     const char *name;
     bot_mood_t from, to;
-    bool place;
+    bool place, pose;
 } scene_t;
 
-static const scene_t SCENES[] = {{"constant", BOT_WORKING, BOT_WORKING, false}, {"label only", BOT_WORKING, BOT_WORKING, true},
-                                 {"mood only", BOT_WAITING, BOT_WORKING, false}, {"mood and label", BOT_WAITING, BOT_WORKING, true},
-                                 {"to waiting", BOT_WORKING, BOT_WAITING, true}, {"to error", BOT_WORKING, BOT_ERROR, true}};
+static const scene_t SCENES[] = {{"constant", BOT_WORKING, BOT_WORKING, false, false}, {"label only", BOT_WORKING, BOT_WORKING, true, false},
+                                 {"mood only", BOT_WAITING, BOT_WORKING, false, false}, {"mood and label", BOT_WAITING, BOT_WORKING, true, false},
+                                 {"to waiting", BOT_WORKING, BOT_WAITING, true, false}, {"to error", BOT_WORKING, BOT_ERROR, true, false},
+                                 {"idle to waiting", BOT_IDLE, BOT_WAITING, false, true}, {"idle to working", BOT_IDLE, BOT_WORKING, false, true},
+                                 {"idle to error", BOT_IDLE, BOT_ERROR, false, true}, {"waiting to idle", BOT_WAITING, BOT_IDLE, false, true},
+                                 {"working to idle", BOT_WORKING, BOT_IDLE, false, true}};
 
 #define SCENES_N (int)(sizeof SCENES / sizeof *SCENES)
 
@@ -855,6 +858,9 @@ typedef struct {
 } slot_t;
 
 #define VARIANT_S 0.23
+
+/* From the turn to the first frame that opens. */
+static double s_opening = 0.085;
 
 static double scene_return(const scene_t *sc, double late, double outline, double paint_ms, slot_t slot[BEATS], int *n)
 {
@@ -883,7 +889,7 @@ static double scene_return(const scene_t *sc, double late, double outline, doubl
         step(s_t);
         if (stale) outline_pass(), stale = false;
         if (i < 0) {
-            s_t += 0.085;
+            s_t += s_opening;
             continue;
         }
         double done = s_t + knob_ms(paint_ms) / 1000, ms = (done - end) * 1000;
@@ -942,6 +948,7 @@ static void scenes(int returns, double paint_ms)
     scene_places();
     for (int c = 0; c < SCENES_N; c++) {
         const scene_t *sc = &SCENES[c];
+        if (sc->pose && bot_face_style() != BOT_STYLE_COMET) continue;
         slot_t slot[BEATS], top = {0};
         int n = 0, bad = 0, labels = 0, drawn = 0, painted = 0, sent = 0;
         double sum = 0;
@@ -1101,10 +1108,11 @@ static void replay_scene(const scene_t *sc, int returns, double paint_ms, replay
 static void replays(int returns, double paint_ms)
 {
     static double gap[60000];
-    static const int PICK[] = {0, 2, 3, 4, 5};
+    static const int PICK[] = {0, 2, 3, 4, 5, 6, 7, 8, 9, 10};
     scene_places();
-    for (int c = 0; c < 5; c++) {
+    for (int c = 0; c < 10; c++) {
         const scene_t *sc = &SCENES[PICK[c]];
+        if (sc->pose && bot_face_style() != BOT_STYLE_COMET) continue;
         replay_t sum;
         double all = 0;
         memset(&s_part, 0, sizeof s_part);
@@ -1491,6 +1499,118 @@ static void test_eyes_clear(void)
     drift_home();
 }
 
+/* The ten exits from Weather to Comet of build d3e7785d: Waiting arrives in the frame that opens the page, 45 ms before the first one that shows it, and once about 0.1 s earlier. */
+static void exits(int visits)
+{
+    const scene_t sc = {"exit", BOT_IDLE, BOT_WAITING, false, true};
+    slot_t slot[BEATS];
+    scene_places();
+    s_opening = 0.045;
+    for (int j = 0; j < visits; j++) {
+        int n, most = 0, at = 0, peak = 0, sent = 0;
+        double worst = 0, all = 0;
+        scene_reset(&sc);
+        s_t += 0.0271 * j;
+        if (j == 2) {
+            bot_set_mood(&s_bot, BOT_WAITING, s_t);
+            for (int i = 0; i < 4; i++) step(s_t += 0.016);
+        }
+        scene_return(&sc, 0, 0.2, PAINT_MS, slot, &n);
+        for (int i = 0; i < n; i++) {
+            all += slot[i].ms;
+            if (slot[i].ms > worst) worst = slot[i].ms, at = i;
+            if (slot[i].b.drawn > most) most = slot[i].b.drawn, peak = i;
+            if (slot[i].b.sent > sent) sent = slot[i].b.sent;
+        }
+        printf("exit %d: at most %6d px through LVGL (frame %d), %6d sent; gap mean %.2f, worst %.2f ms in frame %d\n", j + 1, most, slot[peak].n, sent, all / n, worst, slot[at].n);
+    }
+    s_opening = 0.085;
+}
+
+/* Comet takes and leaves its pose for text in a return: before the page opens, while the first rows are drawn, under the iris, beside its widest ring and at its end. */
+static void test_poses(void)
+{
+    static const bot_mood_t MOOD[][2] = {{BOT_IDLE, BOT_WAITING}, {BOT_IDLE, BOT_WORKING}, {BOT_IDLE, BOT_ERROR}, {BOT_IDLE, BOT_DONE}, {BOT_WAITING, BOT_IDLE},
+                                         {BOT_WORKING, BOT_IDLE}, {BOT_ERROR, BOT_IDLE}, {BOT_SLEEPY, BOT_WAITING}, {BOT_WORKING, BOT_SLEEPY}};
+    static const double FPS[] = {60, 50, 45, 40, 26};
+    static const int OFF[][2] = {{0, 0}, {4, 4}, {-4, 2}, {2, -4}};
+    int seen = s_ahead, came = 0, left = 0, early = 0, missed = 0, most = 0, gone = 0, most_painted = 0;
+    scene_places();
+    for (int k = 0; k < 270 && failures < 20; k++) {
+        const bot_mood_t *mood = MOOD[k % 9];
+        const double fps = FPS[k / 9 % 5], late = -0.12 + 0.03 * (k * 7 % 18);
+        const int before = failures;
+        bool changed = false, shown = false;
+        scene_t sc = {"pose", mood[0], mood[1], false, true};
+        lv_obj_set_style_translate_x(s_page, OFF[k / 5 % 4][0], 0);
+        lv_obj_set_style_translate_y(s_page, OFF[k / 5 % 4][1], 0);
+        scene_reset(&sc);
+        s_t += 0.0137 * k;
+        if (late < 0) {
+            bot_set_mood(&s_bot, mood[1], s_t);
+            changed = true;
+            for (double end = s_t - late; s_t < end;) step(s_t += 1 / 60.0);
+        }
+        double t0 = s_t += 1 / 60.0;
+        page_go(&s_nav, -1, t0);
+        for (int i = 0; i == 0 || page_fx_wipe_start(); i++) {
+            s_t = t0 + i / fps;
+            if (!changed && s_t >= t0 + late) bot_set_mood(&s_bot, mood[1], s_t), changed = true;
+            bool was = i ? line_shown(0) : shown, skip = k % 3 == 1 && i % 4 == 2;
+            s_no_refresh = skip;
+            step(s_t);
+            s_no_refresh = false;
+            bool is = line_shown(0);
+            if (i && is != was) {
+                came += is, left += !is, missed += skip;
+                early += iris_radius(s_t - t0) < 30;
+            }
+            if (skip) continue;
+            ahead("a pose change");
+            if (s_new_px > most && k % 3 != 1 && fps > 30) most = s_new_px;
+            if (s_painted > most_painted) most_painted = s_painted;
+            if (i > BANDS + 6 && !is && s_new_px > gone) gone = s_new_px;
+        }
+        step(s_t += 1 / fps);
+        int at, n = panel_diff(&at);
+        CHECK(!n, "%d px of the panel are not the page's after the reveal, first %d,%d", n, at % W, at / W);
+        CHECK(failures == before, "return %d at %.0f fps from mood %d to %d, %.0f ms after the page", k, fps, mood[0], mood[1], late * 1000);
+    }
+    printf("poses: %d frames equal a full redraw; text came %d times and left %d, %d in the first rows, %d in a missed refresh; at most %d px through LVGL, %d once text has left, %d painted\n",
+           s_ahead - seen, came, left, early, missed, most, gone, most_painted);
+    CHECK(came > 60 && left > 40 && early > 5 && missed > 5, "the pose changes in the reveal: %d and %d times, %d early, %d missed", came, left, early, missed);
+    CHECK(most <= 47000 && gone <= 2500 && most_painted <= 56000, "LVGL draws %d px in the frame of a pose change, %d after text has left, %d painted", most, gone, most_painted);
+    drift_home();
+}
+
+/* The third of those exits: the pose changes when only the first rows are drawn and the circle is a few pixels wide. */
+static void test_pose_covered(void)
+{
+    const scene_t sc = {"covered", BOT_IDLE, BOT_WAITING, false, true};
+    int most = 0, hits = 0;
+    scene_places();
+    for (int lead = 2; lead < 12; lead++) {
+        bool covered = false;
+        scene_reset(&sc);
+        bot_set_mood(&s_bot, BOT_WAITING, s_t);
+        for (int i = 0; i < lead; i++) step(s_t += 1 / 60.0);
+        double t0 = s_t += 1 / 60.0;
+        page_go(&s_nav, -1, t0);
+        for (int i = 0; i < 6; i++) {
+            bool was = line_shown(0);
+            step(s_t = t0 + i / 60.0);
+            covered |= i && !was && line_shown(0);
+            if (covered && s_new_px > most) most = s_new_px;
+            ahead("a pose change under the old page");
+        }
+        hits += covered;
+        for (int i = 0; i < 40; i++) step(s_t += 1 / 60.0);
+        CHECK(!glass_diff(), "a pose change under the old page ends on the whole page");
+    }
+    printf("poses: %d changes in the first rows, then at most %d px through LVGL in a frame\n", hits, most);
+    CHECK(hits > 2 && most <= 38000, "%d pose changes in the first rows, LVGL then draws %d px", hits, most);
+}
+
 static void test_scenes(void)
 {
     static const struct { int drawn, busy, late; double ms; } MOST[] = {[BOT_STYLE_CLASSIC] = {500, 70000, 0, 40}, [BOT_STYLE_SOL] = {40000, 47000, 0, 34}, [BOT_STYLE_COMET] = {30000, 56000, 0, 37}};
@@ -1498,6 +1618,8 @@ static void test_scenes(void)
     scene_places();
     for (int c = 0; c < SCENES_N; c++) {
         const scene_t *sc = &SCENES[c];
+        if (sc->pose && style != BOT_STYLE_COMET) continue;
+        const bool leaves = sc->to == BOT_IDLE;
         slot_t slot[BEATS];
         int most = 0, busy = 0, hidden = 0, labels = 0, whole = 0, late = 0, n;
         double worst = 0;
@@ -1516,8 +1638,8 @@ static void test_scenes(void)
         printf("scene %s, %s: %.1f ms at worst, %d late, at most %d px drawn after the bands and %d drawn or painted (%d painted) before the orbit, %d labels, %d in one piece\n", bot_style_name(style), sc->name, worst, late, most, busy, hidden, labels, whole);
         CHECK(style == BOT_STYLE_CLASSIC || !labels, "%s draws %d labels nobody sees (%s)", bot_style_name(style), labels, sc->name);
         CHECK(!whole, "%d labels drawn and shown in one frame (%s)", whole, sc->name);
-        CHECK(most <= MOST[style].drawn, "%s, %s: LVGL draws %d px in a frame", bot_style_name(style), sc->name, most);
-        CHECK(style != BOT_STYLE_COMET || (hidden <= 24000 && (sc->to != BOT_WORKING || busy <= 47000)), "Comet, %s: %d px in the frame of a new status, %d painted at once before the orbit shows", sc->name, busy, hidden);
+        CHECK(most <= (leaves ? 2500 : MOST[style].drawn), "%s, %s: LVGL draws %d px in a frame", bot_style_name(style), sc->name, most);
+        CHECK(style != BOT_STYLE_COMET || (hidden <= (leaves ? 30000 : 24000) && (sc->to != BOT_WORKING || busy <= (sc->pose ? 51000 : 47000))), "Comet, %s: %d px in the frame of a new status, %d painted at once before the orbit shows", sc->name, busy, hidden);
         CHECK(busy <= MOST[style].busy, "%s, %s: %d px drawn or painted in one early frame", bot_style_name(style), sc->name, busy);
         CHECK(worst <= MOST[style].ms && late <= MOST[style].late, "%s, %s: %.1f ms at worst, %d returns over 40 ms", bot_style_name(style), sc->name, worst, late);
     }
@@ -2160,6 +2282,13 @@ int main(int argc, char **argv)
     } else if (!strcmp(what, "replay")) {
         for (int i = 0; i < BOT_STYLES; i++, to_style(bot_style_step(bot_face_style(), 1)))
             if (argc <= 3 || !strcmp(argv[3], bot_style_name(bot_face_style()))) replays(arg ? atoi(arg) : 70, 0.31);
+    } else if (!strcmp(what, "exits")) {
+        to_style(BOT_STYLE_COMET);
+        exits(arg ? atoi(arg) : 10);
+    } else if (!strcmp(what, "poses")) {
+        to_style(BOT_STYLE_COMET);
+        test_poses();
+        test_pose_covered();
     } else if (!strcmp(what, "landings")) {
         landings(arg ? atoi(arg) : 70, 0.31);
     } else if (!strcmp(what, "beats")) {

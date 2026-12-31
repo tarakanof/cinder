@@ -14,7 +14,7 @@ extern "C" {
 #define COMET_SIZE 466
 #define COMET_LAP_S 3.6
 #define COMET_PUSH_S 0.74
-#define COMET_MAX_RECTS 24
+#define COMET_MAX_RECTS 40
 #define COMET_STARS 27
 /* Nothing of the orbit is nearer to the centre than this, px. */
 #define COMET_ORBIT_IN 169
@@ -26,7 +26,7 @@ extern "C" {
 #define COMET_TEXT_TOP ((comet_rect_t){83, 237, 300, 72})
 #define COMET_TEXT_BOTTOM ((comet_rect_t){113, 309, 240, 40})
 
-typedef struct { int x, y, w, h; } comet_rect_t;
+typedef struct { int16_t x, y, w, h; } comet_rect_t;
 typedef struct { int n; comet_rect_t r[COMET_MAX_RECTS]; } comet_dirty_t;
 
 typedef enum { COMET_EYES_AUTO, COMET_EYES_OPEN, COMET_EYES_HAPPY, COMET_EYES_ANGRY } comet_eyes_t;

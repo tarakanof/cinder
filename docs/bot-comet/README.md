@@ -27,7 +27,7 @@ comet_draw(c, &dst, &clip);
 ```
 
 - **Coordinates** are face pixels, 466 × 466, y down. The application adds the screen offset and the burn-in drift. Pixels outside the face, the clip or the buffer are never written. The corners outside the circle are painted black.
-- **`comet_update`** lists what changed as even-aligned rectangles, at most 24. The first update, and the first after `comet_invalidate`, is the whole face. Call `comet_invalidate` whenever the shown pixels are lost, such as on page entry.
+- **`comet_update`** lists what changed as even-aligned rectangles, at most 40. The first update, and the first after `comet_invalidate`, is the whole face. Call `comet_invalidate` whenever the shown pixels are lost, such as on page entry.
 - **`comet_draw`** paints the state of the last update. A full redraw is the same call with a NULL clip and a buffer that holds the face. Do not update between the stripes of one refresh.
 - **Time** is monotonic seconds. A step back or a NaN counts as no time passing. The orbit follows elapsed time, so late frames skip positions and the lap stays 3.6 s.
 
@@ -44,7 +44,7 @@ comet_draw(c, &dst, &clip);
 | `shut_l`, `shut_r` | Closure per eye, 0 open, 1 shut. `l` is on the left of the screen |
 | `lids` | Arrival lids over both eyes, 0 open, 1 shut. The larger closure wins |
 | `orbit_from` | Nobody sees the orbit, which starts `COMET_ORBIT_IN` from the centre, before this time: until then the comet is drawn, and rests, where it will be |
-| `fine` | More and tighter areas, for a caller that paints them into a kept page itself: one for each 24 rows on either side of the middle, one an eye. The firmware sets it during a reveal |
+| `fine` | More and tighter areas, for a caller that paints them into a kept page itself: one for each 24 rows on either side of the middle, one an eye, and for a change of `text` only the eyes, the smile and the stars it hides. The firmware sets it during a reveal |
 | `push` | `comet_push(seconds since the tap)`: smiling eyes for about 0.6 s, always back to 0 at 0.74 s |
 
 The firmware sets `gaze_on` for every mood but working, so idle and waiting keep the bot's own looks and peeks.
@@ -64,7 +64,7 @@ The application draws the text. While `text` or `alert` is set, only the sky gra
 
 "Check the / printer" uses Montserrat 48 centred on y 263 and 317. `shots.c` checks that every sample's ink fits, and that is where to try longer strings. Colours: text `#FFFDF4`, second line `#FFE490`, in error `#FF886A`.
 
-**Pose handoff:** set `text` or `alert` in the update that shows the label and clear it in the one that hides it. The eyes move 60 px at once, so do this behind shut lids. That update repaints one 370 × 318 px box. The label must be redrawn with it.
+**Pose handoff:** set `text` or `alert` in the update that shows the label and clear it in the one that hides it. The eyes move 60 px at once, so do this behind shut lids. That update repaints one 370 × 318 px box, or with `fine` only what changes, about 15,000 px at most without a comet. The label must be redrawn with it. [Why it matters](../features.md#leaving-weather-for-comet).
 
 ## Behaviour
 
