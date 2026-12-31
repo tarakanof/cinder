@@ -90,6 +90,8 @@ static EXT_RAM_BSS_ATTR wx_drift_t s_cd;
 static wx_job_t s_job;
 static TaskHandle_t s_task;
 static EXT_RAM_BSS_ATTR double s_t;
+static EXT_RAM_BSS_ATTR bool s_opening;
+static EXT_RAM_BSS_ATTR int64_t s_late_us;
 static EXT_RAM_BSS_ATTR int s_tick;
 static EXT_RAM_BSS_ATTR wx_faces_t s_faces;
 static EXT_RAM_BSS_ATTR int s_face;
@@ -1250,6 +1252,8 @@ void temp_face_show(bool on)
     if (!s_root || on == s_job.visible) return;
     s_t = 0;
     s_tick = -1;
+    s_opening = false;
+    s_late_us = 0;
     if (on) {
         s_open_us = timing_now();
         wx_faces_open(&s_faces);
@@ -1287,6 +1291,16 @@ void temp_face_hold(bool hold)
     if (s_root) act(wx_job_hold(&s_job, hold));
 }
 
+static void note_late(void)
+{
+    if (!wx_job_late(&s_job)) {
+        if (s_late_us) timing_add(SPAN_WX_LATE, timing_now() - s_late_us);
+        s_late_us = 0;
+    } else if (!s_late_us) {
+        s_late_us = timing_now();
+    }
+}
+
 void temp_face_update(const wx_obs_t *obs, bool offline, double dt)
 {
     if (!s_root) return;
@@ -1296,7 +1310,11 @@ void temp_face_update(const wx_obs_t *obs, bool offline, double dt)
         wx_temp_listed(obs, s_job.baked ? &s_io.key : NULL, s_faces.pick, &s_faces.list, &t);
         s_face = t.face;
     }
+    if (page_fx_wipe_start()) s_opening = true;
+    else if (s_t >= WX_ARRIVE_S + SUB_FADE_S) s_opening = false;
+    wx_job_opening(&s_job, s_opening);
     int a = wx_job_step(&s_job, &t, dt);
+    note_late();
     act(a);
     if (!(a & WX_DO_PAINT)) return;
     if (wx_shift_tick(&s_shift, &WX_SHIFT_SQUARE, page_fx_drift_dt(dt))) shift_root();
@@ -1305,7 +1323,7 @@ void temp_face_update(const wx_obs_t *obs, bool offline, double dt)
     int tick = (int)floor(s_t * ARRIVE_FPS);
     if (s_t < WX_ARRIVE_S + SUB_FADE_S && tick == s_tick && s_job.opa == s_shown.face_opa) return;
     s_tick = tick;
-    paint(&t, obs, offline, s_job.opa);
+    paint(wx_job_late(&s_job) & WX_BAKE_SCENE ? &s_io.key : &t, obs, offline, s_job.opa);
     show_obj(s_root, true);
     if (s_open_us) {
         timing_add(SPAN_WX_READY, timing_now() - s_open_us);

@@ -271,6 +271,56 @@ static void test_turn_face(void)
     CHECK(wx_job_face(&J) == WXF_TEMP, "the ring landing keeps Temperature");
 }
 
+static void test_opening_waits(void)
+{
+    wx_temp_t a = key(3, 12, 1), b = key(-2, 12, 3), c = key(-2, 12, 1), d = key(5, 12, 4);
+    baked(a);
+    wx_job_opening(&J, true);
+    CHECK(wx_job_step(&J, &a, 1.0 / 30) == WX_DO_PAINT && !wx_job_late(&J), "opening, same data: paint");
+    for (int f = 0; f < 30; f++)
+        CHECK(wx_job_step(&J, &b, 1.0 / 30) == WX_DO_PAINT && J.opa == 255 && wx_job_late(&J) == WX_BAKE_FULL,
+              "another scene while opening: no fade, no bake, put off");
+    CHECK(wx_job_step(&J, &a, 1.0 / 30) == WX_DO_PAINT && !wx_job_late(&J), "the data back as it was: nothing put off");
+    CHECK(wx_job_step(&J, &b, 1.0 / 30) == WX_DO_PAINT && wx_job_step(&J, &d, 1.0 / 30) == WX_DO_PAINT, "two newer scenes");
+    wx_job_opening(&J, false);
+    CHECK(fade_out(&d) == (WX_DO_BAKE | WX_DO_DETACH) && !wx_job_late(&J), "open: the usual fade and re-bake");
+    const wx_temp_t *in = wx_job_take(&J);
+    CHECK(in && in->lo == 5 && in->cloud_band == 4, "of the newest data");
+    wx_job_done(&J, 1);
+    wx_job_opening(&J, true);
+    CHECK(wx_job_step(&J, &d, 1.0 / 30) == (WX_DO_APPLY | WX_DO_PAINT), "a page without a face takes a bake while opening");
+
+    baked(a);
+    wx_job_opening(&J, true);
+    CHECK(wx_job_step(&J, &c, 1.0 / 30) == WX_DO_PAINT && wx_job_late(&J) == WX_BAKE_RING, "a ring waits too");
+    wx_job_opening(&J, false);
+    CHECK(wx_job_step(&J, &c, 1.0 / 30) == (WX_DO_BAKE | WX_DO_PAINT) && IO.kind == WX_BAKE_RING, "then bakes");
+    CHECK(wx_job_take(&J) != NULL && wx_job_show(&J, false) == 0 && wx_job_show(&J, true) == 0, "left and back while it runs");
+    wx_job_opening(&J, true);
+    CHECK(wx_job_step(&J, &c, 1.0 / 30) == WX_DO_PAINT, "opening again on the attached face");
+    wx_job_done(&J, 1);
+    CHECK(wx_job_step(&J, &c, 1.0 / 30) == WX_DO_PAINT && IO.key.lo == 3, "the ring does not land while opening");
+    CHECK(wx_job_take(&J) == NULL, "nor does another job start over it");
+    wx_job_opening(&J, false);
+    CHECK(wx_job_step(&J, &c, 1.0 / 30) == (WX_DO_APPLY | WX_DO_PAINT) && IO.key.lo == -2, "it lands after");
+
+    baked(a);
+    wx_job_opening(&J, true);
+    CHECK(wx_job_step(&J, &c, 1.0 / 30) == WX_DO_PAINT, "a ring put off");
+    CHECK(wx_job_show(&J, false) == WX_DO_RELEASE, "leaving frees the buffers at once");
+
+    baked(a);
+    wx_job_opening(&J, true);
+    CHECK(wx_job_step(&J, &b, 1.0 / 30) == WX_DO_PAINT, "a scene put off");
+    wx_job_cut(&J);
+    CHECK(wx_job_step(&J, &b, 1.0 / 30) == (WX_DO_BAKE | WX_DO_DETACH | WX_DO_ARRIVE), "a turn does not wait");
+
+    baked(a);
+    CHECK(wx_job_step(&J, &b, 1.0 / 30) == WX_DO_PAINT && J.opa == 170, "a fade out under way");
+    wx_job_opening(&J, true);
+    CHECK(fade_out(&b) == (WX_DO_BAKE | WX_DO_DETACH), "runs to its end");
+}
+
 static void test_partial_during_fade_in(void)
 {
     wx_temp_t a = key(3, 12, 1), b = key(3, 12, 3), c = key(-2, 12, 3);
@@ -486,6 +536,7 @@ int main(void)
     test_rain_face_switch();
     test_user_switch_cuts();
     test_turn_face();
+    test_opening_waits();
     test_hide_show_drops_a_done_job();
     test_hide_during_bake();
     test_ota_hold();

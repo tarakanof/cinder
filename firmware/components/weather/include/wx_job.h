@@ -35,8 +35,8 @@ typedef struct {
 /* state: internal RAM (atomic). io: any RAM; the bake task owns in/kind/out while QUEUED or RUNNING. opa: 0..255 for paint. */
 typedef struct {
     atomic_int state;
-    bool visible, bufs, baked, seen, held, attached, out, cut;
-    int opa;
+    bool visible, bufs, baked, seen, held, attached, out, cut, opening;
+    int opa, late;
     double retry, fade;
     wx_job_io_t *io;
 } wx_job_t;
@@ -50,6 +50,11 @@ int wx_job_step(wx_job_t *j, const wx_temp_t *t, double dt);
    the arrival; the next step with nothing to bake drops it. A bake landing while a cut to another scene is pending
    applies without a paint, so no stale face shows. */
 void wx_job_cut(wx_job_t *j);
+/* Before each step, on while the page is revealed and its arrival plays: a re-bake of the face on screen neither starts nor
+   lands, because it redraws the whole face; the first step after that takes the newest key. A cut does not wait. */
+void wx_job_opening(wx_job_t *j, bool on);
+/* The WX_BAKE_* parts the last step put off. With WX_BAKE_SCENE paint io->key, the scene on screen. */
+int wx_job_late(const wx_job_t *j);
 /* The face a turn treats as on screen: the last landed bake's face (also while a scene re-bake runs black), -1 until a
    bake lands this visit, unless the last visit's face is still attached. */
 int wx_job_face(const wx_job_t *j);

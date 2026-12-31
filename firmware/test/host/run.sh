@@ -267,6 +267,8 @@ grep -qF 'static wx_job_t s_job;' "$TFC" || WIRING="$WIRING job-state-in-interna
 body "$TFC" temp_face_show | grep -qF 'act(wx_job_show(&s_job, on));' || WIRING="$WIRING show-through-wx_job"
 body "$TFC" temp_face_hold | grep -qF 'act(wx_job_hold(&s_job, hold));' || WIRING="$WIRING hold-through-wx_job"
 body "$TFC" temp_face_update | grep -qF 'int a = wx_job_step(&s_job, &t, dt);' || WIRING="$WIRING update-steps-wx_job"
+body "$TFC" temp_face_update | awk '/^    wx_job_opening\(&s_job, s_opening\);$/ {o = NR} /wx_job_step\(/ {s = NR} END {exit !(o && s > o)}' ||
+    WIRING="$WIRING update-tells-wx_job-the-page-is-opening-before-the-step"
 body "$TFC" temp_face_update | grep -qF 'if (!(a & WX_DO_PAINT)) return;' || WIRING="$WIRING update-paints-only-on-WX_DO_PAINT"
 body "$TFC" temp_face_update | grep -qF 'wx_temp_listed(obs, s_job.baked ? &s_io.key : NULL, s_faces.pick, &s_faces.list, &t);' ||
     WIRING="$WIRING update-keeps-the-shown-band-on-the-picked-face"
@@ -281,7 +283,8 @@ body "$TFC" act | awk '/if \(a & WX_DO_ARRIVE\) \{/ {on = 1} on && /s_t = 0;/ {t
     WIRING="$WIRING act-replays-the-arrival"
 body "$TFC" page_weather_input | grep -qF 'if (in->detents) temp_face_turn(in->detents);' ||
     WIRING="$WIRING weather-page-turns-switch-faces"
-body "$TFC" temp_face_update | grep -qF 'paint(&t, obs, offline, s_job.opa);' || WIRING="$WIRING update-paints-at-the-job-opa"
+body "$TFC" temp_face_update | grep -qxF '    paint(wx_job_late(&s_job) & WX_BAKE_SCENE ? &s_io.key : &t, obs, offline, s_job.opa);' ||
+    WIRING="$WIRING update-paints-at-the-job-opa-and-the-scene-on-screen-while-another-waits"
 for ACT in 'if (a & WX_DO_RELEASE) release();' 'wx_job_acquired(&s_job, ok);' 'if (a & WX_DO_DETACH) detach();' \
     'if (a & WX_DO_BAKE) xTaskNotifyGive(s_task);' 'if (a & WX_DO_APPLY) apply(&s_io.key, &s_io.out, s_io.kind);'; do
     body "$TFC" act | grep -qF "$ACT" || WIRING="$WIRING act:$ACT"
@@ -1026,6 +1029,10 @@ if [ -d "$LV" ]; then
         "$D/../../main/iris_fx.c" "$D/../../main/two_core.c" "$D/../../main/page_fx.c" "$D/../../main/bot_view.c" "$D/../../main/bot_paint.c" "$G/iris.c" "$G/touch_swipe.c" "$PCV/page_canvas.c" "$U/usage_draw.c" "$W/wx_clock.c" \
         "$C/bot_behavior.c" "$C/bot_shape.c" "$C/bot_raster.c" "$C/ring_glint.c" "$C/arc_text.c" "$C/tool_marks.c" "$C/label_wipe.c" "$C/rim_job.c" "$C/rim_beat.c" "$C/rim_slots.c" \
         "$C/offline_glyph.c" "$H/ember_host.c" "$D/test_iris_view.c" "$OUT_DIR"/lv/*.o -lm -lpthread -o "${OUT}_iris_view"
+    "$CC" $CFLAGS $FPC $LVDEF -I"$OUT_DIR" -I"$D/view_stubs" -I"$LV" -I"$LV/src" -I"$D/../../main" -I"$C/include" -I"$BSTY/include" -I"$H/include" -I"$U/include" -I"$LS/include" -I"$SS/include" -I"$G/include" -I"$PG/include" -I"$V/include" -I"$PCV/include" -I"$RT/include" -I"$W/include" -I"$D/idf_stubs" \
+        "$D/../../main/iris_fx.c" "$D/../../main/two_core.c" "$D/../../main/page_fx.c" "$D/../../main/font_digits_96.c" "$D/../../main/font_face_36.c" "$G/iris.c" "$G/touch_swipe.c" "$PCV/page_canvas.c" \
+        "$W/weather_face.c" "$W/wx_temp.c" "$W/wx_shift.c" "$W/wx_rain.c" "$W/wx_paint.c" "$W/wx_faces.c" "$W/wx_cast.c" "$W/wx_wind.c" "$W/wx_days.c" "$W/wx_sun.c" "$W/wx_clock.c" "$W/wx_air.c" "$W/wx_job.c" \
+        "$D/test_temp_view.c" "$OUT_DIR"/lv/*.o -lm -lpthread -o "${OUT}_temp_view"
     "$CC" $CFLAGS $FPC -O2 $LVDEF -DHOST_HEAP_FAIL -DHOST_HEAP_ALLOCED -DHOST_HEAP_FREED -I"$OUT_DIR" -I"$D/view_stubs" -I"$LV" -I"$LV/src" -I"$D/../../main" -I"$C/include" -I"$BSTY/include" -I"$BSOL/include" -I"$BCOM/include" \
         -I"$H/include" -I"$U/include" -I"$LS/include" -I"$SS/include" -I"$G/include" -I"$PG/include" -I"$V/include" -I"$PCV/include" -I"$RT/include" -I"$W/include" -I"$D/idf_stubs" \
         "$D/../../main/bot_face.c" "$D/../../main/bot_view.c" "$D/../../main/bot_paint.c" "$D/../../main/moment_view.c" "$D/../../main/music_view.c" "$D/../../main/join_view.c" "$D/../../main/iris_fx.c" "$D/../../main/two_core.c" "$D/../../main/page_fx.c" \
@@ -1138,6 +1145,7 @@ if [ "$TITLE_FONT" = 1 ]; then
     "${OUT}_moment_label"
     "${OUT}_eye_view" ${USAGE_VIEW_SHOTS:+"$USAGE_VIEW_SHOTS"}
     "${OUT}_iris_view" ${IRIS_VIEW_SHOTS:+"$IRIS_VIEW_SHOTS"}
+    "${OUT}_temp_view"
     "${OUT}_bot_face" reference "$OUT_DIR/classic.565"
     FACE_JOBS=()
     "${OUT}_bot_face" classic "$OUT_DIR/classic.565" >"$OUT_DIR/face-1-classic.log" 2>&1 &

@@ -72,6 +72,8 @@ reveals.
 face_step is one step of Sol or Comet with its text, face_draw one area drawn, and face_px the pixels
 a step marked (not a time). Classic in a reveal: face_late is the time both cores together spent painting
 it during a refresh, inside draw_NN, and face_draw stays empty; face_px counts its pixels.
+wx_late is how long an opening weather page kept its face although the data already asked for another one or
+another ring (count: how often). An ordinary return counts none; with one, a second wx_bake follows the arrival.
 sweep times the areas Classic sends itself after a refresh, inside its duration. rim_wait runs from a new
 mood's outline being asked for to the frame that shows it, a held blink included.
 
