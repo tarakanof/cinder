@@ -122,6 +122,17 @@ typedef struct {
 void wx_store_put(wx_store_t *s, const wx_obs_t *obs, double server_now, double now_s);
 /* Fills age_s with now_s minus the last put. */
 bool wx_store_get(const wx_store_t *s, double now_s, wx_obs_t *out);
+
+/* The view's weather and, while a demo's view stands in for it, that view's. */
+typedef struct {
+    wx_store_t real, demo;
+    bool demo_on;
+} wx_feed_t;
+
+/* demo: the demo view's weather, NULL without any; used only with demo_on. */
+void wx_feed_put(wx_feed_t *f, const wx_obs_t *real, bool demo_on, const wx_obs_t *demo, double server_now, double now_s);
+/* playing: the demo still plays. The real weather is back the moment it ends, before the next put. */
+bool wx_feed_get(const wx_feed_t *f, bool playing, double now_s, wx_obs_t *out);
 const char *wx_face_name(wx_face_t f);
 
 #ifdef __cplusplus

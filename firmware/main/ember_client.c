@@ -880,7 +880,7 @@ static void apply_view(ember_host_info_t *host, long long srv_now, double sent, 
     P->applied = true;
     double srv_est =
         pomo_client_feed(e->has_pomo ? &e->pomo : NULL, e->pomo_counting, e->ends_at, srv_now, sent, received);
-    weather_client_feed(e->has_weather ? &e->weather : NULL, srv_est);
+    weather_client_feed(v->has_weather ? &v->weather : NULL, want, want && e->has_weather ? &e->weather : NULL, srv_est);
     np_client_feed(e->has_np ? &e->np : NULL, want);
     usage_client_feed(&e->usage, e->has_weather && e->weather.has_utc_offset, e->weather.utc_offset);
     day_client_feed(e->has_day ? &e->day : NULL, e->has_weather && e->weather.has_utc_offset, e->weather.utc_offset);

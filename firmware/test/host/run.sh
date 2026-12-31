@@ -221,12 +221,15 @@ echo "checkin area window wiring: attached before the ember task; window stamp w
 WXC="$D/../../main/weather_client.c"
 body "$WXC" weather_client_get | awk '/taskENTER_CRITICAL\(&s_lock/ {lock=1} /taskEXIT_CRITICAL\(&s_lock/ {lock=0} /esp_timer_get_time\(/ {t++; if (!lock) bad=1} END {exit !(t == 1 && !bad)}' ||
     WIRING="$WIRING weather_client_get-reads-the-timer-under-the-lock"
+body "$WXC" weather_client_get | awk '/^    ember_client_demo_status\(&ds\);$/ {d = NR} /taskENTER_CRITICAL\(&s_lock/ {l = NR} /wx_feed_get\(&s_feed, ds\.playing, now_s, out\);$/ {g = NR} END {exit !(d && l > d && g > l)}' &&
+    body "$ECL" apply_view | grep -qxF '    weather_client_feed(v->has_weather ? &v->weather : NULL, want, want && e->has_weather ? &e->weather : NULL, srv_est);' ||
+    WIRING="$WIRING a-scene-keeps-the-real-weather-and-shows-its-own-only-while-it-plays"
 body "$WXC" poll_task | grep -qxF '    static EXT_RAM_BSS_ATTR wx_obs_t obs;' || WIRING="$WIRING legacy-weather-obs-in-PSRAM"
 if [ -n "$WIRING" ]; then
     echo "run.sh: FAIL weather wiring:$WIRING" >&2
     exit 1
 fi
-echo "weather wiring: weather_client_get reads the timer under the lock, the legacy obs in PSRAM"
+echo "weather wiring: weather_client_get reads the timer under the lock, the real weather kept through a scene, the legacy obs in PSRAM"
 grep -qF 'static void *json_malloc(size_t n) { return heap_caps_malloc_prefer(n, 2, MALLOC_CAP_SPIRAM, MALLOC_CAP_DEFAULT); }' "$MAINC" ||
     WIRING="$WIRING json_malloc-prefers-PSRAM"
 body "$MAINC" app_main | sed 1,2d | grep -vE '^[[:space:]]*(ESP_LOG[A-Z]\(|$)' | grep -m1 -E '[A-Za-z_][A-Za-z_0-9]*\(' |
