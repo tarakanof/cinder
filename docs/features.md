@@ -2891,12 +2891,13 @@ SCENES_ICON=1 SCENES=120 firmware/test/host/paced.sh                    # labels
 
 **Changes**
 
-- **A page that opens keeps its face** (`wx_job_opening`). From the start of the reveal to the end of the arrival (1.8 s after the reveal) a re-bake of the shown face neither starts nor lands. That holds for a new scene, a new ring or hero, and a ring bake left running by a quick exit and return. The first frame after takes the newest data, with the usual fade. Data that changed back costs nothing. Values that need no bake still show at once. While a scene waits, the page shows the values of the scene on screen, not new numbers on old artwork.
+- **A page that opens keeps its face** (`wx_job_opening`). From the start of the reveal to the end of the arrival (1.8 s after the reveal) a re-bake of the shown face neither starts nor lands. That holds for a new scene, a new ring or hero, and a ring bake left running by a quick exit and return. The first frame after takes the newest data, with the usual fade. Data that changed back costs nothing, unless a ring bake was already running (see Limits). While a scene waits, the page shows the values of the scene on screen, not new numbers on old artwork. A new ring alone does not hold back the values: they show at once.
+- **The Temperature marker belongs to the ring on screen** (`wx_temp_frac`, since the review of 9649662). It is the shown value on the scale of the last ring that landed, at the nearer end when the value is past it, and it moves with the ring. Before, it used the new range at once. With 12° on 6 to 14° and a new high of 24°, it stood a third of the way round instead of three quarters, between the labels 6° and 14°. In c2ce36e the wait made that last up to 1 s at rest. Without a wait it lasted as long as the ring's bake, on any visit.
 - **Not put off:** the first bake of a page, a face the user turns to, leaving the page (memory is freed at once), an update screen.
 - **A scene no longer takes the real weather away** (`wx_feed_t`). The knob keeps both and reads the scene's only while the scene plays, so Weather opens on the right face with one bake.
 - Faces, fades, arrival, curve, feather, lids and the readiness timeout are unchanged.
 
-**Why this is not a stall moved to later.** The arrival is the last thing that moves on an opening page, so the fade starts on a page at rest. It is then the same fade, at 15 steps a second, as for any weather update while the page is open, with the same whole-face redraws (50 to 60 ms each on the knob) and about 0.3 s of black. That cost was there before and is not reduced here. Starting right after the reveal would have put it into `next_gap`, `after_gap` and the count-up.
+**Why this is not a stall moved to later.** The arrival is the last thing that moves on an opening page, so the fade starts on a page at rest. It is then the same fade, at 15 steps a second, as for any weather update while the page is open, with the same whole-face redraws and about 0.3 s of black. The one such redraw in this log that can be read directly is block 2's `after_draw`, 58.4 ms, so a push or turn during those steps can wait about that long. That cost was there before and is not reduced here. Starting right after the reveal would have put it into `next_gap`, `after_gap` and the count-up.
 
 **Checks**
 
@@ -2908,19 +2909,24 @@ SCENES_ICON=1 SCENES=120 firmware/test/host/paced.sh                    # labels
 | Two changes in one iris | 218,088 px | 28,320 px, one bake of the newest |
 | A change that goes back | 218,088 px | 28,320 px, no bake |
 | A ring bake that lands in the iris after a quick exit and return | 167,544 px | 28,320 px, it lands after the arrival |
+| The same, with the range back as it was before the bake ends | 167,544 px | the finished ring stays out of the opening, lands after it and is baked back |
+| Marker off the ring on screen while a new range waits, frames at rest | 48 (c2ce36e) | 0 |
+| Marker during a ring bake on an open page | 18 frames off | 0 |
 | Leaving, an update screen or a turn while a change waits | nothing waited | no bake and memory freed, no bake, bakes at once |
 
-`test_wx_job.c` covers the same rules without LVGL and `test_weather.c` the two copies of the weather. "Before" is `test_temp_view.c` with `wx_job_opening` turned off, which is the old behaviour: 56 checks fail. It also runs under the thread sanitizer.
+`test_wx_job.c` covers the same rules without LVGL and `test_weather.c` the two copies of the weather. "Before" is `test_temp_view.c` with `wx_job_opening` turned off, which is the old behaviour, unless a row names a commit: 66 checks fail. It also fails when the new values are painted on a waiting scene, when the old value is kept for a waiting ring, when the marker uses the new range and when a finished ring lands in the iris. It runs under the thread sanitizer too.
 
 **Memory.** Image +560 B (2,744,688). About 460 B less static internal RAM and 960 B more static PSRAM, because the weather moved to PSRAM with its second copy. No heap, task or timer.
 
-**New row in `timing.py`:** `wx_late`, how long an opening page put a change off. An ordinary visit has none.
+**New row in `timing.py`:** `wx_late`, how long an opening page put a change off. An ordinary visit has none, so only a block with a `wx_late` count above 0 has run the wait.
 
 **Limits**
 
 - The host counts pixels. That 28,320 px takes under 22 ms is the knob's figure for the other 429 departures.
 - A first bake slower than the 0.6 s readiness wait still lands in the open iris and redraws the face there. The slowest in 430 took 494 ms. It is unchanged and was not seen.
-- A real change of weather in those 2 s now shows up to 2.2 s later than before.
+- A real change of weather in those 2 s now shows up to 2.2 s later than before. When data arrives during a page's first bake, the older face, or `--`, stays about 2.4 s.
+- While a new forecast ring waits, the countdown and drop are already the new ones and the lit arcs are still the old ones. The dial is a clock, so the marker is right on both.
+- A ring bake left running by a quick exit, with the range back as it was on return, still lands after the arrival. The outdated ring then shows until the right one is baked, as on an open page.
 
 **Retest on the knob**, once approved:
 
@@ -2936,12 +2942,33 @@ SCENES_ICON=1 SCENES=120 firmware/test/host/paced.sh                    # labels
 10. Wait 4 s. Run `python3 firmware/tools/timing.py --port "$port" --reset >> weather-server`.
 11. Repeat steps 6 to 10 until `weather-server` has 70 blocks.
 12. Repeat steps 6 to 8, then end the scene on the knob: `python3 firmware/tools/input.py --port "$port" push`. Weather opens. This is the path that could open without data. Wait 4 s and run `python3 firmware/tools/timing.py --port "$port" --reset >> weather-knob`. Do it 70 times.
-13. Run `python3 firmware/tools/reveal_stats.py --frames weather-server` and the same for `weather-knob`. Expect in both: `interval` max under 40 ms (about 22), `iris_new_px` max 28,320.
-14. Run `awk '$1 == "wx_bake" && $2 != 1' weather-server weather-knob` and `awk '$1 == "wx_late" && $2 > 0' weather-server weather-knob`. Expect no lines. A `wx_late` line means the weather changed while the page opened: that block must still have no gap over 40 ms, and its second `wx_bake` belongs to the fade after the arrival.
+13. Run `python3 firmware/tools/reveal_stats.py --frames weather-server` and the same for `weather-knob`. Expect in both: `interval` max under 40 ms (about 22), `iris_new_px` max 28,320. This is the result for ordinary visits.
+14. Run `awk '$1 == "wx_late" && $2 > 0' weather-server weather-knob | wc -l` and note the number. Expect 0: the weather seldom changes in those 2 s (once in 430 before). Then `awk '$1 == "wx_bake" && $2 != 1' weather-server weather-knob`: expect no lines, or one for each `wx_late`. **With 0, steps 6 to 13 confirm ordinary visits and say nothing about the wait.** Steps 17 to 23 run it.
 15. Watch ten of the visits in step 12: the page must open on the face from step 4, without `--` and without fading to black a moment later.
 16. On Weather, turn the knob one step while the page is still opening: the next face must come at once. Turn back.
-17. Restore the face from step 1, make sure no scene plays (step 7 says `idle`), and confirm a live checkin.
-18. Send back `weather-server`, `weather-knob`, both `reveal_stats.py` outputs, the output of step 14 and `weather.png`.
+17. **Forced changes.** Two Temperature scenes close together change the data while the page opens. Run `python3 firmware/tools/input.py --port "$port" page -n -1` until the bot page shows.
+18. In the same shell, paste:
+
+    ```sh
+    demo() { curl -s -o /dev/null -X POST -H "Authorization: Bearer $EMBER_TOKEN" -H "Content-Type: application/json" -d "{\"scene\":\"face.temp.$1\",\"hold\":true}" "$EMBER_SERVER_URL/v1/devices/$id/demo"; }
+    forced() {
+        python3 firmware/tools/timing.py --port "$port" --reset >/dev/null
+        demo "$2"; sleep "$1"; demo "$3"; sleep 6
+        python3 firmware/tools/timing.py --port "$port" --reset >> "$4"
+        curl -s -o /dev/null -X DELETE -H "Authorization: Bearer $EMBER_TOKEN" "$EMBER_SERVER_URL/v1/devices/$id/demo"; sleep 4
+    }
+    late() { awk -v min="$1" '/^since / {b = ""; k = 0} {b = b $0 "\n"} $1 == "wx_late" && $2 > 0 && $4 >= min {k = 1} /^table cleared/ && k {printf "%s", b}' "$2"; }
+    ```
+
+19. A new scene: run `forced 0.5 clear_day overcast weather-forced` and watch. Weather must open on 21° in the sun, between 12° and 23°, stay on it until its line of text has faded in, then fade once to 13° under grey cloud. The bot comes back at the end.
+20. Run `late 1850000 weather-forced | grep -c '^since '`. It counts the visits where the second scene arrived while the iris was still open, which is the case that stalled. `late 1 weather-forced | grep -c '^since '` also counts those where it came later in the arrival. How long a scene takes to reach the knob varies, so if the first number stays 0, repeat step 19 with 0.2, 0.4, 0.7 and 1.0 and keep the delay that raises it. On the host it does when the second scene arrives 0.3 to 0.7 s after the page.
+21. Repeat step 19 with that delay until the first number is at least 20. Run `late 1850000 weather-forced > weather-late` and `python3 firmware/tools/reveal_stats.py --frames weather-late`. Expect `interval` max under 40 ms, `iris_new_px` max 28,320 and in each block a `wx_bake` count of 2: the second belongs to the fade after the arrival. **Only these blocks confirm the fix of the stall.** With fewer than 20, report the number and leave the fix unconfirmed on the knob.
+22. A new range under the same sky: run `forced 0.5 heavy_rain overcast weather-ring`, with the delay from step 20, until `late 1 weather-ring | grep -c '^since '` says 10. Watch the marker. While the labels say 11° and 16° it must stand on the left half of the ring for 13°. When they change to 9° and 14° it must move to the right half, with them.
+23. Run `python3 firmware/tools/reveal_stats.py --frames weather-ring`. Expect the limits of step 21.
+24. Restore the face from step 1, make sure no scene plays (step 7 says `idle`), and confirm a live checkin.
+25. Send back `weather-server`, `weather-knob`, `weather-forced`, `weather-late`, `weather-ring`, the four `reveal_stats.py` outputs, the numbers from steps 14 and 20, the delay used and `weather.png`.
+
+Both pairs were tried once on the host, in a scratch copy of `test_temp_view.c` with the scenes' data and the picks `scene.c` makes. The suite does not hold them. That Ember and the knob take two scenes this quickly has not been tried.
 
 #### The knob run at 2b8316d
 
