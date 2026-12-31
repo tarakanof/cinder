@@ -2869,9 +2869,113 @@ SCENES_ICON=1 SCENES=120 firmware/test/host/paced.sh                    # labels
 6. Repeat step 3 on Classic with `bot.error` to size the triangle, which is expected to miss 40 ms.
 7. Watch Classic's ring, badge, label and tool icon while they change in a reveal: no gap in the ring, no hole in the icon, no strip missing from happy eyes and none left beside the eyes.
 
+#### The arrival of the weather page
+
+**Status: measured on 4d87610, then changed. The change has not run on the knob.** Build `f3bbd65d`, 0.9.115, 80 MHz, 170 visits, raw logs `2026-12-31-weather-f3bbd65d.zip` beside the display performance research note.
+
+**Measured.** No iris frame reached 40 ms (30.82 at most). The two refreshes after it did, on every visit. Means in ms:
+
+| Page | First gap | idle / prep / draw | Second gap | idle / prep / draw |
+| --- | ---: | ---: | ---: | ---: |
+| Temperature, cloudy (server visits 1 to 28 or so) | 49 | 23.6 / 17.2 / 8.4 | 58 | 0.7 / 19.3 / 38 |
+| Rain now (the rest, and all 70 knob visits) | 40 | 22.9 / 6.5 / 10.1 | 61 | 14.8 / 10.0 / 36.0 |
+| Clear day, new sky waiting (20 forced) | 57.5 | 23.5 / 17.8 / 16.1 | 45 | 0.8 / 18.1 / 26.1 |
+| Heavy rain, new range waiting (10 forced) | 53 | 21.3 / 17.4 / 14.6 | 62 | 1.0 / 19.2 / 42.0 |
+
+Worst: 59.90 first, 74.02 second. The log has no rows for later frames.
+
+**Causes**
+
+1. **Idle: the arrival had 30 steps a second.** The page loop runs every 16 ms, so every other frame had nothing to show. That is the 23 ms before the first step and the 17 before many second ones. It is not a late timer: the refresh followed the preparation within 0.2 ms.
+2. **Preparation: the mercury.** `wx_paint_mercury` measured each of its 3,192 pixels against every shape on every step. That is the 11 ms between Temperature and Rain now. The other 4 to 7 ms are LVGL's setters: up to 30 a step, each with its own style, layout and redraw bookkeeping.
+3. **Drawing: LVGL, area by area.** The logs fit about 2.1 ms an area plus 0.31 µs a pixel (0.42 on the rain sheets). The second step also carries a step of the clouds' or the rain's fade, 15 a second: 57,000 to 86,000 px in 5 or 6 areas. The value's area was 24,600 px for about 8,000 px of digits.
+4. **Transfer is not the limit.** It overlaps the drawing.
+5. **Later frames had the same problem.** Replayed on the host, a cloudy Temperature arrival went over 40 ms 15 times in its 1.32 s, once for each step of the fade.
+
+**What changed**
+
+- **The page paints its own steps** (`wx_stage.c`, `wx_layers.c`). `temp_face.c` changes its canvases and labels through `ws_*` calls, which take the arguments of the LVGL calls they replace. At rest, with nothing but the page dots over the page, only what changed goes out in one sweep, on both cores, the way Classic's badge does. LVGL then draws the 2 x 2 px corner that starts a refresh, and nothing else.
+- **LVGL's objects catch up when they are needed**: before LVGL draws any part of the page (dots that hide, something that opens over it, leaving) and before a snapshot. Catching up redraws nothing. During a reveal, and under anything that lies over the page, LVGL draws the page as before.
+- **The arrival moves in every frame**: value, marker, mercury, drop, sun and rows. Curves and durations are as before. The fades and the ambient motion keep their 15 steps a second.
+- **Mercury and forecast drop** are painted only where they can have ink. Same pixels.
+- **A weather step refreshes at once** instead of at the refresh timer's next turn.
+- The three fade steps of a new sky are painted too. They redraw the whole page and took 55 to 86 ms each.
+
+Nothing is left out, frozen, or put off to a later frame. `next_gap`, `after_gap` and every other row keep their definition.
+
+**Checks**
+
+| Check | Before | Now |
+| --- | ---: | ---: |
+| Pixels on the glass at the end of the iris, at the end of the arrival and 10 s on, nine looks on seven faces | | equal to 4d87610 |
+| Every frame of 4 s from the iris on, compared with LVGL's drawing after each, every 7th and only the last frame | | equal |
+| Mercury at all 369 heights, forecast drop at 1,440 angles, against their definitions | | equal |
+| Most drawn in an iris frame | 28,320 px | 28,320 px |
+| Most a step changes on the panel | 92,384 px | 70,848 px |
+| Of that drawn by LVGL | all | 0; 832 px once, when the dots go |
+| Frames without a step in the first 0.6 s of an arrival | every other | 0 |
+
+The first row was a comparison of the two builds, which the suite does not repeat. `test_temp_view.c`, `test_temp.c` and `test_cast.c` hold the others. `test_temp_view.c` also covers: something that opens over the page, in the middle of an arrival or between a step and its refresh; refreshes that never come; leaving during an arrival; a snapshot; a new sky's fade. It fails with 30 steps a second, with LVGL drawing, without the catch-up, with a catch-up that redraws, without cleaning the old place, with painting under something else, with dots missing, moved by a pixel or without the lit one, and with a blend one off. That painting is also refused during the reveal is a second guard no test tells apart: `iris_fx_sweep` refuses there too.
+
+**Replayed**, `WEATHER=20 firmware/test/host/paced.sh`, 20 visits a look. In ms; 4d87610 → now:
+
+| Arrival | First gap | Second | Longest gap while something moves | Such gaps over 40, a visit | Longest frame |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Temperature, cloudy | 49 → 15 | 59 → 17 | 59.4 → 27.0 | 15 → 0 | 58.4 → 18.3 |
+| Temperature, overcast | 49 → 15 | 61 → 17 | 60.7 → 27.5 | 15 → 0 | 59.7 → 18.7 |
+| Temperature, clear | 58 → 16 | 50 → 16 | 53.9 → 22.9 | 11 → 0 | 52.9 → 13.9 |
+| Rain now | 41 → 14 | 45 → 16 | 50.0 → 24.8 | 8 → 0 | 50.1 → 14.1 |
+| Rain forecast | 35 → 13 | 47 → 16 | 77.3 → 55.9 | 0.1 → 0.1 | 76.3 → 45.2 |
+| Wind | 46 → 14 | 42 → 15 | 41.9 → 20.8 | 1 → 0 | 40.9 → 11.8 |
+| Next days | 61 → 15 | 42 → 16 | 41.7 → 22.5 | 11 → 0 | 40.7 → 13.6 |
+| Sun | 55 → 16 | 36 → 14 | 39.5 → 25.5 | 0 → 0 | 46.0 → 15.0 |
+| Air | 46 → 14 | 30 → 15 | 32.5 → 22.3 | 0 → 0 | 32.1 → 11.7 |
+
+**How far to trust it.**
+
+- The old page's costs are fitted to the knob's log, so the "before" column agrees with it by construction for Temperature and the first gap of Rain now. Its second gap reads low there: 45 where the knob had 61.
+- The new page's costs are **not** measured. The painter's come from `cost/run.sh`: 9.8 ms on one core for a step with the clouds' fade, 1.6 for one between them, 23.5 for the whole page, half that on two. The same tool gives the old mercury 14.5 ms, where the log implies 11. Reading PSRAM is not modelled. The replay adds painting and sending up, although they overlap.
+- **60 Hz is expected between the fade steps, not in them.** A step of the clouds' fade is estimated at 16 to 19 ms of work.
+- The Rain forecast outlier is a burn-in drift step in one of 20 visits: the whole page moves by 2 px. It has always been able to fall into an arrival.
+- When the dots go, a second after the page turn, LVGL's objects catch up and LVGL draws 832 px. Estimated at 12 ms.
+
+**Memory.** Image +3,056 B (2,747,744), static internal RAM +8 B, static PSRAM +15,832 B. No heap, task or timer. `two_core` still needs an estimated 2,064 of 4,096 B.
+
+**New rows in `timing.py`**, from the end of the reveal until the line of text has faded in:
+
+| Row | What it is |
+| --- | --- |
+| `arrive_frame` | From one frame's start to the next, frames without a step too. Its maximum is the longest the page loop was held up |
+| `arrive_busy` | From the start of a frame that shows something until it is on the panel |
+| `arrive_prep`, `arrive_draw` | Its preparation; its refresh, with the painting |
+| `arrive_px` | The pixels that went out |
+| `arrive_gap` | Between two refreshes. **It includes rests**: near its end the arrival has frames with nothing to move, so a gap over 40 ms is a stall only if `arrive_frame` or `arrive_busy` is long too |
+
+`large` and `full` count only what LVGL draws, so a painted fade is no longer in them. Its whole-page steps are the maximum of `sweep`.
+
+**Retest on the knob**, once approved. It is the retest of [weather changing while it opens](#the-knob-run-at-809aa89-weather-changing-while-it-opens) with new expectations:
+
+1. Do steps 1 and 2 there with this branch's build. Note `fw_build` from the checkin and the face the bot page shows.
+2. Run `python3 firmware/tools/input.py --port "$port" page -n 1` until Weather shows, then `python3 firmware/tools/snapshot.py --port "$port" --out weather.png`. Note the face. If you can, run steps 3 to 5 once on Temperature with clouds and once on Rain now: they were the slowest.
+3. Do steps 6 to 11 there: 70 visits ended from the server, into `weather-server`. Keep the wait of 4 s in step 10: a shorter one cuts the arrival off.
+4. Do step 12 there: 70 visits ended by a push, into `weather-knob`.
+5. Run `python3 firmware/tools/reveal_stats.py --frames weather-server weather-knob`. Expect:
+   - `interval` max under 40 ms and `iris_new_px` max 28,320, as before.
+   - `next_gap` mean about 16 ms, `after_gap` mean about 17, no maximum over 40. They were 40 to 49 and 61.
+   - `arrive_busy` max under 40 ms, mean about 9. A `wx_shift` drift step can add one frame of up to 45.
+   - `arrive_frame` mean about 16 ms, max under 40.
+   - `arrive_px` max about 71,000. With 219,000 a drift step fell into that visit.
+6. If a row is over, run `awk '$1 ~ /^(next|after|arrive)_/ {print FILENAME, $0}' weather-server weather-knob` and compare `arrive_prep` with `arrive_draw`: they say which half it is.
+7. Do steps 17 to 21 there (`forced` with a clear day, then overcast), 20 visits with `wx_late` over 1.85 s. In `weather-late` read the maximum of `sweep`: the whole-page steps of the fade. Expect under 40 ms, where `full` had 55 to 86.
+8. Do step 22 there and watch the marker: it must stay on the ring on screen.
+9. On Weather, run `python3 firmware/tools/input.py --port "$port" turn -n 1` right after the page opens. The next face must come at once and play its arrival. Do it for all seven faces and take a snapshot of each at rest.
+10. Film at 240 fps: five openings on Temperature with clouds and five on Rain now, from the page turn to two seconds later. Look for tearing at the clouds, a cut digit, a trail behind the marker, and page dots with a piece missing where the marker passes them on the right.
+11. Do step 24 there: restore the face, no scene, a live checkin. Note the lowest free PSRAM and the LVGL stack headroom from it.
+12. Send back the logs, the `reveal_stats.py` output, the snapshots, the video and the numbers from steps 1 and 11.
+
 #### The knob run at 809aa89: weather changing while it opens
 
-**Status: cause of the stall reproduced and changed. The change has not run on the knob.** Build `0d82483b`, 0.9.115, 80 MHz, raw logs `2026-12-31-iris-0d82483b.zip` beside the display performance research note.
+**Status: changed, and confirmed on the knob at 4d87610** (170 visits, 28,320 px and 30.82 ms at most in an iris frame, [what came after it](#the-arrival-of-the-weather-page)). Build `0d82483b`, 0.9.115, 80 MHz, raw logs `2026-12-31-iris-0d82483b.zip` beside the display performance research note.
 
 **Measured.** 430 departures to Weather. 429 stayed at or under 21.76 ms a frame. One, `comet-out` block 2, did not. The page showed air quality, the live mood was Waiting (a demo status), and a held `bot.working` scene had ended on Comet.
 
