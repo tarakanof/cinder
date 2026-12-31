@@ -2871,7 +2871,19 @@ SCENES_ICON=1 SCENES=120 firmware/test/host/paced.sh                    # labels
 
 #### The arrival of the weather page
 
-**Status: measured on 4d87610, then changed. The change has not run on the knob.** Build `f3bbd65d`, 0.9.115, 80 MHz, 170 visits, raw logs `2026-12-31-weather-f3bbd65d.zip` beside the display performance research note.
+**Paired knob at 9b490fa** (build `bf4c2fb9`, 0.9.115, 80 MHz). [Run details](https://github.com/tarakanof/cinder/pull/344#issuecomment-8251736425) and `2026-12-31-weather-bf4c2fb9.zip` beside the display performance research note. This run predates the empty-sweep guard in `d39312d`. All times below are in ms.
+
+| Weather opening | Visits | Iris max | First gap mean / max | Second gap mean / max | Arrival frame mean / max | Busy max |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Server cancellation | 70 | 33.87 | 14.20 / 16.09 | 17.05 / 18.55 | 16.09 / 26.03 | 25.49 |
+| Knob push | 70 | 29.37 | 13.92 / 15.34 | 16.98 / 19.20 | 16.10 / 27.00 | 25.92 |
+| Forced sky change | 20 | 29.10 | 15.19 / 16.70 | 15.82 / 16.97 | 16.05 / 23.00 | 22.27 |
+| Forced range change | 10 | 26.38 | 14.19 / 14.78 | 16.37 / 17.05 | 16.09 / 19.15 | 18.42 |
+| Extra Rain now demo | 10 | 20.78 | 13.11 / 13.45 | 15.65 / 15.82 | 16.04 / 21.02 | 20.58 |
+
+The main 170 visits peaked at 28,320 new iris pixels. Forced updates were 0.2 s apart. Of 22 sky attempts, 20 met the 1.85 s cutoff. Of 11 range attempts, 10 deferred. The sky sweep peaked at 24.84 ms. Two ordinary attempts without a recorded switch in one direction were retried. Unchanged frames need no transfer, so `arrive_gap` reached 172.78 ms even though the frame loop kept running. The loop cadence does not establish 60 visible updates per second. Snapshots covered all seven faces. Tearing remains unverified. Sampled minimum free PSRAM was 376,580 B and LVGL stack headroom was 4,636 B.
+
+**Baseline at 4d87610.** Build `f3bbd65d`, 0.9.115, 80 MHz, 170 visits, raw logs `2026-12-31-weather-f3bbd65d.zip` beside the display performance research note.
 
 **Measured.** No iris frame reached 40 ms (30.82 at most). The two refreshes after it did, on every visit. Means in ms:
 
@@ -2935,11 +2947,11 @@ The first row was a comparison of the two builds, which the suite does not repea
 **How far to trust it.**
 
 - The old page's costs are fitted to the knob's log, so the "before" column agrees with it by construction for Temperature and the first gap of Rain now. Its second gap reads low there: 45 where the knob had 61.
-- The new page's costs are **not** measured. The painter's come from `cost/run.sh`: 9.8 ms on one core for a step with the clouds' fade, 1.6 for one between them, 23.5 for the whole page, half that on two. The same tool gives the old mercury 14.5 ms, where the log implies 11. Reading PSRAM is not modelled. The replay adds painting and sending up, although they overlap.
+- The replay estimates individual painting costs separately from the measured frame times above. Its estimates come from `cost/run.sh`: 9.8 ms on one core for a step with the clouds' fade, 1.6 for one between them, 23.5 for the whole page, half that on two. The same tool gives the old mercury 14.5 ms, where the log implies 11. Reading PSRAM is not modelled. The replay adds painting and sending up, although they overlap.
 - **60 Hz is the target, not a result.** It is expected between the fade steps, not in them: a step of the clouds' fade is estimated at 16 to 19 ms of work. The replay gives 50.8 refreshes a second for cloudy Temperature and Rain now, rests included.
 - The Rain forecast outlier is a burn-in drift step in one of 20 visits: the whole page moves by 2 px. It has always been able to fall into an arrival.
 - When the dots go, a second after the page turn, LVGL's objects catch up and LVGL draws 832 px. Estimated at 12 ms.
-- **What leaving costs now is not measured.** While the page paints its own steps, LVGL's objects fall behind, in the arrival and in the ambient motion after it. On leaving, all of it is caught up in the refresh that keeps the old page for the iris, before the first response to the turn. See [exit timing](#exit-timing-of-the-weather-page).
+- **Leaving Weather.** While the page paints its own steps, LVGL's objects fall behind, in the arrival and in the ambient motion after it. On leaving, all of it is caught up in the refresh that keeps the old page for the iris, before the first response to the turn. See [exit timing](#exit-timing-of-the-weather-page).
 
 **Memory.** Image +3,056 B (2,747,744), static internal RAM +8 B, static PSRAM +15,832 B. No heap, task or timer. `two_core` still needs an estimated 2,064 of 4,096 B.
 
@@ -2977,7 +2989,9 @@ The first row was a comparison of the two builds, which the suite does not repea
 
 ##### Exit timing of the weather page
 
-**Status: not measured.** It compares this branch with 4d87610, whose LVGL objects were never behind. Flashing 4d87610 for it needs the same approval as any flash.
+**Observed exits to Working.** In the server series, 69 valid exits at `9b490fa` averaged 112.64 ms for `switch`, 58.31 for `iris_keep` and 11.87 for `first_draw`. The 70 baseline exits averaged 114.56, 58.45 and 11.56 ms. The push series averaged 112.56, 58.85 and 11.77 ms against 120.89, 62.14 and 12.26 ms (70 each). Neither average switch time grew. The worst server switch rose from 150.84 to 186.19 ms and the worst capture from 83.37 to 100.26 ms.
+
+Live weather differed between runs. These samples do not isolate catch-up during arrival versus at rest. The controlled comparison below remains open. Flashing 4d87610 for it needs the same approval as any flash.
 
 | Row | What it says here |
 | --- | --- |
