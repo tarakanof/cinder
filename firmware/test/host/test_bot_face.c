@@ -24,6 +24,7 @@
 #include "page_fx.h"
 #include "span_stats.h"
 #include "two_core.h"
+#include "wire.h"
 #include "wx_shift.h"
 
 #ifdef OUTLINE_STALE
@@ -55,7 +56,7 @@ static int s_drifts;
 static char s_warned[200];
 static int s_ahead, s_face_px, s_face_draws, s_painted;
 static bool s_painted_ever;
-static int s_labels, s_outlines, s_sweeps, s_lates;
+static int s_labels, s_outlines, s_sweeps, s_lates, s_late_jobs, s_early;
 static double s_label_ms, s_ahead_ms;
 static bool s_lettered;
 
@@ -130,7 +131,7 @@ void timing_add(int span, int64_t us)
     if (span == SPAN_FACE_STEP) s_steps++;
     if (span == SPAN_FACE_PX) s_face_px = (int)us;
     if (span == SPAN_FACE_DRAW) s_face_draws++;
-    if (span == SPAN_FACE_LATE) s_lates++;
+    if (span == SPAN_FACE_LATE) s_lates++, s_late_jobs++;
     if (span == SPAN_IRIS_NEW_PX) s_new_px = (int)us;
     if (span == SPAN_LABEL_AHEAD) s_ahead_ms += label_ms() * (1 - LABEL_COPY), s_lettered = true;
     if (span == SPAN_HOST_LABEL) s_labels++, s_label_ms += s_lettered ? label_ms() * LABEL_COPY : label_ms(), s_lettered = false;
@@ -173,7 +174,7 @@ static void flush_cb(lv_display_t *d, const lv_area_t *a, uint8_t *px)
     int w = lv_area_get_width(a);
     s_sends++;
     s_px += (int)lv_area_get_size(a);
-    for (int y = a->y1; y <= a->y2; y++) memcpy(&s_fb[y * W + a->x1], (uint16_t *)px + (y - a->y1) * w, (size_t)w * 2);
+    for (int y = a->y1; y <= a->y2; y++) wire_row(d, &s_fb[y * W + a->x1], (uint16_t *)px + (y - a->y1) * w, w);
     lv_display_flush_ready(d);
 }
 
@@ -328,6 +329,7 @@ static void step(double t)
         s_face_px = s_face_draws = 0;
         bot_face_frame(&in);
         s_painted = s_face_draws ? s_face_px : 0;
+        s_early = s_face_draws;
         s_painted_ever |= s_painted > 0;
     } else if (s_bot_shown) {
         s_ring_px = s_box_px = s_inner_px = s_face_px = 0;
@@ -343,7 +345,9 @@ static void step(double t)
     }
     bot_face_tick(t, false);
     s_sends = s_px = s_new_px = s_lv_px = s_lv_areas = 0;
+    int jobs = s_late_jobs;
     if (!s_no_refresh) lv_refr_now(s_disp);
+    if (s_bot_shown && styled && s_late_jobs > jobs) s_painted = s_face_px, s_painted_ever = true;
 }
 
 static int whole_diff(int *at)
@@ -642,7 +646,7 @@ static int panel_diff(int *at)
 #define BANDS 8
 
 typedef struct {
-    int open, drawn, painted, sent, sends;
+    int open, drawn, painted, sent, sends, early;
 } beat_t;
 
 static int beats(int dir, double fps, beat_t b[BEATS])
@@ -653,7 +657,7 @@ static int beats(int dir, double fps, beat_t b[BEATS])
     for (int after = 0; after < 2; n++) {
         s_t = t0 + n / fps;
         step(s_t);
-        b[n] = (beat_t){iris_radius(s_t - t0), s_new_px, s_painted, s_px, s_sends};
+        b[n] = (beat_t){iris_radius(s_t - t0), s_new_px, s_painted, s_px, s_sends, s_early};
         if (getenv("BOT_FACE_BEATS"))
             printf("beat %s %s %2.0f %2d: open %3d drawn %6d painted %5d sent %6d in %2d\n", bot_style_name(bot_face_style()), dir > 0 ? "leave" : "return", fps, n,
                    b[n].open, b[n].drawn, b[n].painted, b[n].sent, b[n].sends);
@@ -672,13 +676,14 @@ static void test_beats(void)
     for (int i = 0; i < 120; i++) step(s_t += 1 / 60.0);
     settle(s_t);
     for (int k = 0; k < 16; k++) {
-        int fps = FPS[k % 4], most_unseen = 0, most_painted = 0, most_wire = 0, most_drawn = 0, most_sent = 0, most_sends = 0;
+        int fps = FPS[k % 4], early = 0, beside = 0, most_unseen = 0, most_painted = 0, most_wire = 0, most_drawn = 0, most_sent = 0, most_sends = 0;
         beats(1, fps, b);
         for (int i = 0; i < 7 * k; i++) step(s_t += 1 / 60.0);
         int n = beats(-1, fps, b);
         for (int i = 0; i < n - 2; i++) {
             int unseen = style == BOT_STYLE_COMET ? COMET_ORBIT_IN : BOT_SOL_AURA_IN;
             if (i >= BANDS && b[i].open + 6 <= unseen && b[i].drawn + b[i].painted > most_unseen) most_unseen = b[i].drawn + b[i].painted;
+            early += b[i].early, beside += b[i].painted > 0;
             if (b[i].painted > most_painted) most_painted = b[i].painted;
             if (b[i].sent + b[i].sends * IRIS_SEND_PX > most_wire) most_wire = b[i].sent + b[i].sends * IRIS_SEND_PX;
             if (b[i].drawn > most_drawn) most_drawn = b[i].drawn;
@@ -688,6 +693,7 @@ static void test_beats(void)
         if (k < 4)
             printf("return to %s at %d fps: at most %d px drawn and %d painted a frame (%d before the outer parts show), %d px sent in %d transfers\n", bot_style_name(style),
                    fps, most_drawn, most_painted, most_unseen, most_sent, most_sends);
+        CHECK(style != BOT_STYLE_COMET || (!early && beside > 8), "%s at %d fps is painted while the panel takes other pixels: %d times before, %d frames during it", bot_style_name(style), fps, early, beside);
         CHECK(most_unseen <= 16000, "%s at %d fps draws only the eyes before its outer parts show, not %d px", bot_style_name(style), fps, most_unseen);
         CHECK(most_drawn <= BAND_PX, "%s at %d fps draws %d px in a frame", bot_style_name(style), fps, most_drawn);
         CHECK(most_painted <= (style == BOT_STYLE_COMET ? 40000 : style == BOT_STYLE_CLASSIC ? 10000 : 0), "%s at %d fps paints %d px in a frame", bot_style_name(style), fps, most_painted);
@@ -904,7 +910,7 @@ static double scene_return(const scene_t *sc, double late, double outline, doubl
             printf("frame %s, %s, %2d at %3.0f ms, open %3d: %5.2f ms, label %4.1f, drawn %6d, painted %5d, sent %6d in %2d\n", bot_style_name(bot_face_style()), sc->name, i,
                    (s_t - t0) * 1000, iris_radius(s_t - t0), i ? ms : 0, s_label_ms + s_ahead_ms, s_new_px, s_painted, s_px, s_sends);
         if (i) {
-            slot[(*n)++] = (slot_t){ms, done, i, iris_radius(s_t - t0), s_labels, s_label_ms > label_ms() / 2, {iris_radius(s_t - t0), s_new_px, s_painted, s_px, s_sends}};
+            slot[(*n)++] = (slot_t){ms, done, i, iris_radius(s_t - t0), s_labels, s_label_ms > label_ms() / 2, {iris_radius(s_t - t0), s_new_px, s_painted, s_px, s_sends, s_early}};
             if (ms > worst) worst = ms;
         }
         end = done;

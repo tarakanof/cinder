@@ -15,6 +15,7 @@ OLD=()
 grep -q comet_cache_bytes "$CO/bot_comet/include/comet.h" || OLD=(-DCOMET_NO_CACHE)
 grep -q 'bool fine;' "$CO/bot_comet/include/comet.h" || OLD+=(-DCOMET_NO_FINE)
 grep -q iris_open "$CO/cinder_cfg/include/iris.h" || OLD+=(-DIRIS_NO_OPEN)
+grep -q iris_mix_wire "$CO/cinder_cfg/include/iris.h" || OLD+=(-DIRIS_NO_WIRE)
 "$X-gcc" -O2 -std=gnu17 -Wall -Wextra -Wno-sign-compare -mlongcalls -fno-builtin-memcpy -fno-builtin-memset -mdisable-hardware-atomics -ffunction-sections \
     -fno-jump-tables -fno-tree-switch-conversion ${OLD[@]+"${OLD[@]}"} -I"$CO/bot/include" -I"$CO/bot_comet/include" -I"$CO/bot_sol/include" -I"$CO/cinder_cfg/include" \
     "$D/target.c" "$CO/bot_comet/comet.c" "$CO/bot_comet/comet_paint.c" "$CO/bot_sol/bot_sol.c" "$CO/bot_sol/bot_sol_draw.c" "$CO/bot/bot_raster.c" "$CO/cinder_cfg/iris.c" \

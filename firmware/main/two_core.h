@@ -11,5 +11,7 @@ typedef void (*two_core_fn_t)(const void *job, int from, int end);
 bool two_core_init(void);
 /* The other core begins on rows 0 to rows - 1, `step` (even) at a time. job must stay as it is until two_core_finish. */
 void two_core_start(two_core_fn_t fn, const void *job, int rows, int step);
+/* Does one step here; false: every row is done or in work on the other core. two_core_finish still has to follow. */
+bool two_core_step(void);
 /* Takes part and returns when every row is done. */
 void two_core_finish(void);

@@ -162,33 +162,35 @@ static inline uint16_t blend(uint32_t a, uint32_t b, uint32_t level)
     return (uint16_t)(a | a >> 16);
 }
 
-static inline uint32_t blend_pair(uint32_t a, uint32_t b, uint32_t level)
+static inline uint32_t halves_turned(uint32_t v) { return v >> 16 | v << 16; }
+
+static inline uint32_t bytes_swapped(uint32_t v) { return (v & 0xFF00FF00) >> 8 | (v & 0x00FF00FF) << 8; }
+
+/* Two pixels at levels l0 and l1, which are equal or `apart` (1 or -1) apart: the map takes at most one level a pixel. The first word holds red and blue of the first pixel and green of the second, the other word the rest. */
+static inline __attribute__((always_inline)) uint32_t blend_two(uint32_t a, uint32_t b, uint32_t l0, uint32_t l1, int apart, bool wire)
 {
-    const uint32_t m0 = 0x07E0F81F, h0 = 0x02008010, m1 = 0x07C0F83F, h1 = 0x04008010;
-    uint32_t a0 = a & m0, b0 = b & m0, a1 = a >> 5 & m1, b1 = b >> 5 & m1;
-    a0 = ((b0 << 5) + (a0 - b0) * level + h0) >> 5 & m0;
-    a1 = ((b1 << 5) + (a1 - b1) * level + h1) & m1 << 5;
-    return a0 | a1;
+    const uint32_t mask = 0x07E0F81F, half = 0x02008010;
+    uint32_t a0 = a & mask, b0 = b & mask, a1 = halves_turned(a) & mask, b1 = halves_turned(b) & mask;
+    uint32_t v0 = (b0 << 5) + (a0 - b0) * l0 + half, v1 = (b1 << 5) + (a1 - b1) * l1 + half;
+    if (l0 != l1) {
+        uint32_t g0 = ((a0 >> 21) - (b0 >> 21)) << 21, g1 = ((a1 >> 21) - (b1 >> 21)) << 21;
+        v0 = apart > 0 ? v0 + g0 : v0 - g0;
+        v1 = apart > 0 ? v1 - g1 : v1 + g1;
+    }
+    v0 = v0 >> 5 & mask;
+    v1 = v1 >> 5 & mask;
+    return wire ? __builtin_bswap32(halves_turned(v0) | v1) : v0 | halves_turned(v1);
 }
 
-static inline uint32_t blend_near(uint32_t a, uint32_t b, uint32_t l0, uint32_t l1)
-{
-    const uint32_t m0 = 0x07E0F81F, h0 = 0x02008010, lo = 0xFFFF;
-    uint32_t p = (a & lo) | a << 16, r = (b & lo) | b << 16, s = a >> 16 | (a & ~lo), t = b >> 16 | (b & ~lo);
-    p &= m0, r &= m0, s &= m0, t &= m0;
-    p = ((r << 5) + (p - r) * l0 + h0) >> 5 & m0;
-    s = ((t << 5) + (s - t) * l1 + h0) >> 5 & m0;
-    p |= p >> 16;
-    return (p & lo) | (s | s << 16) >> 16 << 16;
-}
+static inline __attribute__((always_inline)) uint16_t one_out(uint16_t v, bool wire) { return wire ? (uint16_t)(v << 8 | v >> 8) : v; }
 
-static inline __attribute__((always_inline)) void run(const row_t *w, int x, int end, const uint8_t *q, int step)
+static inline __attribute__((always_inline)) void run(const row_t *w, int x, int end, const uint8_t *q, int step, bool wire)
 {
     const uint16_t *fresh = w->fresh + x, *old = w->old + x;
     const uint8_t *level = w->level;
     uint16_t *out = w->out + x;
     if (x < end && x & 1) {
-        *out++ = blend(*fresh++, *old++, level[*q]);
+        *out++ = one_out(blend(*fresh++, *old++, level[*q]), wire);
         q += step;
         x++;
     }
@@ -198,7 +200,7 @@ static inline __attribute__((always_inline)) void run(const row_t *w, int x, int
         if (a == b) {
             const uint16_t *from = fresh;
             do {
-                *(pair_t *)out = a;
+                *(pair_t *)out = wire ? bytes_swapped(a) : a;
                 fresh += 2, old += 2, out += 2;
                 if (fresh >= stop) break;
                 a = *(const pair_t *)fresh, b = *(const pair_t *)old;
@@ -208,21 +210,25 @@ static inline __attribute__((always_inline)) void run(const row_t *w, int x, int
         }
         uint32_t l0 = level[q[0]], l1 = level[q[step]];
         q += 2 * step;
-        *(pair_t *)out = l0 == l1 ? blend_pair(a, b, l0) : blend_near(a, b, l0, l1);
+        *(pair_t *)out = blend_two(a, b, l0, l1, -step, wire);
         fresh += 2, old += 2, out += 2;
     }
-    if ((end - x) & 1) *out = blend(*fresh, *old, level[*q]);
+    if ((end - x) & 1) *out = one_out(blend(*fresh, *old, level[*q]), wire);
 }
 
 static int at_least(int a, int b) { return a > b ? a : b; }
 static int at_most(int a, int b) { return a < b ? a : b; }
 
-static __attribute__((noinline)) void band(const row_t *w, int x1, int x2)
+static inline __attribute__((always_inline)) void halves(const row_t *w, int x1, int x2, bool wire)
 {
     int left = at_most(x2, IRIS_CX - 1), right = at_least(x1, IRIS_CX);
-    if (x1 <= left) run(w, x1, left + 1, w->map + IRIS_CX - 1 - x1, -1);
-    if (right <= x2) run(w, right, x2 + 1, w->map + right - IRIS_CX, 1);
+    if (x1 <= left) run(w, x1, left + 1, w->map + IRIS_CX - 1 - x1, -1, wire);
+    if (right <= x2) run(w, right, x2 + 1, w->map + right - IRIS_CX, 1, wire);
 }
+
+static __attribute__((noinline)) void band(const row_t *w, int x1, int x2) { halves(w, x1, x2, false); }
+
+static __attribute__((noinline)) void band_wire(const row_t *w, int x1, int x2) { halves(w, x1, x2, true); }
 
 static int half_row(int32_t reach, int32_t yy)
 {
@@ -245,6 +251,28 @@ static void copy(uint16_t *out, const uint16_t *from, int x1, int x2)
     if (x2 >= x1 && out != from) memcpy(out + x1, from + x1, (size_t)(x2 - x1 + 1) * sizeof *out);
 }
 
+static void copy_wire(uint16_t *out, const uint16_t *from, int x1, int x2)
+{
+    int n = x2 - x1 + 1;
+    if (n > 0) iris_wire(out + x1, from + x1, n);
+}
+
+void iris_wire(uint16_t *out, const uint16_t *from, int n)
+{
+    if (n > 0 && (uintptr_t)out & 2) *out++ = one_out(*from++, true), n--;
+    const uint16_t *stop = from + (n & ~7);
+    for (; from < stop; from += 8, out += 8) {
+        const pair_t *f = (const pair_t *)from;
+        pair_t *o = (pair_t *)out;
+        uint32_t a = f[0], b = f[1], c = f[2], d = f[3];
+        o[0] = bytes_swapped(a);
+        o[1] = bytes_swapped(b);
+        o[2] = bytes_swapped(c);
+        o[3] = bytes_swapped(d);
+    }
+    for (n &= 7; n > 0; n--) *out++ = one_out(*from++, true);
+}
+
 void iris_open(iris_pages_t *p, int d)
 {
     int edge = (int)lroundf(map_scale((float)d));
@@ -255,7 +283,10 @@ void iris_open(iris_pages_t *p, int d)
     }
 }
 
-void iris_mix(uint16_t *out, int stride, const iris_pages_t *p, const iris_rect_t *r)
+typedef void (*span_fn)(uint16_t *out, const uint16_t *from, int x1, int x2);
+typedef void (*band_fn)(const row_t *w, int x1, int x2);
+
+static inline __attribute__((always_inline)) void mix(uint16_t *out, int stride, const iris_pages_t *p, const iris_rect_t *r, span_fn copy, band_fn band)
 {
     int d = p->d, far = -1, near = -1;
     int32_t far_at = d > 0 ? 4 * d * d : -1, near_at = d > IRIS_BAND ? 4 * (d - IRIS_BAND) * (d - IRIS_BAND) : -1;
@@ -282,3 +313,7 @@ void iris_mix(uint16_t *out, int stride, const iris_pages_t *p, const iris_rect_
         band(&w, at_least(near + 1, r->x1), at_most(far, r->x2));
     }
 }
+
+void iris_mix(uint16_t *out, int stride, const iris_pages_t *p, const iris_rect_t *r) { mix(out, stride, p, r, copy, band); }
+
+void iris_mix_wire(uint16_t *out, int stride, const iris_pages_t *p, const iris_rect_t *r) { mix(out, stride, p, r, copy_wire, band_wire); }

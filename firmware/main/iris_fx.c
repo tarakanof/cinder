@@ -1,5 +1,6 @@
 #include "iris_fx.h"
 
+#include <stdatomic.h>
 #include <string.h>
 
 #include "core/lv_refr_private.h"
@@ -16,7 +17,10 @@
 #define BAND_ROWS 60
 #define LATER 20
 #define REDO 32
-#define MIX_ROWS 8
+#define DUE_BLOCKS ((IRIS_H + 7) / 8)
+#define PAGE_ROWS 8
+#define MIX_ROWS 4
+#define STRIPES 12
 #define BAND_LEAD 48
 #define BAND_WAITS 2
 #define BUSY_PX 18000
@@ -39,7 +43,8 @@ static const bot_view_sweep_ops_t *s_page_ops;
 static const bot_view_rows_ops_t *s_due;
 static bool s_due_open;
 static int s_due_from;
-static EXT_RAM_BSS_ATTR bool s_row_done[IRIS_H];
+enum { DUE, PAINTING, PAINTED };
+static atomic_int s_block[DUE_BLOCKS];
 
 static bool reaches(const lv_area_t *a, int r)
 {
@@ -103,12 +108,24 @@ static bool band_waits(int busy_px)
     return true;
 }
 
-static void due_rows(const void *job, int from, int end)
+/* False: the block is not this core's to paint. */
+static bool due_block(int i)
 {
-    (void)job;
-    for (int y = from, to; y < end; y = to + 1) {
-        for (to = y; to < end && !s_row_done[to]; to++) s_row_done[to] = true;
-        if (to > y) s_due->rows(y, to);
+    int state = DUE, from = i * s_due->step, to = from + s_due->step;
+    if (!atomic_compare_exchange_strong(&s_block[i], &state, PAINTING)) return false;
+    s_due->rows(from, to < IRIS_H ? to : IRIS_H);
+    atomic_store(&s_block[i], PAINTED);
+    return true;
+}
+
+/* While the other core paints a block these rows need, this one paints blocks further down. */
+static void due_rows(int from, int end)
+{
+    int step = s_due->step, all = (IRIS_H + step - 1) / step, last = (end - 1) / step, ahead = last + 1;
+    for (int i = from / step; i <= last; i++) {
+        if (due_block(i)) continue;
+        while (atomic_load(&s_block[i]) != PAINTED)
+            if (ahead < all) due_block(ahead++);
     }
 }
 
@@ -125,13 +142,17 @@ static void due_close(bool last)
     if (last) s_due = NULL;
 }
 
-static void due_part(const void *job, int from, int end) { due_rows(job, s_due_from + from, s_due_from + end); }
+static void due_blocks(const void *job, int from, int end)
+{
+    (void)job;
+    for (int i = from; i < end; i++) due_block(s_due_from + i);
+}
 
 static void due_paint(int y1, int y2)
 {
     due_open();
-    s_due_from = y1;
-    two_core_start(due_part, NULL, y2 - y1 + 1, MIX_ROWS);
+    s_due_from = y1 / s_due->step;
+    two_core_start(due_blocks, NULL, y2 / s_due->step - s_due_from + 1, 1);
     two_core_finish();
 }
 
@@ -182,6 +203,85 @@ static void plan_drawing(void)
     due_close(false);
 }
 
+typedef struct {
+    iris_rect_t r;
+    uint16_t *px;
+    int from, end;
+    atomic_int left;
+} stripe_t;
+
+/* Stripes that share a draw buffer: mixed as one job, each sent once its rows are mixed. */
+typedef struct {
+    lv_draw_buf_t *buf;
+    int n, out, rows, px;
+    stripe_t s[STRIPES];
+} batch_t;
+
+static batch_t s_batch[2];
+static int s_at;
+static bool s_filling, s_mixing;
+static lv_draw_buf_t *s_wire;
+
+static void mix_stripe(const stripe_t *s, int from, int end)
+{
+    int w = s->r.x2 - s->r.x1 + 1;
+    uint16_t *out = s->px + from * w;
+    const iris_rect_t r = {s->r.x1, s->r.y1 + from, s->r.x2, s->r.y1 + end - 1};
+    if (s_sweeping) {
+        s_ops->paint(out, &r);
+        iris_wire(out, out, w * (end - from));
+        return;
+    }
+    if (s_due) due_rows(r.y1, r.y2 + 1);
+    iris_mix_wire(out, w, &s_pages, &r);
+}
+
+static void mix_rows(const void *job, int from, int end)
+{
+    (void)job;
+    stripe_t *s = s_batch[s_at].s;
+    for (int to; from < end; from = to, s++) {
+        while (s->end <= from) s++;
+        to = end < s->end ? end : s->end;
+        mix_stripe(s, from - s->from, to - s->from);
+        atomic_fetch_sub(&s->left, to - from);
+    }
+}
+
+static lv_draw_buf_t *other_buf(const lv_draw_buf_t *buf)
+{
+    return lv_display_is_double_buffered(s_disp) && buf == s_disp->buf_1 ? s_disp->buf_2 : s_disp->buf_1;
+}
+
+/* The adapter would swap the bytes of the whole stripe on this core first, with nothing on the wire: RGB565_SWAPPED says it is done. */
+static void flush(const stripe_t *s, lv_draw_buf_t *buf)
+{
+    lv_area_t a = {s->r.x1, s->r.y1, s->r.x2, s->r.y2};
+    lv_color_format_t format = s_disp->color_format;
+    s_disp->buf_act = s_wire = buf;
+    lv_draw_buf_reshape(buf, LV_COLOR_FORMAT_RGB565, (uint32_t)lv_area_get_width(&a), (uint32_t)lv_area_get_height(&a), LV_STRIDE_AUTO);
+    s_disp->flushing = 1;
+    lv_display_send_event(s_disp, LV_EVENT_FLUSH_START, &a);
+    s_disp->color_format = LV_COLOR_FORMAT_RGB565_SWAPPED;
+    (s_sweeping ? s_disp->flush_cb : s_flush)(s_disp, &a, (uint8_t *)s->px);
+    s_disp->color_format = format;
+    lv_display_send_event(s_disp, LV_EVENT_FLUSH_FINISH, &a);
+    s_px += (int)lv_area_get_size(&a);
+    s_sends++;
+}
+
+/* Puts the next stripe on the wire if that is free and the stripe is mixed. */
+static void feed(void)
+{
+    if (s_disp->flushing) return;
+    batch_t *b = &s_batch[s_at ^ 1];
+    if (b->out == b->n) b = &s_batch[s_at];
+    if (b->out < b->n && !atomic_load(&b->s[b->out].left)) {
+        flush(&b->s[b->out], b->buf);
+        b->out++;
+    }
+}
+
 static void wait_sent(void)
 {
     lv_display_send_event(s_disp, LV_EVENT_FLUSH_WAIT_START, NULL);
@@ -189,75 +289,86 @@ static void wait_sent(void)
     lv_display_send_event(s_disp, LV_EVENT_FLUSH_WAIT_FINISH, NULL);
 }
 
-typedef struct {
-    uint16_t *out;
-    iris_rect_t r;
-} stripe_t;
-static stripe_t s_mixing;
-
-static void mix_rows(const void *job, int from, int end)
-{
-    const stripe_t *m = job;
-    int w = m->r.x2 - m->r.x1 + 1;
-    if (s_sweeping) {
-        s_ops->paint(m->out + from * w, &(iris_rect_t){m->r.x1, m->r.y1 + from, m->r.x2, m->r.y1 + end - 1});
-        return;
-    }
-    if (s_due) due_rows(NULL, m->r.y1 + from, m->r.y1 + end);
-    iris_mix(m->out + from * w, w, &s_pages, &(iris_rect_t){m->r.x1, m->r.y1 + from, m->r.x2, m->r.y1 + end - 1});
-}
-
-static void mix_start(const iris_rect_t *r, uint16_t *out)
-{
-    s_mixing = (stripe_t){out, *r};
-    two_core_start(mix_rows, &s_mixing, r->y2 - r->y1 + 1, MIX_ROWS);
-}
-
 static void mix_finish(void)
 {
-    int64_t t0 = timing_now();
+    if (!s_mixing) return;
+    int64_t spent = 0, t0;
+    bool more;
+    do {
+        feed();
+        t0 = timing_now();
+        more = two_core_step();
+        spent += timing_now() - t0;
+    } while (more);
+    t0 = timing_now();
     two_core_finish();
-    if (!s_sweeping) timing_add(SPAN_IRIS_MIX, timing_now() - t0);
+    s_mixing = false;
+    if (!s_sweeping) timing_add(SPAN_IRIS_MIX, spent + timing_now() - t0);
 }
 
-static void flush(const iris_rect_t *r, lv_display_flush_cb_t to_panel)
+static void send_all(batch_t *b)
 {
-    lv_area_t a = {r->x1, r->y1, r->x2, r->y2};
-    lv_draw_buf_reshape(s_disp->buf_act, LV_COLOR_FORMAT_RGB565, (uint32_t)lv_area_get_width(&a), (uint32_t)lv_area_get_height(&a), LV_STRIDE_AUTO);
-    s_disp->flushing = 1;
-    lv_display_send_event(s_disp, LV_EVENT_FLUSH_START, &a);
-    to_panel(s_disp, &a, s_disp->buf_act->data);
-    lv_display_send_event(s_disp, LV_EVENT_FLUSH_FINISH, &a);
-    s_px += (int)lv_area_get_size(&a);
-    s_sends++;
+    while (b->out < b->n) {
+        wait_sent();
+        feed();
+    }
 }
 
-static iris_rect_t s_ready;
-static bool s_waits;
+static void batch_mix(void)
+{
+    const batch_t *b = &s_batch[s_at];
+    s_filling = false;
+    if (!b->n) return;
+    s_mixing = true;
+    two_core_start(mix_rows, NULL, b->rows, MIX_ROWS);
+}
+
+static void batch_open(void)
+{
+    mix_finish();
+    batch_t *b = &s_batch[s_at ^ 1];
+    lv_draw_buf_t *buf = other_buf(s_batch[s_at].buf);
+    send_all(b);
+    if (!lv_display_is_double_buffered(s_disp)) send_all(&s_batch[s_at]);
+    if (s_wire == buf) wait_sent();
+    feed();
+    b->buf = buf;
+    b->n = b->out = b->rows = b->px = 0;
+    s_at ^= 1;
+    s_filling = true;
+}
 
 static void push(const iris_rect_t *r)
 {
-    if (!lv_display_is_double_buffered(s_disp)) {
-        wait_sent();
-        mix_start(r, (uint16_t *)s_disp->buf_act->data);
-        mix_finish();
-        flush(r, s_sweeping ? s_disp->flush_cb : s_flush);
-        return;
-    }
-    lv_draw_buf_t *next = s_disp->buf_act == s_disp->buf_1 ? s_disp->buf_2 : s_disp->buf_1;
-    if (!s_waits) {
-        next = s_disp->buf_act;
-    } else {
-        mix_finish();
-        wait_sent();
-    }
-    if (r) mix_start(r, (uint16_t *)next->data);
-    if (s_waits) {
-        flush(&s_ready, s_sweeping ? s_disp->flush_cb : s_flush);
-        s_disp->buf_act = s_disp->buf_act == s_disp->buf_1 ? s_disp->buf_2 : s_disp->buf_1;
-    }
-    s_waits = r != NULL;
-    if (r) s_ready = *r;
+    int h = r->y2 - r->y1 + 1, px = (r->x2 - r->x1 + 1) * h;
+    batch_t *b = &s_batch[s_at];
+    if (s_filling && (b->n == STRIPES || b->px + px > (int)(b->buf->data_size / 2))) batch_mix();
+    if (!s_filling) batch_open();
+    b = &s_batch[s_at];
+    stripe_t *s = &b->s[b->n++];
+    s->r = *r;
+    s->px = (uint16_t *)b->buf->data + b->px;
+    s->from = b->rows;
+    s->end = b->rows += h;
+    atomic_store(&s->left, h);
+    b->px += px;
+}
+
+static void send_begin(void)
+{
+    s_wire = other_buf(s_disp->buf_act);
+    s_batch[0].n = s_batch[0].out = s_batch[1].n = s_batch[1].out = 0;
+    s_batch[s_at].buf = s_wire;
+}
+
+/* Returns with the last stripe on the wire and LVGL's next buffer free. */
+static void send_end(void)
+{
+    if (s_filling) batch_mix();
+    mix_finish();
+    send_all(&s_batch[s_at ^ 1]);
+    send_all(&s_batch[s_at]);
+    if (s_sends) s_disp->buf_act = other_buf(s_wire);
 }
 
 static void send(const iris_rect_t *r)
@@ -279,13 +390,14 @@ static void send_mix(void)
     int n = iris_rects(s_shown, s_radius, s_ring);
     s_shown = s_radius;
     iris_open(&s_pages, s_shown);
+    send_begin();
     for (int i = 0; i < n; i++) send(&s_ring[i]);
     for (int i = 0; i < s_redo_n; i++) {
         const lv_area_t *a = &s_redo[i];
         int m = iris_rest(&(iris_rect_t){a->x1, a->y1, a->x2, a->y2}, s_ring, n, s_rest);
         for (int k = 0; k < m; k++) send(&s_rest[k]);
     }
-    if (s_waits) push(NULL);
+    send_end();
     s_redo_n = 0;
     if (s_shown >= IRIS_END) finish();
     else due_now();
@@ -297,8 +409,9 @@ static void sweep(void)
     int n = s_swept_n;
     s_swept_n = 0;
     s_sweeping = s_ops->begin();
+    send_begin();
     for (int i = 0; i < n && s_sweeping; i++) send(&s_swept[i]);
-    if (s_waits) push(NULL);
+    send_end();
     s_ops->end(s_sweeping);
     if (s_sweeping) timing_add(SPAN_SWEEP, timing_now() - t0);
     s_sweeping = false;
@@ -365,7 +478,7 @@ static bool paint_page(void)
     int64_t t0 = timing_now();
     bool painted = s_page_ops->begin();
     if (painted) {
-        two_core_start(page_rows, NULL, IRIS_H, MIX_ROWS);
+        two_core_start(page_rows, NULL, IRIS_H, PAGE_ROWS);
         two_core_finish();
         timing_add(SPAN_KEEP_PAINT, timing_now() - t0);
     }
@@ -459,7 +572,7 @@ bool iris_fx_later(const bot_view_rows_ops_t *ops)
 {
     if (!s_on || !s_running) return false;
     due_now();
-    memset(s_row_done, 0, sizeof s_row_done);
+    for (int i = 0; i < DUE_BLOCKS; i++) atomic_store(&s_block[i], DUE);
     s_due = ops;
     return true;
 }

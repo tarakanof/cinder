@@ -1,5 +1,6 @@
 #include <math.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,6 +18,7 @@
 #include "page_fx.h"
 #include "span_stats.h"
 #include "two_core.h"
+#include "wire.h"
 
 #define W IRIS_W
 #define H IRIS_H
@@ -57,7 +59,20 @@ static struct {
     pthread_cond_t c;
     lv_area_t a;
     const uint16_t *px;
+    uint32_t sum;
+    lv_display_t as;
 } s_wire = {.m = PTHREAD_MUTEX_INITIALIZER, .c = PTHREAD_COND_INITIALIZER};
+
+static int s_wire_us = 60, s_swapped;
+static bool s_hasty;
+static atomic_int s_changed;
+
+static uint32_t sum_of(const uint16_t *px, uint32_t n)
+{
+    uint32_t sum = n;
+    while (n--) sum = sum * 31 + *px++;
+    return sum;
+}
 
 static void flush_cb(lv_display_t *d, const lv_area_t *a, uint8_t *px)
 {
@@ -65,10 +80,13 @@ static void flush_cb(lv_display_t *d, const lv_area_t *a, uint8_t *px)
     CHECK(stride == w, "the draw buffer's stride is the area's: the adapter packs rows by it (%d, %d)", stride, w);
     s_sends++;
     s_px += (int)lv_area_get_size(a);
+    s_swapped += d->color_format == LV_COLOR_FORMAT_RGB565_SWAPPED;
     s_odd += a->x1 & 1 || a->y1 & 1 || !(a->x2 & 1) || !(a->y2 & 1);
     pthread_mutex_lock(&s_wire.m);
     CHECK(!s_wire.px, "a transfer starts while the last one is still on the wire");
     s_wire.a = *a;
+    s_wire.as.color_format = d->color_format;
+    s_wire.sum = sum_of((const uint16_t *)px, lv_area_get_size(a));
     s_wire.px = (const uint16_t *)px;
     pthread_cond_broadcast(&s_wire.c);
     pthread_mutex_unlock(&s_wire.m);
@@ -81,9 +99,10 @@ static void *wire_run(void *arg)
     for (;;) {
         while (!s_wire.px) pthread_cond_wait(&s_wire.c, &s_wire.m);
         pthread_mutex_unlock(&s_wire.m);
-        usleep(60);
+        if (s_wire_us) usleep((useconds_t)s_wire_us);
+        s_changed += sum_of(s_wire.px, lv_area_get_size(&s_wire.a)) != s_wire.sum;
         int w = lv_area_get_width(&s_wire.a);
-        for (int y = s_wire.a.y1; y <= s_wire.a.y2; y++) memcpy(&s_fb[y * W + s_wire.a.x1], s_wire.px + (y - s_wire.a.y1) * w, (size_t)w * 2);
+        for (int y = s_wire.a.y1; y <= s_wire.a.y2; y++) wire_row(&s_wire.as, &s_fb[y * W + s_wire.a.x1], s_wire.px + (y - s_wire.a.y1) * w, w);
         pthread_mutex_lock(&s_wire.m);
         s_wire.px = NULL;
         lv_display_flush_ready(arg);
@@ -99,10 +118,25 @@ static void refresh_wait(void)
     pthread_mutex_unlock(&s_wire.m);
 }
 
+/* Whoever saw the flushing flag clear may write to the buffer. The sanitizer knows locks, not that flag: a transfer that is not over still races. */
+static void waited_cb(lv_event_t *e)
+{
+    (void)e;
+    pthread_mutex_lock(&s_wire.m);
+    pthread_mutex_unlock(&s_wire.m);
+}
+
+/* LVGL draws into buf_act at once in its next refresh, whatever is still on the wire. */
 static void refresh(void)
 {
     lv_refr_now(s_disp);
-    refresh_wait();
+    const uint8_t *next = s_disp->buf_act->data;
+    pthread_mutex_lock(&s_wire.m);
+    const uint8_t *sent = (const uint8_t *)s_wire.px;
+    CHECK(!s_disp->buf_2 || !sent || sent < next || sent >= next + s_disp->buf_act->data_size, "LVGL's next buffer is still on the wire");
+    pthread_mutex_unlock(&s_wire.m);
+    CHECK(s_disp->color_format == LV_COLOR_FORMAT_RGB565, "LVGL has its own byte order back");
+    if (!s_hasty) refresh_wait();
 }
 
 static void round_cb(lv_event_t *e)
@@ -328,6 +362,18 @@ static void run(int from, int dir, int fps, const char *what)
     compare(what);
 }
 
+/* Frames that start while the last stripe of the one before is still on the wire. */
+static void test_hasty(int from, int dir)
+{
+    double t0 = start_on(from);
+    go(dir, t0);
+    s_hasty = true;
+    for (int i = 0; !i || page_fx_wipe_start(); i++) step(t0 + i / 60.0, false);
+    s_hasty = false;
+    refresh_wait();
+    finish("frames without a pause");
+}
+
 static void shots(const char *name)
 {
     if (!s_shots) return;
@@ -462,7 +508,7 @@ int main(int argc, char **argv)
     pthread_t wire;
     CHECK(!pthread_create(&wire, NULL, wire_run, s_disp), "the panel's wire");
     lv_display_add_event_cb(s_disp, round_cb, LV_EVENT_INVALIDATE_AREA, NULL);
-    CHECK(two_core_init(), "the second core helps");
+    lv_display_add_event_cb(s_disp, waited_cb, LV_EVENT_FLUSH_WAIT_FINISH, NULL);
     iris_fx_init(s_disp);
     lv_display_add_event_cb(s_disp, clip_cb, LV_EVENT_RENDER_START, NULL);
     page_canvas_init(s_pool, sizeof s_pool);
@@ -482,6 +528,21 @@ int main(int argc, char **argv)
     lv_canvas_set_buffer(s_canvas_obj, s_canvas, W, H, LV_COLOR_FORMAT_RGB565);
     page_fx_create();
     show(BOT);
+    for (int buffers = 1; buffers <= 2; buffers++) {
+        lv_display_set_buffers(s_disp, buf[0], buffers == 2 ? buf[1] : NULL, sizeof buf[0], LV_DISPLAY_RENDER_MODE_PARTIAL);
+        run(BOT, 1, 60, "one core, bot to weather");
+        run(WEATHER, -1, 45, "one core, weather to bot");
+    }
+    CHECK(two_core_init(), "the second core helps");
+    static const int WIRE_US[] = {0, 400, 2500};
+    lv_display_set_buffers(s_disp, buf[0], buf[1], sizeof buf[0], LV_DISPLAY_RENDER_MODE_PARTIAL);
+    for (int k = 0; k < 3; k++) {
+        s_wire_us = WIRE_US[k];
+        run(WEATHER, -1, 45, "weather to bot over another wire");
+        test_hasty(BOT, 1);
+        test_hasty(WEATHER, -1);
+    }
+    s_wire_us = 60;
     for (int buffers = 1; buffers <= 2; buffers++) {
         lv_display_set_buffers(s_disp, buf[0], buffers == 2 ? buf[1] : NULL, sizeof buf[0], LV_DISPLAY_RENDER_MODE_PARTIAL);
         printf("%d draw buffer%s\n", buffers, buffers == 2 ? "s" : "");
@@ -520,6 +581,8 @@ int main(int argc, char **argv)
         run(WEATHER, -1, 60, "weather to bot");
         CHECK(s_nav.page == BOT, "back on the bot");
     }
+    CHECK(!s_changed, "%d transfers were written to while on the wire", atomic_load(&s_changed));
+    CHECK(s_swapped > 1000, "the iris swaps the bytes itself: %d transfers", s_swapped);
     CHECK(!s_odd, "%d transfers off the panel's 2 px grid", s_odd);
     if (failures) return 1;
     printf("iris view: ok\n");

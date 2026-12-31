@@ -179,6 +179,78 @@ static void test_blend(int d)
     CHECK(!bad && !seam, "radius %d: %d px off the reference mix, %d outside the feather", d, bad, seam);
 }
 
+static uint16_t exact(uint16_t a, uint16_t b, int level)
+{
+    const int shift[] = {11, 5, 0}, mask[] = {31, 63, 31};
+    int c = 0;
+    for (int k = 0; k < 3; k++) c |= (((a >> shift[k]) & mask[k]) * level + ((b >> shift[k]) & mask[k]) * (32 - level) + 16) / 32 << shift[k];
+    return (uint16_t)c;
+}
+
+/* Every radius, every pixel: 32 steps over the feather, quarter steps in the map, each channel rounded on its own; and the panel's byte order. */
+static void test_exact(void)
+{
+    static _Alignas(4) uint16_t wire[IRIS_W * IRIS_H];
+    static float dist[IRIS_W * IRIS_H];
+    iris_pages_t p = {.fresh = s_new, .old = s_old, .map = s_map};
+    const iris_rect_t all = {0, 0, IRIS_W - 1, IRIS_H - 1};
+    int bad = 0, turned = 0, pairs = 0;
+    for (int i = 0; i < IRIS_W * IRIS_H; i++) {
+        float dx = (float)(i % IRIS_W) + 0.5f - IRIS_CX, dy = (float)(i / IRIS_W) + 0.5f - IRIS_CY;
+        dist[i] = roundf(sqrtf(dx * dx + dy * dy) * 128 / IRIS_BAND);
+    }
+    for (int d = 1; d < IRIS_END; d++) {
+        int edge = (int)roundf((float)d * 128 / IRIS_BAND), last = 0;
+        iris_open(&p, d);
+        iris_mix(s_px, IRIS_W, &p, &all);
+        iris_mix_wire(wire, IRIS_W, &p, &all);
+        for (int i = 0; i < IRIS_W * IRIS_H; i++) {
+            int away = edge - (int)dist[i], level = away <= 0 ? 0 : away >= 128 ? 32 : (away + 2) / 4;
+            bad += s_px[i] != exact(s_new[i], s_old[i], level);
+            turned += wire[i] != (uint16_t)(s_px[i] << 8 | s_px[i] >> 8);
+            pairs += i & 1 && level != last;
+            last = level;
+        }
+    }
+    CHECK(!bad && !turned && pairs > 1000000, "%d px off the exact mix, %d in the wrong byte order, %d pairs at two levels", bad, turned, pairs);
+}
+
+static void test_wire_order(void)
+{
+    static _Alignas(4) uint16_t a[64], b[64];
+    int bad = 0;
+    for (int at = 0; at < 2; at++)
+        for (int n = 0; n < 40; n++) {
+            for (int i = 0; i < 64; i++) a[i] = b[i] = (uint16_t)rand();
+            iris_wire(b + at, a + at, n);
+            for (int i = 0; i < 64; i++) bad += b[i] != (i >= at && i < at + n ? (uint16_t)(a[i] << 8 | a[i] >> 8) : a[i]);
+            uint16_t after = b[at + n];
+            iris_wire(b + at, b + at, n);
+            for (int i = at; i < at + n; i++) bad += b[i] != a[i];
+            bad += after != b[at + n] || after != a[at + n];
+        }
+    CHECK(!bad, "%d px wrong after swapping bytes", bad);
+}
+
+static void test_wire_mix(void)
+{
+    static _Alignas(4) uint16_t wire[IRIS_W * 62], plain[IRIS_W * 62];
+    iris_pages_t p = {.fresh = s_new, .old = s_old, .map = s_map};
+    uint32_t state = 344;
+    int bad = 0;
+    for (int k = 0; k < 3000; k++) {
+        int x1 = sample(&state, IRIS_W), y1 = sample(&state, IRIS_H), at = x1 & 1;
+        iris_rect_t r = {x1, y1, x1 + sample(&state, IRIS_W - x1), y1 + sample(&state, IRIS_H - y1 < 60 ? IRIS_H - y1 : 60)};
+        int w = r.x2 - r.x1 + 1, stride = (w + 1) & ~1;
+        iris_open(&p, sample(&state, IRIS_END + 1));
+        iris_mix(plain + at, stride, &p, &r);
+        iris_mix_wire(wire + at, stride, &p, &r);
+        for (int y = 0; y <= r.y2 - r.y1; y++)
+            for (int x = 0; x < w; x++) bad += wire[at + y * stride + x] != (uint16_t)(plain[at + y * stride + x] << 8 | plain[at + y * stride + x] >> 8);
+    }
+    CHECK(!bad, "%d px of random rectangles differ in more than the byte order", bad);
+}
+
 int main(void)
 {
     test_timing();
@@ -203,6 +275,9 @@ int main(void)
     }
     static const int D[] = {0, 1, 2, 20, 41, 42, 43, 100, 138, 200, 232, 233, 234, 250, 274, 275};
     for (size_t i = 0; i < sizeof D / sizeof D[0]; i++) test_blend(D[i]);
+    test_exact();
+    test_wire_order();
+    test_wire_mix();
     memcpy(s_new, s_old, sizeof s_new);
     test_blend(138);
     CHECK(!memcmp(s_px, s_old, sizeof s_px), "equal pages mix to themselves: no pulse");

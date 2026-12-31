@@ -1,6 +1,7 @@
 #include "bot_face.h"
 
 #include <math.h>
+#include <stdatomic.h>
 #include <string.h>
 
 #include "bot_sol.h"
@@ -37,7 +38,7 @@
 #define LINE_PAD 2
 #define SHARE_PX 4000
 #define SHARE_ROWS 12
-#define PAINT_ROWS 24
+#define PAINT_ROWS 16
 #define HIDDEN_PX 5000
 #define JOIN_PX 4000
 #define BULLET "\xE2\x80\xA2 "
@@ -448,17 +449,32 @@ static bool cross(const comet_rect_t *a, const comet_rect_t *b)
     return a->x < b->x + b->w && b->x < a->x + a->w && a->y < b->y + b->h && b->y < a->y + a->h;
 }
 
-static void paint_rows(const void *job, int from, int end)
+static EXT_RAM_BSS_ATTR struct {
+    comet_dst_t dst;
+    int n;
+    comet_rect_t r[2 * COMET_MAX_RECTS];
+} s_job;
+static atomic_int s_job_us;
+
+static void job_rows(int from, int end)
 {
-    const paint_t *p = job;
-    const comet_dst_t dst = {p->px, SCREEN_W, {-p->at.x1, -p->at.y1, SCREEN_W, SCREEN_H}};
-    for (int i = 0; i < p->d.n; i++) {
-        comet_rect_t r = p->d.r[i];
+    int64_t t0 = timing_now();
+    from += s_job.dst.at.y, end += s_job.dst.at.y;
+    for (int i = 0; i < s_job.n; i++) {
+        comet_rect_t r = s_job.r[i];
         int y1 = r.y + r.h < end ? r.y + r.h : end;
-        if (r.y < from) r.y = from;
-        r.h = y1 - r.y;
-        if (r.h > 0) comet_draw(comet(), &dst, &r);
+        if (r.y < from) r.y = (int16_t)from;
+        r.h = (int16_t)(y1 - r.y);
+        if (r.h > 0) comet_draw(comet(), &s_job.dst, &r);
     }
+    atomic_fetch_add(&s_job_us, (int)(timing_now() - t0));
+}
+
+static void job_begin(void) {}
+
+static void job_end(bool last)
+{
+    if (last) timing_add(SPAN_FACE_LATE, atomic_load(&s_job_us));
 }
 
 static bool paint_start(paint_t *p, bool music)
@@ -569,33 +585,27 @@ static void hidden_redraw(int64_t *px)
 static void paint(paint_t *p, int64_t *px)
 {
     static const lv_area_t frame = {0, 0, SCREEN_W - 1, SCREEN_H - 1};
-    int64_t t0 = timing_now();
-    int n = 0;
-    for (int i = 0; i < p->d.n; i++) {
-        const comet_rect_t r = p->d.r[i];
-        if (F.text && F.opa && on_text(&r)) redraw(r.x, r.y, r.w, r.h, px);
-        else p->d.r[n++] = r;
-    }
-    p->d.n = n;
-    if (!n) return;
-    two_core_start(paint_rows, p, FACE_PX, PAINT_ROWS);
-    two_core_finish();
     bool under = false;
-    for (int i = 0; i < n; i++) {
+    for (int i = 0; i < p->d.n; i++) {
         const comet_rect_t *r = &p->d.r[i];
+        if (F.text && F.opa && on_text(r)) {
+            redraw(r->x, r->y, r->w, r->h, px);
+            continue;
+        }
+        s_job.r[s_job.n++] = *r;
         lv_area_t a = {(p->at.x1 + r->x) & ~1, (p->at.y1 + r->y) & ~1, (p->at.x1 + r->x + r->w - 1) | 1, (p->at.y1 + r->y + r->h - 1) | 1};
         *px += (int64_t)r->w * r->h;
         under |= cross(r, &p->dots);
         if (lv_area_intersect(&a, &a, &frame)) iris_fx_painted(&a);
     }
     if (under) redraw(p->dots.x, p->dots.y, p->dots.w, p->dots.h, px);
-    timing_add(SPAN_FACE_DRAW, timing_now() - t0);
 }
 
 static __attribute__((noinline)) int comet_step(const bot_face_in_t *in, const bot_msg_t *m, int64_t *px)
 {
     static const comet_eyes_t EYES[] = {[BOT_EYES_DASH] = COMET_EYES_OPEN, [BOT_EYES_ROUND] = COMET_EYES_OPEN,
                                         [BOT_EYES_HAPPY] = COMET_EYES_HAPPY, [BOT_EYES_ANGRY] = COMET_EYES_ANGRY};
+    static const bot_view_rows_ops_t LATER = {PAINT_ROWS, job_begin, job_rows, job_end};
     const bot_pose_t *p = in->pose;
     paint_t direct;
     bool paints = paint_start(&direct, in->music);
@@ -622,6 +632,8 @@ static __attribute__((noinline)) int comet_step(const bot_face_in_t *in, const b
         if (F.opa && !F.text) lines_wipe(&direct);
         trim(d, direct.rows.y1 - direct.at.y1, direct.rows.y2 + 1 - direct.at.y1);
         bool rests = in->t < c.orbit_from;
+        s_job.dst = (comet_dst_t){direct.px, SCREEN_W, {(int16_t)-direct.at.x1, (int16_t)-direct.at.y1, SCREEN_W, SCREEN_H}};
+        s_job.n = 0;
         if (rests) hidden_wait(&direct, F.text != (F.opa > 0) || (m->kind != BOT_MSG_NONE && memcmp(m, &F.msg, sizeof *m)));
         paint(&direct, px);
         if (F.hidden.n && (!rests || hidden_shows(&direct))) {
@@ -629,6 +641,8 @@ static __attribute__((noinline)) int comet_step(const bot_face_in_t *in, const b
             F.hidden.n = 0;
             paint(&direct, px);
         }
+        atomic_store(&s_job_us, 0);
+        if (s_job.n) iris_fx_later(&LATER);
     } else {
         for (int i = 0; i < n; i++) redraw(d->r[i].x, d->r[i].y, d->r[i].w, d->r[i].h, px);
         hidden_redraw(px);

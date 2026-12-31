@@ -11,7 +11,7 @@ int raster_outline(int triangle);
 int raster_eye(void);
 int raster_row(int eye, int y);
 int iris_ring(int from, int to);
-int iris_paint(int i, int n);
+int iris_paint(int i, int n, int wire);
 uint16_t *target_px(void);
 
 static void top_functions(const sum_t *s)
@@ -94,7 +94,7 @@ static bool scene(const scene_t *k, bool judge)
 }
 
 /* A step of the iris's ring at 60 fps: mixing it on one core. */
-static bool ring(int from, int to, int same, double most_ms, bool judge)
+static bool ring(int from, int to, int same, int wire, double most_ms, bool judge)
 {
     sum_t mix = {0};
     int sends = 0;
@@ -104,9 +104,9 @@ static bool ring(int from, int to, int same, double most_ms, bool judge)
     int n = (int)call(NULL, SYM_iris_ring, from, to, 0);
     s_wrong += n != iris_ring(from, to);
     for (int i = 0; i < n; i++)
-        for (int k = 0, px; (px = compare((int)call(&mix, SYM_iris_paint, i, k, 0), iris_paint(i, k))) > 0; k++) mix.px += px, sends++;
+        for (int k = 0, px; (px = compare((int)call(&mix, SYM_iris_paint, i, k, wire), iris_paint(i, k, wire))) > 0; k++) mix.px += px, sends++;
     double ms = mix.cyc / 240e3;
-    printf("| Iris %d to %d px, %d%% equal | %.0f | %d | %.2f | %.1f |\n", from, to, same * 100 / 32, mix.px, sends, ms, mix.cyc / mix.px);
+    printf("| Iris %d to %d px, %d%% equal%s | %.0f | %d | %.2f | %.1f |\n", from, to, same * 100 / 32, wire ? ", bytes swapped" : "", mix.px, sends, ms, mix.cyc / mix.px);
     if (s_wrong) printf("cost: FAIL the iris differs from the same code run natively (%ld px)\n", s_wrong);
     else if (judge && ms > most_ms) printf("cost: FAIL the iris mixes for %.2f ms (at most %.2f)\n", ms, most_ms);
     return !s_wrong && (!judge || ms <= most_ms);
@@ -142,9 +142,12 @@ int main(int argc, char **argv)
     load();
     printf("| Scene | fps | areas | px a step | step ms | draw ms | worst step + draw ms | cycles a px | full redraw ms |\n|---|---|---|---|---|---|---|---|---|\n");
     for (size_t i = 0; i < sizeof SCENES / sizeof *SCENES; i++) ok &= scene(&SCENES[i], argc < 2);
-    static const struct { int from, to, same; double most_ms; } RINGS[] = {{146, 166, 0, 6.4}, {146, 166, 16, 4.3}, {220, 235, 0, 9.4}, {220, 235, 16, 6.4}, {265, 270, 16, 3.8}};
+    static const struct { int from, to, same; double most_ms, wire_ms; } RINGS[] = {{146, 166, 0, 6.4, 7.2}, {146, 166, 16, 4.3, 5.2}, {220, 235, 0, 9.4, 10.6}, {220, 235, 16, 6.4, 7.7}, {265, 270, 16, 3.8, 4.4}};
     printf("| Ring | px | transfers | mix ms, one core | cycles a px |\n|---|---|---|---|---|\n");
-    for (size_t i = 0; i < sizeof RINGS / sizeof *RINGS; i++) ok &= ring(RINGS[i].from, RINGS[i].to, RINGS[i].same, RINGS[i].most_ms, argc < 2);
+    for (size_t i = 0; i < sizeof RINGS / sizeof *RINGS; i++) {
+        ok &= ring(RINGS[i].from, RINGS[i].to, RINGS[i].same, 0, RINGS[i].most_ms, argc < 2);
+        ok &= ring(RINGS[i].from, RINGS[i].to, RINGS[i].same, 1, RINGS[i].wire_ms, argc < 2);
+    }
     printf("| Rasteriser | ms |\n|---|---|\n");
     ok &= raster("Round outline", 0, 48, argc < 2);
     ok &= raster("Error triangle", 1, 44, argc < 2);

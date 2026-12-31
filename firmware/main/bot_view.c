@@ -1279,7 +1279,7 @@ static void later_end(bool last)
 
 static void frame_paint(void)
 {
-    static const bot_view_rows_ops_t LATER = {layers_begin, later_rows, later_end};
+    static const bot_view_rows_ops_t LATER = {8, layers_begin, later_rows, later_end};
     int64_t started = timing_now();
     bool later = s_later && s_later(&LATER);
     s_paint.ringed = s_ring_dirty;

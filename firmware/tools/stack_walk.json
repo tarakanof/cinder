@@ -143,21 +143,25 @@
    "display_manager_flush_cb_v9",
    "keep_cb"
   ],
-  "flush": [
+  "feed$part$0": [
    "display_manager_flush_cb_v9"
   ],
-  "due_rows$isra$0": [
+  "due_block": [
+   "job_rows",
    "later_rows"
   ],
   "mix_rows": [
    "sweep_paint"
   ],
-  "take_rows": [
+  "page_rows": [
+   "sweep_paint"
+  ],
+  "two_core_step": [
    "draw_rows",
-   "due_part",
+   "due_blocks",
    "frame_rows",
    "mix_rows",
-   "paint_rows"
+   "page_rows"
   ],
   "lv_indev_read$part$0": [
    "tp_read"

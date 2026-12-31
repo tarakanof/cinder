@@ -107,7 +107,8 @@ int iris_ring(int from, int to)
     return iris_rects(from, to, s_ring);
 }
 
-int iris_paint(int i, int n)
+/* wire: in the panel's byte order, as it is sent. */
+int iris_paint(int i, int n, int wire)
 {
     iris_rect_t r = s_ring[i];
     int w = r.x2 - r.x1 + 1, h = part(r.y2 - r.y1 + 1, w, n);
@@ -117,8 +118,13 @@ int iris_paint(int i, int n)
 #ifdef IRIS_NO_OPEN
     iris_mix(s_buf, w, &s_pages, &r, s_radius);
 #else
-    iris_mix(s_buf, w, &s_pages, &r);
+#ifndef IRIS_NO_WIRE
+    if (wire) iris_mix_wire(s_buf, w, &s_pages, &r);
+    else
 #endif
+        iris_mix(s_buf, w, &s_pages, &r);
+#endif
+    (void)wire;
     return w * h;
 }
 
@@ -170,5 +176,5 @@ int main(void)
 {
     comet_start();
     sol_start();
-    return raster_outline(0) + raster_eye() + raster_row(0, 0) + iris_start(0) + iris_ring(0, 9) + iris_paint(0, 0) + comet_step(0, 0, 0) + comet_paint(0, 0) + sol_step(0, 0, 0) + sol_paint(0, 0) + target_px()[0];
+    return raster_outline(0) + raster_eye() + raster_row(0, 0) + iris_start(0) + iris_ring(0, 9) + iris_paint(0, 0, 0) + iris_paint(0, 0, 1) + comet_step(0, 0, 0) + comet_paint(0, 0) + sol_step(0, 0, 0) + sol_paint(0, 0) + target_px()[0];
 }

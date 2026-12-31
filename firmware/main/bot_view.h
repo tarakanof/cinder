@@ -45,8 +45,9 @@ bool bot_view_glint_deg(double t, float *deg);
 void bot_view_label_fx(float opa, int shift_x, int shift_y);
 /* Draws the eyes of a pose expected next on the other core; an update with exactly those eyes then takes them. */
 void bot_view_prepare(const bot_pose_t *p);
-/* begin, end: around each run of rows calls, neither across a refresh of LVGL, which drops its circle masks at the end of one. rows: paints what changed in rows from to end - 1 of frame, no row twice, on both cores at a time. last: no rows follow; some may be missing when the frame is no longer needed. */
+/* begin, end: around each run of rows calls, neither across a refresh of LVGL, which drops its circle masks at the end of one. rows: paints what changed in rows from to end - 1 of frame, no row twice, on both cores at a time. last: no rows follow; some may be missing when the frame is no longer needed. step: how many rows a call gets, from a multiple of it, at least 8. */
 typedef struct {
+    int step;
     void (*begin)(void);
     void (*rows)(int from, int end);
     void (*end)(bool last);

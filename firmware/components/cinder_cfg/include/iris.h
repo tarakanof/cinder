@@ -50,6 +50,10 @@ void iris_map(uint8_t *map);
 void iris_open(iris_pages_t *p, int d);
 /* Rectangle r of the mix to out, stride pixels per row; out may lie in old. Pixel r->x1 of out, fresh and old is 4-byte aligned when r->x1 is even. */
 void iris_mix(uint16_t *out, int stride, const iris_pages_t *p, const iris_rect_t *r);
+/* The same with the two bytes of every pixel swapped, as the panel takes them; out may not lie in old. */
+void iris_mix_wire(uint16_t *out, int stride, const iris_pages_t *p, const iris_rect_t *r);
+/* n pixels from `from` to out with their bytes swapped; the two may be the same, and are 4-byte aligned alike. */
+void iris_wire(uint16_t *out, const uint16_t *from, int n);
 
 #ifdef __cplusplus
 }

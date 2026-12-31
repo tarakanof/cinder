@@ -67,14 +67,14 @@ to 30. iris_keep times keeping the old page, inside switch. keep_paint is the pa
 without LVGL; no such row: LVGL drew the page. switch runs from the start of the turn's frame to the first refresh that sends
 pixels. The refresh before that one only prepares the new page and has no row of its own. reveal_lag is how long after the
 turn the motion's clock starts: 0 up to a first frame of 60 ms, longer with a wait for artwork. iris_new covers LVGL drawing the new
-page in memory and iris_mix the first core's share of mixing one stripe: the other core may have begun
-it during the transfer before. Compare gap_NN and draw_NN between builds, not iris_mix. wipe_px, wipe_sends and iris_new_px are not times:
+page in memory and iris_mix the first core's share of mixing one draw buffer of stripes, without handing them
+to the panel in between. Compare gap_NN and draw_NN between builds, not iris_mix. wipe_px, wipe_sends and iris_new_px are not times:
 pixels sent, transfers and pixels drawn per refresh. reveal_stats.py summarises a log of single
 reveals.
 
 face_step is one step of Sol or Comet with its text, face_draw one area drawn, and face_px the pixels
-a step marked (not a time). Classic in a reveal: face_late is the time both cores together spent painting
-it during a refresh, inside draw_NN, and face_draw stays empty; face_px counts its pixels.
+a step marked (not a time). Classic and Comet in a reveal: face_late is the time both cores together spent
+painting them during a refresh, inside draw_NN, and face_draw holds only what LVGL draws; face_px counts the pixels.
 wx_late is how long an opening weather page kept its face although the data already asked for another one or
 another ring (count: how often). An ordinary return counts none; with one, a second wx_bake follows the arrival.
 arrive_* cover the weather page's arrival after the reveal: arrive_frame from one frame's start to the next,

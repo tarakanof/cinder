@@ -18,9 +18,17 @@ static struct {
     bool ready;
 } T;
 
+bool two_core_step(void)
+{
+    int from = atomic_fetch_add(&T.next, T.step);
+    if (from >= T.rows) return false;
+    T.fn(T.job, from, from + T.step < T.rows ? from + T.step : T.rows);
+    return true;
+}
+
 static void take_rows(void)
 {
-    for (int from; (from = atomic_fetch_add(&T.next, T.step)) < T.rows;) T.fn(T.job, from, from + T.step < T.rows ? from + T.step : T.rows);
+    while (two_core_step()) {}
 }
 
 static void helper_task(void *arg)

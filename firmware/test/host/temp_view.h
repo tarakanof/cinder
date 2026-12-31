@@ -13,6 +13,7 @@
 #include "iris_fx.h"
 #include "span_stats.h"
 #include "two_core.h"
+#include "wire.h"
 
 #include "../../main/temp_face.c"
 
@@ -63,7 +64,7 @@ static uint32_t tick_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); 
 static void flush_cb(lv_display_t *d, const lv_area_t *a, uint8_t *px)
 {
     int w = lv_area_get_width(a);
-    for (int y = a->y1; y <= a->y2; y++) memcpy(&s_fb[y * W + a->x1], (uint16_t *)px + (y - a->y1) * w, (size_t)w * 2);
+    for (int y = a->y1; y <= a->y2; y++) wire_row(d, &s_fb[y * W + a->x1], (uint16_t *)px + (y - a->y1) * w, w);
     lv_display_flush_ready(d);
 }
 
