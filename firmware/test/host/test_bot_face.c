@@ -49,7 +49,7 @@ static pages_nav_t s_nav = {.order = {0, 1}, .n = 2};
 static double s_t = 100, s_turn;
 static bool s_no_refresh;
 
-static int s_new_px, s_lv_px, s_lv_areas;
+static int s_new_px, s_lv_px, s_lv_areas, s_asked_areas;
 static wx_shift_t s_drift;
 static int s_drifts;
 static char s_warned[200];
@@ -188,6 +188,13 @@ static void areas_cb(lv_event_t *e)
         s_lv_px += px;
         s_lv_areas += lv_area_get_width(a) < W;
     }
+}
+
+/* Before LVGL joins them: past LV_INV_BUF_SIZE it redraws the screen. */
+static void asked_cb(lv_event_t *e)
+{
+    (void)e;
+    s_asked_areas = (int)s_disp->inv_p;
 }
 
 static void round_cb(lv_event_t *e)
@@ -1499,7 +1506,7 @@ static void test_eyes_clear(void)
     drift_home();
 }
 
-/* The ten exits from Weather to Comet of build d3e7785d: Waiting arrives in the frame that opens the page, 45 ms before the first one that shows it, and once about 0.1 s earlier. */
+/* Prints, checks nothing: test_poses, test_pose_covered and test_scenes hold the limits. The ten exits from Weather to Comet of build d3e7785d: Waiting arrives in the frame that opens the page, 45 ms before the first one that shows it, and once about 0.1 s earlier. */
 static void exits(int visits)
 {
     const scene_t sc = {"exit", BOT_IDLE, BOT_WAITING, false, true};
@@ -1525,6 +1532,7 @@ static void exits(int visits)
         printf("exit %d: at most %6d px through LVGL (frame %d), %6d sent; gap mean %.2f, worst %.2f ms in frame %d\n", j + 1, most, slot[peak].n, sent, all / n, worst, slot[at].n);
     }
     s_opening = 0.085;
+    printf("exits: a diagnostic, nothing is checked here\n");
 }
 
 /* Comet takes and leaves its pose for text in a return: before the page opens, while the first rows are drawn, under the iris, beside its widest ring and at its end. */
@@ -1609,6 +1617,67 @@ static void test_pose_covered(void)
     }
     printf("poses: %d changes in the first rows, then at most %d px through LVGL in a frame\n", hits, most);
     CHECK(hits > 2 && most <= 38000, "%d pose changes in the first rows, LVGL then draws %d px", hits, most);
+}
+
+typedef enum { OVER_JOIN, OVER_NAME, OVER_MUSIC, OVERS } over_t;
+
+/* Something comes over the face, which then paints nothing itself, while a pose change still holds back what the old page covers. The headphones also take the text, so LVGL draws that pose change as one box. iris_fx keeps 20 areas for later and joins the rest into the last one. */
+static void test_pose_overlays(void)
+{
+    static const bot_mood_t MOOD[][2] = {{BOT_IDLE, BOT_WAITING}, {BOT_IDLE, BOT_WORKING}, {BOT_IDLE, BOT_ERROR}, {BOT_WAITING, BOT_IDLE}, {BOT_WORKING, BOT_IDLE}, {BOT_ERROR, BOT_IDLE}};
+    static const char *const OVER[] = {"the join label", "a swipe's name", "the headphones"};
+    static const double FPS[] = {60, 50, 40};
+    struct { int px, areas, asked, hits; double ms; } most[OVERS] = {0};
+    int seen = s_ahead;
+    scene_places();
+    for (int k = 0; k < 648 && failures < 20; k++) {
+        const bot_mood_t *mood = MOOD[k % 6];
+        const over_t over = (over_t)(k / 6 % OVERS);
+        const int after = 1 + k / 18 % 6, before = failures;
+        const double fps = FPS[k / 108 % 3], late = 0.05 * (k / 108);
+        scene_t sc = {"overlay", mood[0], mood[1], false, true};
+        scene_reset(&sc);
+        s_t += 0.0137 * k;
+        double t0 = s_t += 1 / 60.0;
+        page_go(&s_nav, -1, t0);
+        bool changed = false;
+        int at = -1;
+        for (int i = 0; i == 0 || page_fx_wipe_start(); i++) {
+            s_t = t0 + i / fps;
+            if (!changed && s_t >= t0 + late) bot_set_mood(&s_bot, mood[1], s_t), changed = true;
+            if (at >= 0 && i == at + after) {
+                if (over == OVER_JOIN) join_view_show(JOIN_NOT_PAIRED, "123456");
+                if (over == OVER_NAME) bot_face_swipe(BOT_STYLES, s_t);
+                if (over == OVER_MUSIC) CHECK(music_view_start(s_t), "headphones");
+            }
+            bool was = line_shown(0);
+            step(s_t);
+            if (i && at < 0 && line_shown(0) != was) at = i;
+            if (at >= 0 && i >= at + after && i < at + after + 3) {
+                double ms = AREA_MS * s_lv_areas + 0.245e-3 * s_new_px;
+                most[over].hits++;
+                if (s_new_px > most[over].px) most[over].px = s_new_px;
+                if (s_lv_areas > most[over].areas) most[over].areas = s_lv_areas;
+                if (s_asked_areas > most[over].asked) most[over].asked = s_asked_areas;
+                if (ms > most[over].ms) most[over].ms = ms;
+            }
+            ahead(OVER[over]);
+        }
+        step(s_t += 1 / fps);
+        int bad, n = panel_diff(&bad);
+        CHECK(!n, "%d px of the panel are not the page's under %s, first %d,%d", n, OVER[over], bad % W, bad / W);
+        CHECK(failures == before, "return %d, mood %d to %d, %s %d frames later", k, mood[0], mood[1], OVER[over], after);
+        join_view_show(JOIN_NONE, "");
+        music_view_stop();
+        bot_face_leave();
+    }
+    for (int i = 0; i < OVERS; i++) {
+        printf("overlays: %s after a pose change: at most %d px in %d areas, %d asked for, %.1f ms by the model, %d frames\n", OVER[i], most[i].px, most[i].areas, most[i].asked, most[i].ms, most[i].hits);
+        CHECK(most[i].hits > 300 && most[i].px <= (i == OVER_MUSIC ? 165000 : 80000) && most[i].asked <= 20 && most[i].ms <= 48, "%s after a pose change: %d px, %d areas asked for, %.1f ms, %d frames",
+              OVER[i], most[i].px, most[i].asked, most[i].ms, most[i].hits);
+    }
+    printf("overlays: %d frames equal a full redraw\n", s_ahead - seen);
+    drift_home();
 }
 
 static void test_scenes(void)
@@ -2202,6 +2271,7 @@ int main(int argc, char **argv)
     CHECK(two_core_init(), "the second core helps");
     iris_fx_init(s_disp);
     lv_display_add_event_cb(s_disp, areas_cb, LV_EVENT_RENDER_START, NULL);
+    lv_display_add_event_cb(s_disp, asked_cb, LV_EVENT_REFR_START, NULL);
     lv_obj_t *scr = lv_screen_active();
     lv_obj_set_style_bg_color(scr, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
@@ -2289,6 +2359,10 @@ int main(int argc, char **argv)
         to_style(BOT_STYLE_COMET);
         test_poses();
         test_pose_covered();
+        test_pose_overlays();
+    } else if (!strcmp(what, "overlays")) {
+        to_style(BOT_STYLE_COMET);
+        test_pose_overlays();
     } else if (!strcmp(what, "landings")) {
         landings(arg ? atoi(arg) : 70, 0.31);
     } else if (!strcmp(what, "beats")) {

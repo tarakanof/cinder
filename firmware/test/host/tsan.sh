@@ -9,7 +9,9 @@ trap 'rm -rf "$T"' EXIT
 C="$F/components/bot"
 mkdir "$T/lv"
 HOST_CC="$CC" sh $C/gen_glint.sh $T
-export CC T LVDEF="-DLV_CONF_SKIP -DLV_FONT_MONTSERRAT_18=1 -DLV_FONT_MONTSERRAT_24=1 -DLV_FONT_MONTSERRAT_30=1 -DLV_FONT_MONTSERRAT_48=1 -DLV_USE_STDLIB_MALLOC=LV_STDLIB_CLIB"
+INV="$(sed -n 's/^idf_build_set_property(COMPILE_DEFINITIONS "\(LV_INV_BUF_SIZE=[0-9]*\)" APPEND)$/\1/p' "$F"/CMakeLists.txt)"
+[ -n "$INV" ] || { echo "tsan.sh: no LV_INV_BUF_SIZE in firmware/CMakeLists.txt" >&2; exit 2; }
+export CC T LVDEF="-D$INV -DLV_CONF_SKIP -DLV_FONT_MONTSERRAT_18=1 -DLV_FONT_MONTSERRAT_24=1 -DLV_FONT_MONTSERRAT_30=1 -DLV_FONT_MONTSERRAT_48=1 -DLV_USE_STDLIB_MALLOC=LV_STDLIB_CLIB"
 find "$LV/src" -name '*.c' -print0 | xargs -0 -P 8 -n 1 sh -c '"$CC" -std=c11 -O1 -g -w -fsanitize=thread $LVDEF -I"$LV" -c "$1" -o "$T/lv/$(printf "%s" "$1" | tr / _).o"' sh
 G=$F/components/cinder_cfg; PCV=$F/components/page_canvas; U=$F/components/usage; W=$F/components/weather; H=$F/components/ember_host
 INC="-I$T -I$D/view_stubs -I$LV -I$LV/src -I$F/main -I$D/idf_stubs"; for c in bot ember_host usage link_state span_stats cinder_cfg pages provision page_canvas rotation weather bot_style bot_sol bot_comet; do INC="$INC -I$F/components/$c/include"; done

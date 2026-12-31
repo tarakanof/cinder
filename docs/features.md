@@ -3145,33 +3145,59 @@ The scene showed no status and Waiting came with the end of the scene, so the bo
 - **Only what changes is listed** when the caller paints it itself (`fine`): both poses' eyes, the smile, the stars that text hides. The list holds 40 areas instead of 24, in 16-bit coordinates, so it is smaller than before (324 B, 388).
 - **Painted under a label that is not there yet.** LVGL draws only the two lines. When text leaves, their place is painted too and LVGL draws nothing.
 - **Hidden work waits in the frame of a pose change.** It already did for a new text, but a status seen before did not count as new.
-- **Nothing is painted into rows not drawn yet.** The next band draws them whole.
+- **Nothing is painted into rows not drawn yet.** The next band draws them whole. Areas are cut to the drawn rows before they are held. Those rows only grow in a reveal, and a new reveal empties the list in its first frame, so held areas are not cut again.
 - **Shut eyes have a box of their own height**, 22 rows instead of 46. That holds for every blink, outside a reveal too.
 
 Curve, lids, blink, gaze, orbit, tail, stars, text and every rate are as before: 84 settled poses a face are pixel for pixel those of 93ee5e5 (`look/run.sh`). No change is put off or spread over frames, apart from painting that is still covered. Classic, Sol, Weather and its capture are untouched.
 
-**The ten exits on the host**, `EXITS=10 firmware/test/host/paced.sh [other firmware directory]`, with the archive's 45 ms opening. The pixels are counted, the times modelled. On 93ee5e5 one exit can print 58 ms: the harness then prices the box twice, as drawn and as painted.
+**The ten exits on the host**, `EXITS=10 firmware/test/host/paced.sh [other firmware directory]`, with the archive's 45 ms opening. This only prints: a worse exit fails nothing there. The limits are in `test_poses`, `test_pose_covered` and `test_scenes`, which `run.sh` runs. The pixels are counted, the times modelled. On 93ee5e5 one exit can print 58 ms: the harness then prices the box twice, as drawn and as painted.
 
 | Exits | Most through LVGL, 93ee5e5 → now | Worst gap, 93ee5e5 → now |
 | --- | ---: | ---: |
 | 1, 2, 4 to 10 (knob: 118,296 to 122,112 px, 35.2 to 39.7 ms) | 116,064 to 118,296 → 31,136 px | about 38 → 21 ms, now beside the widest ring |
 | 3 (knob: 50,592 px) | 43,896 → 28,320 px | 21.4 → 21.4 ms |
 
-**Other changes of the pose**, 70 returns a scene, the mood 0 to 300 ms into the return, painting at 0.15 and 0.31 ms per 1,000 px as [above](#comet-on-the-ring). Modelled:
+**Other changes of the pose**, `SCENES=70 firmware/test/host/paced.sh [other firmware directory]`: 70 returns a scene, the mood 0 to 300 ms into the return, painting at 0.15 and 0.31 ms per 1,000 px as [above](#comet-on-the-ring). Modelled:
 
 | Comet | p95 ms, 93ee5e5 | Now | Worst ms, 93ee5e5 | Now | Over 40 ms, 93ee5e5 | Now |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Idle to Waiting | 25.4 / 28.2 | 22.0 / 25.7 | 56.8 / 55.5 | 34.3 / 36.7 | 42 / 41 | 0 / 0 |
-| Idle to Working | 30.6 / 31.2 | 25.6 / 30.5 | 56.3 / 56.2 | 33.7 / 38.1 | 40 / 42 | 0 / 0 |
-| Idle to Error | 25.0 / 28.2 | 22.5 / 24.5 | 56.7 / 56.2 | 30.6 / 35.5 | 40 / 39 | 0 / 0 |
-| Waiting to Idle | 29.5 / 28.2 | 22.5 / 25.9 | 57.0 / 55.9 | 27.7 / 33.2 | 41 / 41 | 0 / 0 |
-| Working to Idle | 30.4 / 30.8 | 23.8 / 29.2 | 61.1 / 64.2 | 31.7 / 38.1 | 41 / 40 | 0 / 0 |
+| Idle to Waiting | 26.4 / 29.1 | 22.6 / 26.3 | 74.0 / 92.7 | 34.2 / 37.5 | 41 / 42 | 0 / 0 |
+| Idle to Working | 48.7 / 54.9 | 25.5 / 30.5 | 65.8 / 83.9 | 33.7 / 37.9 | 68 / 66 | 0 / 0 |
+| Idle to Error | 26.4 / 29.1 | 21.4 / 24.4 | 74.9 / 92.2 | 31.9 / 35.2 | 43 / 44 | 0 / 0 |
+| Waiting to Idle | 30.5 / 29.3 | 22.5 / 25.9 | 74.8 / 93.8 | 27.4 / 30.7 | 42 / 43 | 0 / 0 |
+| Working to Idle | 48.7 / 66.9 | 23.8 / 28.3 | 79.3 / 101.4 | 31.5 / 39.1 | 70 / 68 | 0 / 0 |
 
-The archive showed the mild case. A mood that comes 0.2 s later meets the widest ring. For these tables the harness was changed to count only painted pixels: as committed it also counts what Comet hands to LVGL as painted, which makes 93ee5e5 look worse than it is.
+**These figures make 93ee5e5 look worse than it is.** The harness also counts what Comet hands to LVGL as painted, so it prices the old box twice. Counting only painted pixels, in a scratch copy, 93ee5e5 has 56 to 65 ms at worst and 38 to 42 returns over 40 ms. "Now" moves by at most 2.5 ms at worst and stays at 0.
 
-Constant Working and changes from one status to another stay within 0.8 ms at p95 and at worst.
+The archive showed the mild case. A mood that comes 0.2 s later meets the widest ring. Constant Working and changes from one status to another stay within 1 ms at p95 and at worst.
 
-**Still slow, in the harsher `REPLAY=70` model**, which puts the mood up to 0.45 s into the return and charges 3 ms for each area LVGL redraws. Returns over 40 ms, 93ee5e5 → now: Idle to Waiting 40 → 15, to Working 40 → 16, to Error 41 → 11, Waiting to Idle 42 → 0, Working to Idle 42 → 4. Working to Waiting (34 → 31) and to Error (49 → 49) hardly move. Both were over 40 ms in this model before. What is left is a new text beside the widest ring.
+**Still slow, in the harsher `REPLAY=70` model**, which puts the mood up to 0.45 s into the return and charges 3 ms for each area LVGL redraws. Returns over 40 ms of 70, 93ee5e5 → now:
+
+| Comet | `REPLAY=70` as committed | Only painted pixels, scratch copy |
+| --- | ---: | ---: |
+| Idle to Waiting | 39 → 11 | 40 → 15 |
+| Idle to Working | 47 → 18 | 40 → 16 |
+| Idle to Error | 40 → 8 | 41 → 11 |
+| Waiting to Idle | 42 → 0 | 42 → 0 |
+| Working to Idle | 46 → 1 | 42 → 4 |
+| Working to Waiting | 35 → 35 | 34 → 31 |
+| Working to Error | 46 → 48 | 49 → 49 |
+
+The last two were over 40 ms in this model before. What is left is a new text beside the widest ring.
+
+**Something over the face just after a pose change.** The join label, a swipe's name, a moment or the headphones turn painting off, and what the pose change still holds back goes to LVGL. At 2486c45 that was up to 31 areas. The iris keeps 20 for later and joins the rest into the last one, whatever their distance, so a swipe's name could cost one frame of 123,000 to 129,000 px. Now the held areas are joined first, where that adds at most 4,000 px. `test_pose_overlays`, 648 returns with the overlay 1 to 6 frames after the pose change, ranges of the worst frame over ten phases of the comet. The times are 3 ms an area and 0.245 ms per 1,000 px, for LVGL's part alone:
+
+| Worst frame | Areas asked for | Px, join label | Px, swipe's name | ms, join label | ms, swipe's name |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 93ee5e5 | 14 to 17 | 64,600 to 67,880 | 64,720 to 67,572 | 32.4 to 35.6 | 28.0 to 37.4 |
+| 2486c45 | 25 to 31 | 67,296 to 83,172 | 123,124 to 129,208 | 43.9 to 48.4 | 48.5 to 64.2 |
+| 2486c45, a list of 40 | 25 to 31 | 64,600 to 67,880 | 64,720 to 67,572 | 43.9 to 48.4 | 43.5 to 55.6 |
+| Now | 8 to 13 | 65,312 to 70,428 | 66,964 to 73,872 | 35.3 to 42.8 | 36.1 to 41.0 |
+
+- **A longer list is not enough.** It ends the big box, but LVGL still draws up to 15 areas in one frame, at 3 ms each. It would also need `LV_INV_BUF_SIZE` above 42, because the iris writes its areas and two bands straight into LVGL's buffer.
+- **LVGL's buffer was never the limit.** The firmware has 64 areas (`firmware/CMakeLists.txt`), and at most 31 are asked for. The host tests used LVGL's default of 32. They now read the firmware's value, and the results are the same with both.
+- **4,000 px** did best of 0 to 24,000. Less leaves more areas, more makes boxes that reach the open circle too soon.
+- The headphones also take the text away, so LVGL draws that pose change as one box: 152,000 to 163,000 px, 43 to 46 ms, on 93ee5e5 as well.
 
 **Tried and left out.** Painting before the circle has any radius: the new text then met a band, 35,488 px in a frame instead of 28,320.
 
@@ -3179,18 +3205,19 @@ Constant Working and changes from one status to another stay within 0.8 ms at p9
 
 - 60 Hz is not reached beside the widest ring, 20 to 24 ms on the knob, as on every face.
 - **Outside a reveal the pose still changes as one box**, one frame of about 21 ms behind shut lids by the model. LVGL charges about 3 ms an area, so smaller boxes would not be faster there.
-- An overlay, the name of a swipe, a moment or the headphones turn painting off, and then the box comes back, as before.
+- An overlay, the name of a swipe, a moment or the headphones turn painting off, and then a pose change in the same frame is one box, as before. One frame of up to 44 ms by the model stays possible when they come 1 to 6 frames after it, against 37 on 93ee5e5.
 - `first_draw` was 20.4 ms in exit 3. The pixels explain about 5 ms of the difference. The rest is unexplained.
 - Sol has the same gap in its tests: from Idle to a status and back the model gives it 32.5 to 37.0 ms at worst, with up to 47,960 px. Not changed here.
 
-**Memory.** Image +1,296 B (2,749,520), static internal RAM unchanged, static PSRAM -64 B. No heap, task or timer. `two_core` still needs an estimated 2,064 of 4,096 B.
+**Memory.** Image +1,248 B (2,749,472), static internal RAM unchanged, static PSRAM -64 B. No heap, task or timer. `two_core` still needs an estimated 2,064 of 4,096 B.
 
 **Checks**
 
 - `test_bot_face poses`: 270 returns through nine pose changes, the mood 0.12 s before to 0.39 s after the page, at five frame rates and four burn-in shifts, a third of them with refreshes that never come. 3,978 frames equal a full redraw. LVGL draws at most 47,000 px in a frame, 2,500 once text has left. 93ee5e5 draws 118,296 in both and fails. Ten more returns change the pose in the first rows: 88,536 px at 93ee5e5, limit 38,000.
+- `test_pose_overlays`, in the same run: at most 20 areas asked for, 80,000 px (165,000 with the headphones) and 48 ms by the model. 11,880 frames equal a full redraw. 2486c45 fails in every phase, with a list of 40 too.
 - `test_scenes` has the five scenes above on Comet. Its older limits are unchanged. The new scenes have two of their own: 30,000 px painted when text leaves, because its 18,000 to 21,000 px used to be LVGL's, and 51,000 instead of 47,000 px in all to Working, because both lines are new.
 - `test_comet.c`: 1,944 pose changes, at most 40 areas, 17,000 px without a comet and 38,000 with one leaving (34, 15,084 and 34,392 now). The old box fails.
-- Each part of the change makes a test fail when it is taken out: 13 variants.
+- Each part of the change makes a test fail when it is taken out. The one that did not, a second cut of the held areas, is gone: it changed nothing in 66,500 calls, 2,342 of them with something held.
 
 **Matched retest on the knob**, once approved. About 25 minutes a build.
 
