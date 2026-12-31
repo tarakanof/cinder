@@ -2898,6 +2898,7 @@ Worst: 59.90 first, 74.02 second. The log has no rows for later frames.
 - **LVGL's objects catch up when they are needed**: before LVGL draws any part of the page (dots that hide, something that opens over it, leaving) and before a snapshot. Catching up redraws nothing. During a reveal, and under anything that lies over the page, LVGL draws the page as before.
 - **The arrival moves in every frame**: value, marker, mercury, drop, sun and rows. Curves and durations are as before. The fades and the ambient motion keep their 15 steps a second.
 - **Mercury and forecast drop** are painted only where they can have ink. Same pixels.
+- **A sweep with nothing left to paint is refused** (`sweep_begin`). When LVGL took a step over after its areas were queued, the sweep painted them black. No normal path to it is known: page turns, jumps, scenes and updates drop the queue or refresh first. On the host, hiding or holding the page between a step and its refresh left 425 to 45,424 wrong pixels on the nine looks, now 0.
 - **A weather step refreshes at once** instead of at the refresh timer's next turn.
 - The three fade steps of a new sky are painted too. They redraw the whole page and took 55 to 86 ms each.
 
@@ -2915,7 +2916,7 @@ Nothing is left out, frozen, or put off to a later frame. `next_gap`, `after_gap
 | Of that drawn by LVGL | all | 0; 832 px once, when the dots go |
 | Frames without a step in the first 0.6 s of an arrival | every other | 0 |
 
-The first row was a comparison of the two builds, which the suite does not repeat. `test_temp_view.c`, `test_temp.c` and `test_cast.c` hold the others. `test_temp_view.c` also covers: something that opens over the page, in the middle of an arrival or between a step and its refresh; refreshes that never come; leaving during an arrival; a snapshot; a new sky's fade. It fails with 30 steps a second, with LVGL drawing, without the catch-up, with a catch-up that redraws, without cleaning the old place, with painting under something else, with dots missing, moved by a pixel or without the lit one, and with a blend one off. That painting is also refused during the reveal is a second guard no test tells apart: `iris_fx_sweep` refuses there too.
+The first row was a comparison of the two builds, which the suite does not repeat. `test_temp_view.c`, `test_temp.c` and `test_cast.c` hold the others. `test_temp_view.c` also covers: something that opens over the page, in the middle of an arrival or between a step and its refresh; refreshes that never come, also when the page is hidden or held for an update before the next one; leaving during an arrival; a snapshot; a new sky's fade. It fails with 30 steps a second, with LVGL drawing, without the catch-up, with a catch-up that redraws, without cleaning the old place, with painting under something else, with dots missing, moved by a pixel or without the lit one, and with a blend one off. That painting is also refused during the reveal is a second guard no test tells apart: `iris_fx_sweep` refuses there too.
 
 **Replayed**, `WEATHER=20 firmware/test/host/paced.sh`, 20 visits a look. In ms; 4d87610 → now:
 
@@ -2935,9 +2936,10 @@ The first row was a comparison of the two builds, which the suite does not repea
 
 - The old page's costs are fitted to the knob's log, so the "before" column agrees with it by construction for Temperature and the first gap of Rain now. Its second gap reads low there: 45 where the knob had 61.
 - The new page's costs are **not** measured. The painter's come from `cost/run.sh`: 9.8 ms on one core for a step with the clouds' fade, 1.6 for one between them, 23.5 for the whole page, half that on two. The same tool gives the old mercury 14.5 ms, where the log implies 11. Reading PSRAM is not modelled. The replay adds painting and sending up, although they overlap.
-- **60 Hz is expected between the fade steps, not in them.** A step of the clouds' fade is estimated at 16 to 19 ms of work.
+- **60 Hz is the target, not a result.** It is expected between the fade steps, not in them: a step of the clouds' fade is estimated at 16 to 19 ms of work. The replay gives 50.8 refreshes a second for cloudy Temperature and Rain now, rests included.
 - The Rain forecast outlier is a burn-in drift step in one of 20 visits: the whole page moves by 2 px. It has always been able to fall into an arrival.
 - When the dots go, a second after the page turn, LVGL's objects catch up and LVGL draws 832 px. Estimated at 12 ms.
+- **What leaving costs now is not measured.** While the page paints its own steps, LVGL's objects fall behind, in the arrival and in the ambient motion after it. On leaving, all of it is caught up in the refresh that keeps the old page for the iris, before the first response to the turn. See [exit timing](#exit-timing-of-the-weather-page).
 
 **Memory.** Image +3,056 B (2,747,744), static internal RAM +8 B, static PSRAM +15,832 B. No heap, task or timer. `two_core` still needs an estimated 2,064 of 4,096 B.
 
@@ -2972,6 +2974,44 @@ The first row was a comparison of the two builds, which the suite does not repea
 10. Film at 240 fps: five openings on Temperature with clouds and five on Rain now, from the page turn to two seconds later. Look for tearing at the clouds, a cut digit, a trail behind the marker, and page dots with a piece missing where the marker passes them on the right.
 11. Do step 24 there: restore the face, no scene, a live checkin. Note the lowest free PSRAM and the LVGL stack headroom from it.
 12. Send back the logs, the `reveal_stats.py` output, the snapshots, the video and the numbers from steps 1 and 11.
+
+##### Exit timing of the weather page
+
+**Status: not measured.** It compares this branch with 4d87610, whose LVGL objects were never behind. Flashing 4d87610 for it needs the same approval as any flash.
+
+| Row | What it says here |
+| --- | --- |
+| `iris_keep` | Keeping the old page. **The catch-up is in here** |
+| `switch` | From the turn's frame to the first refresh of the new page, `iris_keep` included: the delay of the first response |
+| `first_draw` | That first refresh alone. The new page's work, so it should not change |
+
+1. Do steps 1 and 2 of the retest above. If the face is neither Temperature with clouds nor Rain now, note which it is: the weather picks it, and those two are the ones asked for.
+2. Run `python3 firmware/tools/input.py --port "$port" page -n -1`, so the page before Weather shows. Note which page it is. Use the same one for both builds.
+3. In the same shell, paste:
+
+    ```sh
+    leave() {
+        python3 firmware/tools/input.py --port "$port" page -n 1; sleep "$1"
+        python3 firmware/tools/timing.py --port "$port" --reset >/dev/null
+        python3 firmware/tools/input.py --port "$port" page -n -1; sleep 3
+        python3 firmware/tools/timing.py --port "$port" --reset >> "$2"
+    }
+    exits() {
+        awk '/^since / {split("", n); split("", a)} NF == 4 {n[$1] = $2; a[$1] = $4}
+             /^table cleared/ && n["switch"] == 1 && n["wx_hide"] == 1 {b++; early += n["arrive_frame"] > 0
+                 for (i = split("iris_keep switch first_draw", k, " "); i; i--) {s[k[i]] += a[k[i]]; if (a[k[i]] > m[k[i]]) m[k[i]] = a[k[i]]}}
+             END {printf "%d exits, %d in the arrival\n", b, early; for (r in s) printf "%s: mean %.1f, max %.1f ms\n", r, s[r] / b / 1000, m[r] / 1000}' "$1"
+    }
+    ```
+
+4. Run `leave 0.8 exit-arrival` 30 times: Weather is left while it arrives. Take no snapshot between opening and leaving, it catches the objects up.
+5. Run `exits exit-arrival`. All 30 must be in the arrival. If not, delete the log and repeat step 4 with another delay. 4d87610 has no `arrive_frame` and always says 0 there: use the delay found here.
+6. Run `leave 6 exit-rest` 30 times, then `exits exit-rest`: Weather is left at rest, 0 in the arrival.
+7. Do steps 2 to 6 on the other build, on the same face, into `exit-arrival-4d87610` and `exit-rest-4d87610`.
+8. Compare the means and maxima of the three rows, arrival with arrival and rest with rest. `iris_keep` and `switch` should grow by the same amount, the catch-up. Proposed limit: `switch` grows by less than one 60 Hz frame (16.7 ms) on average.
+9. Send back the four logs, the four `exits` outputs, the face and the page from step 2.
+
+**An older reference, not a substitute for step 7.** The 90 returns from Weather to the bot with a constant mood at 809aa89 (`classic-fixed-in`, `sol-fixed-in` and `comet-fixed-in` in `2026-12-31-iris-0d82483b.zip`) had `iris_keep` at 40.0 to 40.6 ms on average and 51.5 at most, `switch` at 66 to 67 and 83.1, `first_draw` at 9.5 to 10.0 and 12.1. That build drew the page with LVGL too, but the face it showed is not in the logs.
 
 #### The knob run at 809aa89: weather changing while it opens
 
