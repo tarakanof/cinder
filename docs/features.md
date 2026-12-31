@@ -3047,7 +3047,7 @@ The other seven looks gain a factor of 3 to 5.5. Before the change, leaving earl
 - *The new host label letter by letter from the turn's frame*, as in later frames. It saves the 17 ms seen in exit 54 and in two of 140 baseline exits, but moves the work into the reveal: with a new mood and label the replay went from 0 to 2 of 60 returns over 40 ms, and from 5 to 8 at the slower painting rate.
 - *Showing the first pixels in the hidden refresh.* `switch` would drop by about 20 ms and nothing would look faster, because the curve would not start earlier.
 
-**Limits.** Other pages are still kept by LVGL. The outline still shares PSRAM with the first frames of the bot page. In the projection, the exits that still take over 60 ms to the first frame are those with a new label or an early mood change.
+**Limits.** Other pages are still kept by LVGL. The outline still shares PSRAM with the first frames of the bot page. At the projected capture costs of 12 ms normally and 25 ms during a fade, only exits with a new label or an early mood change exceed 60 ms before the first frame starts. At 25 and 45 ms, ordinary exits can also exceed that threshold by a few milliseconds.
 
 **New rows in `timing.py`:** `keep_paint`, the part of `iris_keep` painted without LVGL (no row: LVGL drew the page), and `reveal_lag`, how long after the turn the motion's clock starts, a wait for artwork included.
 
@@ -3114,7 +3114,7 @@ The other seven looks gain a factor of 3 to 5.5. Before the change, leaving earl
 | `sol-fixed-in` | 66.6 / 83.1 | 40.6 / 51.5 | 9.5 / 10.2 |
 | `comet-fixed-in` | 67.0 / 69.4 | 40.0 / 41.7 | 10.0 / 10.8 |
 
-The bot face can be read from the rows: `bot_setup` has a count of 1 only on Classic, `face_step` counts only on Sol and Comet. The Weather face cannot, and it changes what a capture costs.
+The bot face can be read from the rows: `bot_setup` has a count of 1 only on Classic, `face_step` counts only on Sol and Comet. The timing rows alone do not identify the Weather face. The run note records air quality, but no snapshot confirms it for each series. Capture costs vary by face, so these figures are only a historical reference.
 
 #### The knob run at 809aa89: weather changing while it opens
 
