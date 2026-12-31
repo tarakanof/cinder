@@ -3205,7 +3205,7 @@ The last two were over 40 ms in this model before. What is left is a new text be
 
 - 60 Hz is not reached beside the widest ring, 20 to 24 ms on the knob, as on every face.
 - **Outside a reveal the pose still changes as one box**, one frame of about 21 ms behind shut lids by the model. LVGL charges about 3 ms an area, so smaller boxes would not be faster there.
-- An overlay, the name of a swipe, a moment or the headphones turn painting off, and then a pose change in the same frame is one box, as before. One frame of up to 44 ms by the model stays possible when they come 1 to 6 frames after it, against 37 on 93ee5e5.
+- An overlay, the name of a swipe, a moment or the headphones turn painting off, and then a pose change in the same frame is one box, as before. The independent review sampled 40 phases of the orbit. When an overlay appeared 1 to 6 frames after the pose change, the join label peaked at 79,400 px and the swipe name at 77,404 px. The model put LVGL's worst frame at 42.9 ms for the label and 45.2 ms for the name, against 36.2 and 37.5 ms on 93ee5e5. Comparing the same phase across builds, the median increase was about 4 ms and the largest was 10.6 ms. Headphones peaked at 46.4 ms on both builds.
 - `first_draw` was 20.4 ms in exit 3. The pixels explain about 5 ms of the difference. The rest is unexplained.
 - Sol has the same gap in its tests: from Idle to a status and back the model gives it 32.5 to 37.0 ms at worst, with up to 47,960 px. Not changed here.
 
