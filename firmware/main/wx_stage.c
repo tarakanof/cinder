@@ -323,7 +323,7 @@ static bool sweep_begin(void)
         if (s.n->kind != BOX && s.p->on && !empty(&s.p->clip) && waits(&s.p->clip)) add_node(&s);
     }
     add_dots(&s);
-    return s.ok;
+    return s.ok && s_wait.n;
 }
 
 static void sweep_paint(uint16_t *out, const iris_rect_t *r) { wx_layers_paint(s_layer, s_layers, out, r->x1, r->y1, r->x2, r->y2); }

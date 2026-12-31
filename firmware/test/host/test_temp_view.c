@@ -358,6 +358,23 @@ static void test_missed_refresh(void)
         lv_refr_now(s_disp);
         CHECK(!behind(), "%s: steps whose refresh never came are painted with the next", looks()[i].name);
     }
+    for (int i = 0; i < LOOKS * 2; i++) {
+        const look_t *l = &looks()[i / 2];
+        bool hide = i % 2;
+        open_look(l);
+        settle(0.2);
+        s_clock += 1.0 / FPS;
+        atomic_store(&s_now_us, (long long)(s_clock * 1e6));
+        page_fx_frame(s_clock, false);
+        CHECK(temp_face_update(s_obs, false, 1.0 / FPS) && s_disp->inv_p, "%s: a step waits for its refresh", l->name);
+        if (hide) show(BOT);
+        else temp_face_hold(true);
+        lv_refr_now(s_disp);
+        int off = behind();
+        CHECK(!off, "%s, %s before the refresh of a step: LVGL's drawing stays (%d px differ)", l->name, hide ? "hidden" : "held", off);
+        if (hide) s_nav.pos = 0;
+        else temp_face_hold(false);
+    }
 }
 
 /* Leaving while the arrival plays: the iris opens over the page as it was painted last. */
