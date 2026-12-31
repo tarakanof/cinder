@@ -329,6 +329,7 @@ static void keep_cb(lv_display_t *disp, const lv_area_t *a, uint8_t *px)
 void iris_fx_init(lv_display_t *disp)
 {
     s_disp = disp;
+    s_flush = disp->flush_cb;
     s_old = heap_caps_malloc(IRIS_W * IRIS_H * 2, MALLOC_CAP_SPIRAM);
     s_new = s_old ? heap_caps_malloc(IRIS_W * IRIS_H * 2, MALLOC_CAP_SPIRAM) : NULL;
     iris_map(s_map);
@@ -372,7 +373,6 @@ static bool capture_page(void)
     lv_obj_update_layout(lv_layer_top());
     if (s_disp->inv_p) lv_refr_now(s_disp);
     if (paint_page()) return true;
-    s_flush = s_disp->flush_cb;
     s_keep = s_old;
     s_capturing = true;
     lv_display_set_flush_cb(s_disp, keep_cb);

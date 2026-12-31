@@ -504,6 +504,8 @@ body "$TFC" update | awk '/^    if \(!page_fx_wipe_start\(\)\) s_t \+= dt;$/ {t 
 body "$MAINC" styled_frame | grep -qxF '                        .iris_at = page_fx_iris_at(),' &&
     body "$MAINC" app_main | awk '/two_core_init\(\);$/ {t = NR} /iris_fx_init\(/ {i = NR} END {exit !(t && i == t + 1)}' ||
     WIRING="$WIRING the-faces-know-how-far-the-iris-is-open-and-the-second-core-starts-first"
+[ "$(grep -rl --include='*.c' 'lv_display_set_flush_cb(' "$D/../../main" "$D/../../components")" = "$D/../../main/iris_fx.c" ] ||
+    WIRING="$WIRING only-the-iris-changes-the-flush-callback-it-stores-at-its-start"
 for F in "$MAINC" "$TFC" "$D/../../main/room_page.c"; do
     [ "$(grep -c 'wx_shift_tick(' "$F")" -eq 1 ] && grep 'wx_shift_tick(' "$F" | grep -qE 'page_fx_drift_dt\((f->)?dt\)\)\)' || WIRING="$WIRING ${F##*/}-holds-its-drift-during-a-reveal"
 done
@@ -1150,6 +1152,7 @@ if [ "$TITLE_FONT" = 1 ]; then
     "${OUT}_moment_label"
     "${OUT}_eye_view" ${USAGE_VIEW_SHOTS:+"$USAGE_VIEW_SHOTS"}
     "${OUT}_iris_view" ${IRIS_VIEW_SHOTS:+"$IRIS_VIEW_SHOTS"}
+    "${OUT}_temp_view" home
     "${OUT}_temp_view"
     "${OUT}_bot_face" reference "$OUT_DIR/classic.565"
     FACE_JOBS=()

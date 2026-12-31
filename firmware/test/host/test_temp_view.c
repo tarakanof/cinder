@@ -400,7 +400,7 @@ static void test_leaving_an_arrival(void)
 
 static uint16_t *s_kept;
 static uint16_t s_painted[W * H];
-static int s_paints;
+static int s_keeps, s_paints;
 static int64_t s_lag_us;
 
 /* The iris asks for its kept page first of all. */
@@ -412,6 +412,7 @@ void *host_heap_alloced(void *p)
 
 static void count_spans(int span, int64_t us)
 {
+    if (span == SPAN_IRIS_KEEP) s_keeps++;
     if (span == SPAN_KEEP_PAINT) s_paints++;
     if (span == SPAN_REVEAL_LAG) s_lag_us = us;
 }
@@ -507,6 +508,30 @@ static void test_kept_page(void)
     s_span_hook = NULL;
 }
 
+/* Weather as the home page: pages_settings shows it at boot without a turn, so its painter keeps the first page the iris ever keeps. Runs in a process of its own, because any earlier capture would hide what that one lacks. */
+static void test_weather_home(void)
+{
+    s_obs = &looks()[0].obs;
+    pages_goto(&s_nav, 1);
+    while (temp_face_loading()) frame();
+    settle(3);
+    CHECK(s_nav.page == WEATHER && !s_keeps && !behind(), "weather is home and no page was kept before");
+    memcpy(s_inc, s_fb, sizeof s_fb);
+    go(-1);
+    CHECK(s_keeps == 1 && s_paints == 1, "the first page ever kept is painted without LVGL (%d kept, %d painted)", s_keeps, s_paints);
+    CHECK(!kept_diff(s_inc), "it is the page on the panel (%d px differ)", kept_diff(s_inc));
+    int sent = 0, frames = 0;
+    while (page_fx_wipe_start() && frames++ < 2 * FPS) {
+        int px, sends;
+        frame();
+        if (iris_fx_sent(&px, &sends)) sent += px;
+    }
+    CHECK(sent > W * H / 2 && frames < 2 * FPS, "the iris opens on the panel (%d px in %d frames)", sent, frames);
+    CHECK(s_disp->flush_cb == flush_cb, "LVGL draws to the panel again after it");
+    settle(1.5);
+    CHECK(s_nav.page == BOT && !behind(), "the first turn away from a weather home ends on the other page (%d px differ)", glass_diff());
+}
+
 /* The first response to a turn: the motion begins with the turn unless the first frame took longer than it may skip. */
 static void test_reveal_lag(void)
 {
@@ -543,8 +568,15 @@ static void test_reading_the_objects(void)
     CHECK(!s_disp->inv_p && !strcmp(lv_label_get_text(s_value), "12\xC2\xB0") && lv_obj_get_style_text_opa(s_sub, 0) == 255, "for a snapshot the objects catch up without a redraw");
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+    if (argc > 1 && !strcmp(argv[1], "home")) {
+        s_span_hook = count_spans;
+        view_init();
+        test_weather_home();
+        printf(failures ? "temp_view home: %d FAILURES\n" : "temp_view home: ok\n", failures);
+        return failures != 0;
+    }
     view_init();
     test_new_scene();
     test_ring();
