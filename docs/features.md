@@ -3070,7 +3070,7 @@ The other seven looks gain a factor of 3 to 5.5. Before the change, leaving earl
         sleep "$2"
         python3 firmware/tools/timing.py --port "$port" --reset >/dev/null
         api -X DELETE; sleep 4
-        python3 firmware/tools/timing.py --port "$port" --reset >> "$3"
+        python3 firmware/tools/timing.py --port "$port" --reset >> "$3" || echo "since reset: no answer" >> "$3"
     }
     live() {
         python3 firmware/tools/timing.py --port "$port" --reset >/dev/null
@@ -3349,29 +3349,38 @@ Drawing and sending at 215 to 237 px gets 0.5 to 1.6 ms shorter in the same mode
 
 A lower `wipe_io` or a higher `wipe_cpu` or `iris_mix` therefore says nothing about speed. All are elapsed times and include interruptions. `gap_NN`, `last_gap`, `switch`, `reveal`, `rim_wait`, `wipe_px`, `wipe_sends` and `iris_new_px` mean what they did.
 
-**Matched retest on the knob**, once approved. An exit takes 11 to 12 s (the archive's files, 30 exits each), so the 200 exits of a build take 37 to 40 minutes and both builds about 80. The extra exits of step 12 add at most 28. Flashing, moods, snapshots and film come on top.
+**Matched retest on the knob**, once approved. An exit takes 11 to 12 s (the archive's files, 30 exits each), so the 200 exits of a build take 37 to 40 minutes and both builds about 80. Replacements (step 6) add at most 4 a build, the extra exits of step 12 at most 28. Flashing, moods, snapshots and film come on top.
 
-*The matched set* is steps 3 to 10: the same number of exits a face and mood on both builds, in one session. Its size is fixed beforehand. Repeat an exit only when its block is incomplete, never because it was slow or fast. *Extra exits* (step 12) only collect late poses on the new build. They stay in files of their own and never enter a mean, a p95 or a count compared between the builds. The archive's fcdb66c logs are background, not the matched baseline.
+*The matched set* is steps 3 to 10: the same number of complete exits a face and mood on both builds, in one session. Its size is fixed beforehand. *Extra exits* (step 12) only collect late poses on the new build. They stay in files of their own and never enter a mean, a p95 or a count compared between the builds. The archive's fcdb66c logs are background, not the matched baseline.
+
+*Complete and incomplete exits.* `iris_time.py` decides, not the eye. An exit is complete when its reply has a start, an end and every row, one `switch`, one `reveal`, one `last_gap`, and numbered gaps that agree with `wipe_gap` in number and maximum. All 5,325 reveals in the archives that `reveal_stats.py` accepts pass this. Anything else is incomplete, a read without an answer included.
+
+- **Never delete or edit an incomplete block, and never start a file again.** It stays where it is and is reported with its reason and its longest known gap.
+- **A gap over 33.0 ms in it is a miss like any other.** Incomplete blocks are not a random sample: four of those in the archives' `faces-465aabb6` logs hold gaps of 71 to 76 ms.
+- **Without such a gap it still rules out "held"**, because the slow gap may be what is missing. A replacement restores the number of exits, not that evidence.
+- **A replacement is one more exit into the same file**, only for an incomplete one, at most 5 a file, and decided by `--poses`, which shows no time. Never repeat an exit because it was slow or fast.
+
+*A late pose counts when it is listed*: `rim_wait` over 230 ms in a complete exit with one mood change, whose frames could be rebuilt with one at that time. `--poses` and `--late` share this rule, so the count that ends the sampling is the count in the result. The others are shown as late but not listed.
 
 1. Follow [Flash](workflow.md#maintainer-rules-live-device) steps 1 to 4 with fcdb66c built in its own checkout. Set `port` to the knob's port. Note `fw_build` from the checkin and the face that is chosen.
-2. Do steps 2 and 5 of the [retest of the exits](#exit-timing-of-the-weather-page), which set the variables and define `leave`. Then define the count of late poses, which shows no timings:
+2. Do steps 2 and 5 of the [retest of the exits](#exit-timing-of-the-weather-page), which set the variables and define `leave`. Then define the count of exits and late poses, which shows no time:
 
     ```sh
-    poses() { cat "$@" | awk '$1 == "rim_wait" && $4 > 230000 {n++} END {print n + 0}'; }
+    poses() { python3 firmware/test/host/iris_time.py --poses "$@"; }
     ```
 
 3. Run `python3 firmware/tools/input.py --port "$port" page -n -1` until the bot page shows, then `python3 firmware/tools/input.py --port "$port" swipe_left` until it shows Comet.
 4. Keep one session waiting for input, so that Comet says "Waiting". Take `python3 firmware/tools/snapshot.py --port "$port" --out comet-waiting.png` to confirm it.
 5. Run `leave temp 6 ring-old-waiting` 70 times. Take no snapshot in between.
-6. Run `grep -c '^switch  *1 ' ring-old-waiting`. It must say 70. Repeat step 5 for what is missing.
+6. Run `poses ring-old-waiting`. Complete and incomplete exits together must be as many as you ran. Run `leave temp 6 ring-old-waiting` once more for each incomplete one and count again, until it says 70 complete exits or you have added 5. If it is still short then, go on and report how many are missing.
 7. Answer the waiting session and post a working demo session as in [Dev tools](workflow.md#dev-tools-firmwaretools). Take a snapshot: the comet must be on its orbit.
-8. Run `leave temp 6 ring-old-working` 70 times and count as in step 6.
-9. Swipe to Classic, then to Sol, and run `leave temp 6 ring-old-classic` and `leave temp 6 ring-old-sol` 30 times each, still working. Count as in step 6: 30 each.
+8. Run `leave temp 6 ring-old-working` 70 times. Count and replace as in step 6.
+9. Swipe to Classic, then to Sol, and run `leave temp 6 ring-old-classic` and `leave temp 6 ring-old-sol` 30 times each, still working. Count and replace as in step 6: 30 complete exits each.
 10. Flash this branch's build, note its `fw_build`, and repeat steps 3 to 9 into `ring-new-waiting`, `ring-new-working`, `ring-new-classic` and `ring-new-sol`.
-11. Run `poses ring-new-waiting ring-new-working`. At 5 or more go to step 13.
-12. Swipe back to Comet. Set up Waiting as in step 4, snapshot included, and run `leave temp 6 ring-more-waiting` 35 times. Set up Working as in step 7 and run `leave temp 6 ring-more-working` 35 times. Count complete blocks as in step 6. Run `poses ring-new-waiting ring-new-working ring-more-*`. **Stop at 5 or more. Below 5 do this step once more, then stop in any case**, at 140 extra exits. Decide by this count alone, before looking at any gap.
-13. Run `python3 firmware/tools/reveal_stats.py --frames ring-old-* ring-new-*` for the matched set and `python3 firmware/test/host/iris_time.py ring-old-*` for the model. `iris_time.py` without `--late` fits the old pipeline, so do not give it logs of the new build.
-14. Run `python3 firmware/test/host/iris_time.py --late ring-old-*`, the same for `ring-new-*`, and for `ring-more-*` if there are any. Each log starts with its exits, its late poses and its exits over 33.0 ms. The list gives block, `rim_wait`, frame, radius, `prep`, `draw` and `gap` of every late pose, of the slowest frame of every exit over 30 ms and of every heavy frame. `over` is the draw time above other exits' frames within 8 px of radius, `?` with fewer than five of them.
+11. Run `poses ring-new-waiting ring-new-working`. If the last line says 5 or more listed late poses, go to step 13.
+12. Swipe back to Comet. Set up Waiting as in step 4, snapshot included, and run `leave temp 6 ring-more-waiting` 35 times. Set up Working as in step 7 and run `leave temp 6 ring-more-working` 35 times. Replace nothing here: an incomplete exit is one of the 35. Run `poses ring-new-waiting ring-new-working ring-more-waiting ring-more-working`. **Stop at 5 or more listed late poses. Below 5 do this step once more, then stop in any case**, at 140 extra exits. Decide by this count alone, before running step 13 or 14.
+13. Run `python3 firmware/tools/reveal_stats.py --frames ring-old-* ring-new-*` for the matched set and `python3 firmware/test/host/iris_time.py ring-old-*` for the model. `iris_time.py` without `--late` or `--poses` fits the old pipeline, so do not give it logs of the new build. `reveal_stats.py` rejects only blocks without exactly one `switch` and one `reveal`, so name every other incomplete exit of step 14 beside its figures.
+14. Run `python3 firmware/test/host/iris_time.py --late` three times: on `ring-old-*`, on the Comet files of step 11 or 12, all in one call, and on `ring-new-classic ring-new-sol`. Each log starts with its complete and incomplete exits, its late poses and its exits over 33.0 ms, then the blocks whose frames could not be rebuilt. The list gives block, `rim_wait`, frame, radius, `prep`, `draw` and `gap` of every listed late pose, of the slowest frame of every exit over 30 ms and of every heavy frame, and every incomplete exit. `over` is the draw time above other exits' frames within 8 px of radius, `?` with fewer than five of them. The last line is the result over the files of that call.
 15. Film five exits to each face at 240 fps. Look for swapped colours, a torn or repeated strip in the ring, a gap between left and right, and a missing piece of the comet, an eye or the text.
 16. Turn away from Weather and back within half a second, ten times, and push during three returns: no old piece may stay.
 17. Go back to the face from step 1, stop the demo session, check that no scene plays and confirm a live checkin.
@@ -3379,12 +3388,18 @@ A lower `wipe_io` or a higher `wipe_cpu` or `iris_mix` therefore says nothing ab
 
 **Reading the result.** The 33.0 ms come from `--late`. `reveal_stats.py` counts from 33.3.
 
+The first row that fits is the result:
+
 | Result | When |
 | --- | --- |
-| **33 ms missed** | Any gap over 33.0 ms in `ring-new-*` or `ring-more-*`, late pose or not |
-| **33 ms held in this run** | None over it, and at least 5 late poses on the new build whose frame is listed |
-| **Inconclusive for the late pose** | None over it, but fewer than 5 after step 12. The ordinary exits still count |
+| **33 ms missed** | Any known gap over 33.0 ms in `ring-new-*` or `ring-more-*`: late pose or not, complete exit or not |
+| **Inconclusive, exits incomplete** | None over it, but an incomplete exit in any of these files, or a file of the matched set short of its number. Say how many complete exits stayed under it |
+| **Inconclusive for the late pose** | None over it and all complete, but fewer than 5 listed late poses in the Comet files after step 12. The ordinary exits still count |
+| **33 ms held in this run** | None over it, all complete, and at least 5 listed late poses in the Comet files |
 
+- The last line of `--late` applies the same order to the files it was given. It does not know how many exits a file should have. Late poses on Classic and Sol are not among the five, so for these two "inconclusive for the late pose" only means no miss and nothing incomplete.
+- **An exit whose frames could not be rebuilt** is complete and its gaps count for the 33 ms. It has no radius, no listed late pose and no search for heavy frames: name it. It is not replaced.
+- **Late but not listed** poses are named too. Their gaps count, they are not among the five.
 - **Give each late pose its own line**: radius, `prep`, `draw`, `gap` and `over`, old and new build side by side at a similar radius. A faster build shows a lower sum of `prep` and `draw` there. Say how many came with Waiting and how many with Working. With all in one mood the other stays open.
 - **Five is practical coverage, not proof.** None over 33 ms in five would still fit up to 45% of late poses being over it (95% one-sided). At fcdb66c's 2 in 60 the matched set reaches five in about half of all runs and with step 12 in about 96%. That rate rests on two cases, so an inconclusive end is a real possibility.
 - **Heavy frames that are not late poses** (step 14) belong in the report too. They show what the 230 ms miss.

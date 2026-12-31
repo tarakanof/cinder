@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Where the time of an iris frame goes on the knob, from saved `timing.py --reset` logs.
 
-    firmware/test/host/iris_time.py [--late] LOG [LOG ...]
+    firmware/test/host/iris_time.py [--late | --poses] LOG [LOG ...]
 
 Rebuilds the clock of each reveal, so every numbered frame gets its radius, cuts the ring with the real iris.c
 and fits a model of the two cores and the wire to draw_NN. It then prices the same frames for a pipeline in which
@@ -10,9 +10,17 @@ best: that page does nothing else during a reveal. The model leaves out what a p
 into its base. It ranks pipelines; it does not replace a knob run. The first pipeline is that of fcdb66c, so fit logs
 of that build or older ones only.
 
---late fits nothing and takes logs of any build. It counts the exits whose new pose came late (rim_wait over 230 ms) and
-lists, with block, radius, prep, draw and gap: the slowest frame of each exit with a gap over 30 ms, the frame that shows
-a late pose, and each frame that draws at least 6 ms longer than the median of other exits' frames within 8 px of radius.
+--late fits nothing and takes logs of any build. For each log it counts the exits, those with a gap over 33 ms and the late
+poses (rim_wait over 230 ms), and lists, with block, radius, prep, draw and gap: the slowest frame of each exit with a gap
+over 30 ms, the frame that shows a late pose, and each frame that draws at least 6 ms longer than the median of other exits'
+frames within 8 px of radius. The last line is the result over all logs given.
+
+--poses counts the complete exits and the listed late poses as --late does, and shows no time: use it to decide on more exits.
+
+An exit is complete when its reply has a start, an end and every row its log usually has, one switch, one reveal, one
+last_gap, and numbered gaps that agree with wipe_gap in number and maximum. Any other reply is incomplete. It is named with
+its longest known gap, which counts as a miss over 33 ms, and it keeps the result from being "held". A late pose is listed
+when its exit is complete, had one rim_wait and could be rebuilt with a frame at that time. Nothing else counts as one.
 """
 
 import argparse
@@ -23,16 +31,14 @@ import sys
 import tempfile
 from pathlib import Path
 from statistics import mean, median
+from typing import NamedTuple
 
 HERE = Path(__file__).resolve().parent
 FIRMWARE = HERE.parents[1]
-sys.path.insert(0, str(FIRMWARE / "tools"))
-from reveal_stats import blocks  # noqa: E402
-
 WIRE_NS, SWAP_NS, SWAP_MIXING_NS = 50, 13, 13
 BUFFER_PX = 472 * 60
-LATE_POSE_MS, LIMIT_MS, LISTED_MS, HEAVY_MS = 230, 33, 30, 6
-NEAR_PX, NEAR_MIN, SWAP_AFTER_MS = 8, 5, 23
+LATE_POSE_MS, LIMIT_MS, LISTED_MS, HEAVY_MS, POSES = 230, 33, 30, 6, 5
+NEAR_PX, NEAR_MIN, SWAP_AFTER_MS, SWAP_OFF_MS = 8, 5, 23, 4
 CUTS = r"""
 #include <math.h>
 #include <stdio.h>
@@ -73,7 +79,7 @@ def frames(row):
         return worst / 1000 if n == 1 else None
 
     seen = [i for i in range(1, 25) if ms(f"draw_{i:02d}") is not None]
-    if ms("last_gap") is None or not seen or any(ms(f"gap_{i:02d}") is None or ms(f"prep_{i:02d}") is None for i in seen):
+    if any(ms(k) is None for k in ("switch", "reveal", "first_draw", "last_gap")) or not seen or any(ms(f"gap_{i:02d}") is None or ms(f"prep_{i:02d}") is None for i in seen):
         return []
     if ms(f"gap_{seen[-1] + 1:02d}") is not None:
         return []
@@ -87,6 +93,82 @@ def frames(row):
         out.append((i, radius(at), prep, draw, gap, at))
         done -= gap
     return out[::-1]
+
+
+class Exit(NamedTuple):
+    """One reply in a log. `fault` says why it is incomplete; `pose` is the frame that shows a listed late pose. Times in ms."""
+    number: int
+    fault: str
+    found: list
+    worst: float
+    waits: int
+    wait: float
+    pose: tuple | None
+
+    @property
+    def unlisted(self):
+        return self.wait > LATE_POSE_MS and not self.pose
+
+
+def replies(text):
+    """[rows, faults] of everything that looks like a reply of timing.py --reset, broken ones included."""
+    out, ended = [], True
+    for line in text.splitlines():
+        name, *values = line.split() or [""]
+        if "since reset:" in line:
+            out.append([{}, ["no end"]])
+            ended = False
+        elif "table cleared" in line:
+            if ended:
+                out.append([{}, ["no start"]])
+            else:
+                out[-1][1].remove("no end")
+            ended = True
+        elif len(values) == 3 and all(v.isdigit() for v in values):
+            if ended:
+                out.append([{}, ["no start", "no end"]])
+                ended = False
+            rows, faults = out[-1]
+            row = tuple(map(int, values))
+            if name in rows:
+                row = max(row, rows[name], key=lambda r: r[2])
+                if "a row twice" not in faults:
+                    faults.append("a row twice")
+            rows[name] = row
+    return out
+
+
+def row_faults(rows, usual):
+    if not rows:
+        return ["no rows"]
+    out = [f"{k} {rows.get(k, (0,))[0]} times" for k in ("switch", "reveal", "last_gap") if rows.get(k, (0,))[0] != 1]
+    gaps = {i: rows[f"gap_{i:02d}"] for i in range(1, 31) if rows.get(f"gap_{i:02d}", (0,))[0]}
+    count, _, worst = rows.get("wipe_gap", (0, 0, 0))
+    if not gaps or list(gaps) != list(range(1, count + 1)) or any(g[0] != 1 for g in gaps.values()) or max(g[2] for g in gaps.values()) != worst:
+        out.append("numbered gaps and wipe_gap disagree")
+    if usual - rows.keys():
+        out.append(f"rows missing: {len(usual - rows.keys())}")
+    if any(n == 1 and avg != most for n, avg, most in rows.values()):
+        out.append("a single sample with two values")
+    return out
+
+
+def exits(text):
+    read = replies(text)
+    names = [k for rows, _ in read for k in rows]
+    usual = {k for k in set(names) if 2 * names.count(k) >= sum(bool(rows) for rows, _ in read)}
+    out = []
+    for number, (rows, faults) in enumerate(read, 1):
+        fault = ", ".join(faults + row_faults(rows, usual))
+        found = [] if fault else frames(rows)
+        worst = max((v[2] / 1000 for k, v in rows.items() if v[0] and (k.startswith("gap_") or k in ("last_gap", "wipe_gap"))), default=0)
+        waits, _, wait = rows.get("rim_wait", (0, 0, 0))
+        wait, pose = wait / 1000, None
+        if found and waits == 1 and wait > LATE_POSE_MS:
+            near = min(found, key=lambda f: abs(f[5] - wait - SWAP_AFTER_MS))
+            pose = near if abs(near[5] - wait - SWAP_AFTER_MS) <= SWAP_OFF_MS else None
+        out.append(Exit(number, fault, found, worst, waits, wait, pose))
+    return out
 
 
 TMP = tempfile.TemporaryDirectory()
@@ -211,49 +293,69 @@ def replay(rings, pipeline, costs):
     return mean(gaps), gaps[len(gaps) * 95 // 100], max(longest), sum(g > 16.67 for g in gaps) / len(gaps), sum(g > LIMIT_MS for g in longest)
 
 
-def single(block):
-    return all(block.get(k, (0,))[0] == 1 for k in ("switch", "reveal"))
+def blocks_of(some):
+    return f"block{'s' if len(some) > 1 else ''} {', '.join(str(e.number) for e in some)}"
 
 
-def late(text):
-    exits = [(n, b, frames(b)) for n, b in enumerate(blocks(text), 1) if single(b)]
-    seen = [(n, f) for n, _, found in exits for f in found]
+def counts(seen):
+    whole = [e for e in seen if not e.fault]
+    return (f"{len(whole)} complete exits, {len(seen) - len(whole)} incomplete; {sum(bool(e.pose) for e in seen)} listed late poses, "
+            f"{sum(e.unlisted for e in seen)} late but not listed")
+
+
+def not_rebuilt(seen):
+    some = [e for e in seen if not e.fault and not e.found]
+    return [f"  frames not rebuilt, so no radius, late pose or heavy frame: {blocks_of(some)}"] if some else []
+
+
+def poses(seen):
+    return [counts(seen)] + [f"  block {e.number} incomplete: {e.fault}" for e in seen if e.fault] + not_rebuilt(seen)
+
+
+def late(seen):
+    drawn = [(e.number, f) for e in seen for f in e.found]
 
     def over(n, f):
-        near = [g[3] for m, g in seen if m != n and abs(g[1] - f[1]) <= NEAR_PX]
+        near = [g[3] for m, g in drawn if m != n and abs(g[1] - f[1]) <= NEAR_PX]
         return f[3] - median(near) if len(near) >= NEAR_MIN else None
 
-    poses, long, rows = 0, 0, []
-    for n, block, found in exits:
-        count, _, wait = block.get("rim_wait", (0, 0, 0))
-        wait /= 1000
-        pose = wait > LATE_POSE_MS
-        gaps = [v[2] / 1000 for k, v in block.items() if (k.startswith("gap_") or k == "last_gap") and v[0] == 1]
-        worst = max(gaps, default=0)
-        poses += pose
-        long += worst > LIMIT_MS
+    rows = []
+    for e in seen:
         why = {}
-        if found and count == 1 and pose:
-            swap = min(found, key=lambda f: abs(f[5] - wait - SWAP_AFTER_MS))
-            if abs(swap[5] - wait - SWAP_AFTER_MS) <= 4:
-                why.setdefault(swap, []).append("late pose")
-        for f in found:
-            if (over(n, f) or 0) >= HEAVY_MS:
+        if e.pose:
+            why.setdefault(e.pose, []).append("late pose")
+        for f in e.found:
+            if (over(e.number, f) or 0) >= HEAVY_MS:
                 why.setdefault(f, []).append("heavy")
-        slowest = max(found, key=lambda f: f[4], default=None)
-        if slowest and (pose or worst > LISTED_MS):
+        slowest = max(e.found, key=lambda f: f[4], default=None)
+        if slowest and (e.wait > LATE_POSE_MS or e.worst > LISTED_MS):
             why.setdefault(slowest, []).append("slowest")
         for f in sorted(why):
-            extra = over(n, f)
-            rows.append(f"  {n:5} {wait:8.1f} {f[0]:5} {f[1]:6} {f[2]:5.1f} {f[3]:5.1f} {f[4]:5.1f} {'?' if extra is None else f'{extra:+.1f}':>6}  {', '.join(why[f])}")
-        if pose and not any("late pose" in w for w in why.values()):
-            rows.append(f"  {n:5} {wait:8.1f}     ?  late pose, its frame is not known")
-        if worst > LISTED_MS and (not slowest or worst > slowest[4]):
-            rows.append(f"  {n:5} {wait:8.1f}     ?  a gap of {worst:.1f} ms outside the frames rebuilt here")
-    lines = [f"{len(exits)} exits, {poses} with rim_wait over {LATE_POSE_MS} ms, {long} with a gap over {LIMIT_MS}.0 ms"]
+            extra = over(e.number, f)
+            rows.append(f"  {e.number:5} {e.wait:8.1f} {f[0]:5} {f[1]:6} {f[2]:5.1f} {f[3]:5.1f} {f[4]:5.1f} {'?' if extra is None else f'{extra:+.1f}':>6}  {', '.join(why[f])}")
+        lead = f"  {e.number:5} {e.wait:8.1f}     ?  "
+        if e.fault:
+            rows.append(f"{lead}incomplete: {e.fault}; longest known gap {e.worst:.2f} ms")
+        elif e.worst > LISTED_MS and (not slowest or e.worst > slowest[4]):
+            rows.append(f"{lead}a gap of {e.worst:.2f} ms outside the frames rebuilt here")
+        if e.unlisted and not e.fault:
+            rows.append(f"{lead}late but not listed: " + (f"{e.waits} mood changes" if e.waits > 1 else
+                                                          "its frame is not known" if e.found else "frames not rebuilt"))
+    lines = [f"{counts(seen)}; {sum(e.worst > LIMIT_MS for e in seen)} with a gap over {LIMIT_MS}.0 ms"] + not_rebuilt(seen)
     if rows:
         lines += ["  block rim_wait frame radius  prep  draw   gap   over  why"] + rows
     return lines
+
+
+def verdict(seen):
+    slow, broken, listed = sum(e.worst > LIMIT_MS for e in seen), sum(bool(e.fault) for e in seen), sum(bool(e.pose) for e in seen)
+    if slow:
+        return f"{LIMIT_MS} ms missed: {slow} with a gap over {LIMIT_MS}.0 ms"
+    if broken or not seen:
+        return f"inconclusive: no gap over {LIMIT_MS}.0 ms is known, but {broken} of {len(seen)} exits are incomplete"
+    if listed < POSES:
+        return f"inconclusive for the late pose: no gap over {LIMIT_MS}.0 ms, but {listed} listed late poses of {POSES}"
+    return f"{LIMIT_MS} ms held in these {len(seen)} exits, {listed} listed late poses among them"
 
 
 def priced(ring, stripes, costs):
@@ -273,16 +375,15 @@ def corrected(ring, stripes, fits):
 
 
 def report(path):
-    rows, rings, numbers, worst, reveals = [], [], [], 0, 0
-    for number, block in enumerate(blocks(path.read_text()), 1):
-        if not single(block):
-            continue
+    rows, rings, numbers, skipped, worst, reveals = [], [], [], [], 0, 0
+    for e in exits(path.read_text()):
         last, ring = 0, []
-        for i, r, prep, draw, gap, at in frames(block):
+        for i, r, prep, draw, gap, at in e.found:
             if r > last:
                 ring.append((last, r, draw, prep, gap, i, at))
             last = r
         if not ring:
+            skipped.append(e)
             continue
         reveals += 1
         span = [min(b, 236) ** 2 - max(a - 42, 0) ** 2 for a, b, *_ in ring]
@@ -290,8 +391,10 @@ def report(path):
         ring = [f for f in ring if f[1] >= 60]
         rows += ring
         rings.append(ring)
-        numbers.append(number)
+        numbers.append(e.number)
     print(f"{path}: {reveals} reveals, the longest gap is in the widest ring's frame in {worst}")
+    if skipped:
+        print(f"  left out, incomplete or not rebuilt: {blocks_of(skipped)}")
     if len(rows) < 40:
         return print("  too few frames to fit")
     stripes = cut([f[:2] for f in rows])
@@ -334,10 +437,19 @@ def report(path):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("log", type=Path, nargs="+")
-    parser.add_argument("--late", action="store_true", help="only count and list late poses and slow or heavy frames")
+    only = parser.add_mutually_exclusive_group()
+    only.add_argument("--late", action="store_true", help="only count and list late poses and slow or heavy frames, with the result")
+    only.add_argument("--poses", action="store_true", help="only count complete exits and late poses, without any time")
     args = parser.parse_args()
+    every = []
     for log in args.log:
-        if args.late:
-            print(f"{log}: " + "\n".join(late(log.read_text())))
-        else:
+        if not args.late and not args.poses:
             report(log)
+            continue
+        seen = exits(log.read_text())
+        every += seen
+        print(f"{log}: " + "\n".join(late(seen) if args.late else poses(seen)))
+    if args.late:
+        print(f"Result: {verdict(every)}")
+    elif args.poses:
+        print(f"All: {counts(every)}")
