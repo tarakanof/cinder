@@ -67,8 +67,10 @@ to 30. iris_keep times keeping the old page, inside switch. keep_paint is the pa
 without LVGL; no such row: LVGL drew the page. switch runs from the start of the turn's frame to the first refresh that sends
 pixels. The refresh before that one only prepares the new page and has no row of its own. reveal_lag is how long after the
 turn the motion's clock starts: 0 up to a first frame of 60 ms, longer with a wait for artwork. iris_new covers LVGL drawing the new
-page in memory and iris_mix the first core's share of mixing one draw buffer of stripes, without handing them
-to the panel in between. Compare gap_NN and draw_NN between builds, not iris_mix. wipe_px, wipe_sends and iris_new_px are not times:
+page in memory and iris_mix the first core's share of mixing one draw buffer of stripes, with their byte swap and the painting
+of Classic or Comet, without handing them to the panel. Builds up to fcdb66c swapped the bytes in the flush callback, so there
+the swap counts in wipe_io and last_io, now in wipe_cpu, and Comet was painted in prep_NN, now in draw_NN. Across that change
+compare gap_NN, or prep_NN and draw_NN added up, not iris_mix, wipe_io or wipe_cpu. wipe_px, wipe_sends and iris_new_px are not times:
 pixels sent, transfers and pixels drawn per refresh. reveal_stats.py summarises a log of single
 reveals.
 

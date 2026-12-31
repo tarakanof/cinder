@@ -3259,7 +3259,10 @@ The last two were over 40 ms in this model before. What is left is a new text be
 | Most sent in a frame of the exit | 151,936 px | 148,576 px | 136,720 px |
 | `rim_wait` | 258 ms | 304 ms | 124 to 205 ms |
 
-- **The new pose and text came 0.1 to 0.2 s later than usual** and landed next to the widest ring. `rim_wait` runs from the new mood to the frame that shows it. Subtracted from the start of these two frames, 282 and 327 ms into the return, it leaves 24 and 23 ms, the same moment in both. With a usual `rim_wait` that work falls into frames 6 to 9, where the ring is small. That it is the pose change is inferred from these counters. The log does not name it, or say why the blink came late.
+- **The new pose and text came 0.1 to 0.2 s later than usual** and landed next to the widest ring. `rim_wait` runs from asking for the new mood's outline to the preparation of the frame that shows it. Over 230 ms that frame is at about 190 px or more.
+- **Nine such exits are in that archive, not two**: 7 of 60 at 93ee5e5 (Waiting blocks 2, 18, 24; Working 5, 12, 15, 19) and 2 of 60 at fcdb66c. The builds' rates may differ by chance. In all nine the frame that shows the new pose is the slowest of its exit. It draws 28 to 33 ms longer than the median of other exits' frames within 8 px of its radius at 93ee5e5, and 11 to 12 ms longer at fcdb66c. That comparison ties the cost to the pose change. The log still does not name it, or say why the blink came late.
+- That these frames start 23 to 24 ms after `rim_wait` is no evidence: nearly every exit has a frame there.
+- **230 ms is an imperfect marker.** Between 174 and 205 ms fcdb66c has both kinds: Waiting block 5 and Working block 3 draw 9 ms longer than others at their radius (137 and 121 px, gaps 27.8 and 30.0 ms), Waiting block 10 and Working blocks 17 and 28 have no such frame. `iris_time.py --late` therefore also lists every frame that draws 6 ms or more above others at a similar radius.
 - **The block's maxima belong together only in part.** The most px sent, the longest wait (`wipe_io`) and the longest `wipe_cpu` fit the slow frame's 27 ms. `iris_new_px` peaks in the first eight frames, at 28,320 px, and says nothing here.
 - **The usual cost is the ring.** Mean gap at 215 to 237 px: 22.5 ms Waiting and 28.5 Working, of which 16.6 and 16.9 are drawing and sending. The rest is preparation: 4.9 ms, and 10.6 with the orbit, most of it painting Comet while nothing is being sent.
 
@@ -3285,22 +3288,31 @@ Neither the wire nor the cores were busy all the time: one stripe was mixed ahea
 
 Sol gains from the first two only: LVGL draws it. Classic, Weather, the other pages and reversals use the same sending.
 
-**Projected**, `firmware/test/host/iris_time.py LOG`. It replays every reveal with its own preparation and its own surplus in each frame, so the two late exits stay in. Gaps from 60 px on, in ms:
+**Replayed, not measured**, `firmware/test/host/iris_time.py LOG`. It replays every reveal with its own preparation and its own surplus in each frame, so the two late exits stay in. Gaps from 60 px on, in ms:
 
-| Log | Mean / p95 / max, measured | The old pipeline, replayed | **Now, replayed** | Over 33 ms, measured → now |
+| Log | Mean / p95 / max, measured | The old pipeline, replayed | Now, replayed | Exits over 33 ms: measured / old replayed / now replayed |
 | --- | ---: | ---: | ---: | ---: |
-| Comet Waiting, ebb82cf6 | 17.9 / 22.6 / 35.3 | 17.7 / 21.9 / 34.4 | 17.2 / 20.5 / **33.0** | 1 → 1 of 30 |
-| Comet Working, ebb82cf6 | 21.8 / 29.8 / 34.5 | 22.0 / 28.9 / 32.7 | 21.6 / 27.7 / **31.8** | 1 → 0 of 30 |
-| Classic Working, 0d82483b | 17.9 / 22.6 / 26.1 | 17.7 / 22.1 / 25.2 | 17.2 / 20.6 / 24.4 | 0 |
-| Sol Working, 0d82483b | 18.0 / 21.3 / 24.3 | 18.0 / 21.0 / 23.5 | 17.4 / 19.9 / 22.7 | 0 |
-| Classic to Weather, 0d82483b | 16.3 / 17.9 / 20.3 | 16.3 / 17.9 / 20.3 | 16.2 / 17.8 / 20.6 | 0 |
+| Comet Waiting, ebb82cf6 | 17.9 / 22.6 / 35.3 | 17.7 / 21.9 / 34.4 | 17.2 / 20.5 / 33.0 | 1 / 1 / 1 of 30 |
+| Comet Working, ebb82cf6 | 21.8 / 29.8 / 34.5 | 22.0 / 28.9 / 32.7 | 21.6 / 27.7 / 31.8 | 1 / **0** / 0 of 30 |
+| Classic Working, 0d82483b | 17.9 / 22.6 / 26.1 | 17.7 / 22.1 / 25.2 | 17.2 / 20.6 / 24.4 | 0 / 0 / 0 of 30 |
+| Sol Working, 0d82483b | 18.0 / 21.3 / 24.3 | 18.0 / 21.0 / 23.5 | 17.4 / 19.9 / 22.7 | 0 / 0 / 0 of 30 |
+| Classic to Weather, 0d82483b | 16.3 / 17.9 / 20.3 | 16.3 / 17.9 / 20.3 | 16.2 / 17.8 / 20.6 | 0 / 0 / 0 of 30 |
+
+**Neither late exit is projected to pass.** The replay of the old pipeline already reads low on both, and shows no Working exit over 33 ms where one was measured. So the step from one such exit to none is the model's bias, not a gain. Only the difference between the two replays is the change. Taken from the measured gap:
+
+| Late exit | Measured | Old, replayed | Now, replayed | **Measured minus the modelled saving** | The same, that frame alone |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Waiting, block 23 | 35.33 | 34.45 | 33.03 | **33.9** (33.5 to 34.4) | 34.0 (33.6 to 34.4) |
+| Working, block 18 | 34.50 | 32.71 | 31.79 | **33.6** (33.3 to 33.7) | 33.3 (32.8 to 33.5) |
+
+The ranges cover sampled model costs that fit the log within 10% of the best error, not an error in the model's form. Their ends are good to 0.1 or 0.2 ms. The last column prices the slow frame as it was recorded, the one before it lets the frames before it finish earlier too.
 
 Drawing and sending at 215 to 237 px gets 0.5 to 1.6 ms shorter in the same model, 1.3 to 1.6 on returns.
 
 **How far to trust it.**
 
-- **33 ms is not shown, and on Waiting not even projected.** That exit lands on 33.0 ms, the Working one 1.2 ms below. The model's own error on returns is 1.0 to 1.2 ms RMS, and 60 exits held only two late ones. Only the retest can tell.
-- It leaves out two things that should help such a frame: Comet's painting beside the transfers, and that its extra pixels, some 30,000, no longer wait for the byte swap either. How much is not known, so neither is counted.
+- **33 ms is not shown and not projected.** The best estimates for both late exits are 0.3 to 1.0 ms above it. For Working part of the range lies below, so the model does not settle that one. The model's error on returns is 1.1 to 1.2 ms RMS a frame. Only the retest can tell.
+- It leaves out two things that should help such a frame: Comet's painting beside the transfers, and that its extra pixels, some 30,000, no longer wait for the byte swap either. They could close the gap to 33 ms. Nothing measures them, so neither is counted.
 - **60 Hz is not reached beside the widest ring.** With the orbit the mean there stays above 25 ms by the model. Classic, Sol and a waiting Comet come to about 20.
 - The cost of a pixel and of a transfer are fitted together and cannot be told apart well on returns. The figures above are from departures.
 - `paced.sh` prices pixels and transfers, which have not changed, so it prints the same as for fcdb66c and cannot see this change.
@@ -3323,28 +3335,62 @@ Drawing and sending at 215 to 237 px gets 0.5 to 1.6 ms shorter in the same mode
 - `cost/run.sh`: the budgets of the plain mix are unchanged. The swapped mix has its own, about the old mix plus the adapter's swap.
 - Thread sanitizer: clean apart from LVGL's flushing flag, as before. The test now takes a lock where the code has waited for that flag, because the sanitizer cannot read it. Without the wait it still reports the buffer.
 
-**Reading the counters.** `face_late` now also counts Comet: both cores' painting time, inside `draw_NN`. `face_draw` stays empty for Comet in a reveal except for what LVGL draws. So `prep_NN` falls and `draw_NN` may rise: compare `gap_NN`, or the sum of the two. `iris_mix` times core 0's share of a buffer's worth of stripes, no longer of one. `wipe_px`, `wipe_sends` and all gaps mean what they did.
+**Reading the counters.** Between fcdb66c or older and this build, compare `gap_NN` and `last_gap`. `prep_NN` and `draw_NN` only compare as their sum. Several other rows cover other work now, under the same name:
 
-**Matched retest on the knob**, once approved. About 25 minutes a build. fcdb66c's logs are in the archive; run it again only if the weather, Ember or the background load may differ.
+| Row | Up to fcdb66c | Now |
+| --- | --- | --- |
+| `wipe_io`, `last_io` | The flush callback, with the byte swap in it, and waiting for the panel | The callback without the swap, and waiting for the panel |
+| `wipe_cpu` (`wipe` minus `wipe_io`) | The rest of the refresh | The same, with the swap in it: core 0's share, overlapping core 1's |
+| `iris_mix`, one sample | Core 0's share of one stripe and its wait for core 1. For Classic with its painting | Core 0's share of one draw buffer of stripes, with the byte swap and the painting of Classic **and Comet**, and its wait for core 1. Without handing stripes to the panel |
+| `prep_NN`, `wipe_prep` on Comet | With Comet's painting | Without it |
+| `draw_NN`, `wipe` on Comet | Without it | With it |
+| `face_late` | Classic only | Also Comet: both cores' painting time added up, inside `draw_NN`, so it can exceed the time that passed |
+| `face_draw` on Comet in a reveal | Its painting and what LVGL draws | Only what LVGL draws |
+
+A lower `wipe_io` or a higher `wipe_cpu` or `iris_mix` therefore says nothing about speed. All are elapsed times and include interruptions. `gap_NN`, `last_gap`, `switch`, `reveal`, `rim_wait`, `wipe_px`, `wipe_sends` and `iris_new_px` mean what they did.
+
+**Matched retest on the knob**, once approved. An exit takes 11 to 12 s (the archive's files, 30 exits each), so the 200 exits of a build take 37 to 40 minutes and both builds about 80. The extra exits of step 12 add at most 28. Flashing, moods, snapshots and film come on top.
+
+*The matched set* is steps 3 to 10: the same number of exits a face and mood on both builds, in one session. Its size is fixed beforehand. Repeat an exit only when its block is incomplete, never because it was slow or fast. *Extra exits* (step 12) only collect late poses on the new build. They stay in files of their own and never enter a mean, a p95 or a count compared between the builds. The archive's fcdb66c logs are background, not the matched baseline.
 
 1. Follow [Flash](workflow.md#maintainer-rules-live-device) steps 1 to 4 with fcdb66c built in its own checkout. Set `port` to the knob's port. Note `fw_build` from the checkin and the face that is chosen.
-2. Do steps 2 and 5 of the [retest of the exits](#exit-timing-of-the-weather-page), which set the variables and define `leave`.
+2. Do steps 2 and 5 of the [retest of the exits](#exit-timing-of-the-weather-page), which set the variables and define `leave`. Then define the count of late poses, which shows no timings:
+
+    ```sh
+    poses() { cat "$@" | awk '$1 == "rim_wait" && $4 > 230000 {n++} END {print n + 0}'; }
+    ```
+
 3. Run `python3 firmware/tools/input.py --port "$port" page -n -1` until the bot page shows, then `python3 firmware/tools/input.py --port "$port" swipe_left` until it shows Comet.
 4. Keep one session waiting for input, so that Comet says "Waiting". Take `python3 firmware/tools/snapshot.py --port "$port" --out comet-waiting.png` to confirm it.
 5. Run `leave temp 6 ring-old-waiting` 70 times. Take no snapshot in between.
 6. Run `grep -c '^switch  *1 ' ring-old-waiting`. It must say 70. Repeat step 5 for what is missing.
-7. Answer the waiting session and post a working demo session as in [Dev tools](workflow.md#dev-tools-firmwaretools). Take a snapshot: the comet must be on its orbit. Run `leave temp 6 ring-old-working` 70 times and count as in step 6.
-8. Swipe to Classic, then to Sol, and run `leave temp 6 ring-old-classic` and `leave temp 6 ring-old-sol` 30 times each, still working.
-9. Flash this branch's build and repeat steps 3 to 8 into `ring-new-waiting`, `ring-new-working`, `ring-new-classic` and `ring-new-sol`.
-10. Run `python3 firmware/tools/reveal_stats.py --frames ring-old-* ring-new-*` and `python3 firmware/test/host/iris_time.py ring-old-*`. Expect of the new build against the old:
-    - `interval`: no gap over 33.0 ms, p95 and mean lower on every face. That is the result.
-    - `wipe_px` and `wipe_sends`: the same maxima within a few percent. If they are lower, the frames got shorter, not cheaper: compare frames of the same radius.
-    - `iris_new_px` at most 28,320 on Waiting, 47,000 on Working. `iris_keep`, `keep_paint`, `reveal_lag` and `switch` as before.
-11. For every exit over 30 ms note its block, `rim_wait`, `wipe_px` and the slow frame's `prep_NN` and `draw_NN`. **The late pose change is rare**, 2 of 60 before. Count the blocks with a `rim_wait` over 230 ms: with none in `ring-new-*`, the run says nothing about that case.
-12. Film five exits to each face at 240 fps. Look for swapped colours, a torn or repeated strip in the ring, a gap between left and right, and a missing piece of the comet, an eye or the text.
-13. Turn away from Weather and back within half a second, ten times, and push during three returns: no old piece may stay.
-14. Go back to the face from step 1, stop the demo session, check that no scene plays and confirm a live checkin.
-15. Send back the eight logs, both outputs, the notes from step 11, both `fw_build` numbers and the video.
+7. Answer the waiting session and post a working demo session as in [Dev tools](workflow.md#dev-tools-firmwaretools). Take a snapshot: the comet must be on its orbit.
+8. Run `leave temp 6 ring-old-working` 70 times and count as in step 6.
+9. Swipe to Classic, then to Sol, and run `leave temp 6 ring-old-classic` and `leave temp 6 ring-old-sol` 30 times each, still working. Count as in step 6: 30 each.
+10. Flash this branch's build, note its `fw_build`, and repeat steps 3 to 9 into `ring-new-waiting`, `ring-new-working`, `ring-new-classic` and `ring-new-sol`.
+11. Run `poses ring-new-waiting ring-new-working`. At 5 or more go to step 13.
+12. Swipe back to Comet. Set up Waiting as in step 4, snapshot included, and run `leave temp 6 ring-more-waiting` 35 times. Set up Working as in step 7 and run `leave temp 6 ring-more-working` 35 times. Count complete blocks as in step 6. Run `poses ring-new-waiting ring-new-working ring-more-*`. **Stop at 5 or more. Below 5 do this step once more, then stop in any case**, at 140 extra exits. Decide by this count alone, before looking at any gap.
+13. Run `python3 firmware/tools/reveal_stats.py --frames ring-old-* ring-new-*` for the matched set and `python3 firmware/test/host/iris_time.py ring-old-*` for the model. `iris_time.py` without `--late` fits the old pipeline, so do not give it logs of the new build.
+14. Run `python3 firmware/test/host/iris_time.py --late ring-old-*`, the same for `ring-new-*`, and for `ring-more-*` if there are any. Each log starts with its exits, its late poses and its exits over 33.0 ms. The list gives block, `rim_wait`, frame, radius, `prep`, `draw` and `gap` of every late pose, of the slowest frame of every exit over 30 ms and of every heavy frame. `over` is the draw time above other exits' frames within 8 px of radius, `?` with fewer than five of them.
+15. Film five exits to each face at 240 fps. Look for swapped colours, a torn or repeated strip in the ring, a gap between left and right, and a missing piece of the comet, an eye or the text.
+16. Turn away from Weather and back within half a second, ten times, and push during three returns: no old piece may stay.
+17. Go back to the face from step 1, stop the demo session, check that no scene plays and confirm a live checkin.
+18. Send back all logs, the outputs of steps 13 and 14, both `fw_build` numbers and the video.
+
+**Reading the result.** The 33.0 ms come from `--late`. `reveal_stats.py` counts from 33.3.
+
+| Result | When |
+| --- | --- |
+| **33 ms missed** | Any gap over 33.0 ms in `ring-new-*` or `ring-more-*`, late pose or not |
+| **33 ms held in this run** | None over it, and at least 5 late poses on the new build whose frame is listed |
+| **Inconclusive for the late pose** | None over it, but fewer than 5 after step 12. The ordinary exits still count |
+
+- **Give each late pose its own line**: radius, `prep`, `draw`, `gap` and `over`, old and new build side by side at a similar radius. A faster build shows a lower sum of `prep` and `draw` there. Say how many came with Waiting and how many with Working. With all in one mood the other stays open.
+- **Five is practical coverage, not proof.** None over 33 ms in five would still fit up to 45% of late poses being over it (95% one-sided). At fcdb66c's 2 in 60 the matched set reaches five in about half of all runs and with step 12 in about 96%. That rate rests on two cases, so an inconclusive end is a real possibility.
+- **Heavy frames that are not late poses** (step 14) belong in the report too. They show what the 230 ms miss.
+- **Small shifts of the mean and p95 are noise.** Two runs of build 0d82483b on the same face and mood differed by up to 0.2 ms in the mean and 1.3 in the p95. The model's gain on Working is 0.4 and 1.2. Report them, but no result rests on them.
+- `wipe_px` and `wipe_sends`: the same maxima within a few percent. If they are lower, the frames got shorter, not cheaper: compare frames of the same radius.
+- `iris_new_px` at most 28,320 on Waiting, 47,000 on Working. `iris_keep`, `keep_paint`, `reveal_lag` and `switch` as in the old build.
 
 #### The knob run at 809aa89: weather changing while it opens
 

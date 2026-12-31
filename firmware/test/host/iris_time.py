@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
 """Where the time of an iris frame goes on the knob, from saved `timing.py --reset` logs.
 
-    firmware/test/host/iris_time.py LOG [LOG ...]
+    firmware/test/host/iris_time.py [--late] LOG [LOG ...]
 
 Rebuilds the clock of each reveal, so every numbered frame gets its radius, cuts the ring with the real iris.c
 and fits a model of the two cores and the wire to draw_NN. It then prices the same frames for a pipeline in which
 stripes share the draw buffers and their bytes are swapped while they are mixed. Logs of departures to Weather fit
 best: that page does nothing else during a reveal. The model leaves out what a page draws, so on returns it puts that
-into its base. It ranks pipelines; it does not replace a knob run.
+into its base. It ranks pipelines; it does not replace a knob run. The first pipeline is that of fcdb66c, so fit logs
+of that build or older ones only.
+
+--late fits nothing and takes logs of any build. It counts the exits whose new pose came late (rim_wait over 230 ms) and
+lists, with block, radius, prep, draw and gap: the slowest frame of each exit with a gap over 30 ms, the frame that shows
+a late pose, and each frame that draws at least 6 ms longer than the median of other exits' frames within 8 px of radius.
 """
 
 import argparse
@@ -17,7 +22,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from statistics import mean
+from statistics import mean, median
 
 HERE = Path(__file__).resolve().parent
 FIRMWARE = HERE.parents[1]
@@ -26,6 +31,8 @@ from reveal_stats import blocks  # noqa: E402
 
 WIRE_NS, SWAP_NS, SWAP_MIXING_NS = 50, 13, 13
 BUFFER_PX = 472 * 60
+LATE_POSE_MS, LIMIT_MS, LISTED_MS, HEAVY_MS = 230, 33, 30, 6
+NEAR_PX, NEAR_MIN, SWAP_AFTER_MS = 8, 5, 23
 CUTS = r"""
 #include <math.h>
 #include <stdio.h>
@@ -149,21 +156,33 @@ def shared(stripes, copy, blend, setup, base, rows=4):
     return core[0] / 1000
 
 
-def fit(rows, stripes):
-    def error(p):
-        off = sorted((serial(s, *p) - r[2]) ** 2 for r, s in zip(rows, stripes))
-        return mean(off[: len(off) * 95 // 100]) ** 0.5
+def fit_error(rows, stripes, p):
+    off = sorted((serial(s, *p) - r[2]) ** 2 for r, s in zip(rows, stripes))
+    return mean(off[: len(off) * 95 // 100]) ** 0.5
 
+
+def fit(rows, stripes):
     rng, best, step = random.Random(1), [60, 200, 200, 600], [25, 40, 70, 300]
-    least = error(best)
+    least = fit_error(rows, stripes, best)
     for turn in range(1, 1201):
         trial = [max(0, v + rng.gauss(0, s)) for v, s in zip(best, step)]
-        off = error(trial)
+        off = fit_error(rows, stripes, trial)
         if off < least:
             best, least = trial, off
         if turn % 200 == 0:
             step = [s * 0.65 for s in step]
     return best, least
+
+
+def close_fits(rows, stripes, best, least):
+    """Costs that explain the log within 10% of the best error: they show how far the log pins the model down."""
+    rng, here, found = random.Random(2), best, [best]
+    for _ in range(600):
+        trial = [max(0, v + rng.gauss(0, s)) for v, s in zip(here, (12, 20, 45, 250))]
+        if fit_error(rows, stripes, trial) <= 1.1 * least:
+            here = trial
+            found.append(trial)
+    return found[:: max(1, len(found) // 60)]
 
 
 def nearest(ring, r):
@@ -189,13 +208,74 @@ def replay(rings, pipeline, costs):
         gaps += mine
         longest.append(max(mine))
     gaps.sort()
-    return mean(gaps), gaps[len(gaps) * 95 // 100], max(longest), sum(g > 16.67 for g in gaps) / len(gaps), sum(g > 33 for g in longest)
+    return mean(gaps), gaps[len(gaps) * 95 // 100], max(longest), sum(g > 16.67 for g in gaps) / len(gaps), sum(g > LIMIT_MS for g in longest)
+
+
+def single(block):
+    return all(block.get(k, (0,))[0] == 1 for k in ("switch", "reveal"))
+
+
+def late(text):
+    exits = [(n, b, frames(b)) for n, b in enumerate(blocks(text), 1) if single(b)]
+    seen = [(n, f) for n, _, found in exits for f in found]
+
+    def over(n, f):
+        near = [g[3] for m, g in seen if m != n and abs(g[1] - f[1]) <= NEAR_PX]
+        return f[3] - median(near) if len(near) >= NEAR_MIN else None
+
+    poses, long, rows = 0, 0, []
+    for n, block, found in exits:
+        count, _, wait = block.get("rim_wait", (0, 0, 0))
+        wait /= 1000
+        pose = wait > LATE_POSE_MS
+        gaps = [v[2] / 1000 for k, v in block.items() if (k.startswith("gap_") or k == "last_gap") and v[0] == 1]
+        worst = max(gaps, default=0)
+        poses += pose
+        long += worst > LIMIT_MS
+        why = {}
+        if found and count == 1 and pose:
+            swap = min(found, key=lambda f: abs(f[5] - wait - SWAP_AFTER_MS))
+            if abs(swap[5] - wait - SWAP_AFTER_MS) <= 4:
+                why.setdefault(swap, []).append("late pose")
+        for f in found:
+            if (over(n, f) or 0) >= HEAVY_MS:
+                why.setdefault(f, []).append("heavy")
+        slowest = max(found, key=lambda f: f[4], default=None)
+        if slowest and (pose or worst > LISTED_MS):
+            why.setdefault(slowest, []).append("slowest")
+        for f in sorted(why):
+            extra = over(n, f)
+            rows.append(f"  {n:5} {wait:8.1f} {f[0]:5} {f[1]:6} {f[2]:5.1f} {f[3]:5.1f} {f[4]:5.1f} {'?' if extra is None else f'{extra:+.1f}':>6}  {', '.join(why[f])}")
+        if pose and not any("late pose" in w for w in why.values()):
+            rows.append(f"  {n:5} {wait:8.1f}     ?  late pose, its frame is not known")
+        if worst > LISTED_MS and (not slowest or worst > slowest[4]):
+            rows.append(f"  {n:5} {wait:8.1f}     ?  a gap of {worst:.1f} ms outside the frames rebuilt here")
+    lines = [f"{len(exits)} exits, {poses} with rim_wait over {LATE_POSE_MS} ms, {long} with a gap over {LIMIT_MS}.0 ms"]
+    if rows:
+        lines += ["  block rim_wait frame radius  prep  draw   gap   over  why"] + rows
+    return lines
+
+
+def priced(ring, stripes, costs):
+    return [{"from": last, "to": now, "at": at, "prep": prep, "rest": draw - serial(s, *costs)}
+            for (last, now, draw, prep, _, _, at), s in zip(ring, stripes)]
+
+
+def corrected(ring, stripes, fits):
+    """The longest gap as measured minus what the model saves: over the whole reveal, and in that frame alone."""
+    slow = max(range(len(ring)), key=lambda i: ring[i][4])
+    gap, whole, alone = ring[slow][4], [], []
+    for costs in fits:
+        again = priced(ring, stripes, costs)
+        whole.append(gap - replay([again], serial, costs)[2] + replay([again], shared, costs)[2])
+        alone.append(gap - serial(stripes[slow], *costs) + shared(stripes[slow], *costs))
+    return ring[slow][5], gap, whole, alone
 
 
 def report(path):
-    rows, rings, worst, reveals = [], [], 0, 0
-    for block in blocks(path.read_text()):
-        if any(block.get(k, (0,))[0] != 1 for k in ("switch", "reveal")):
+    rows, rings, numbers, worst, reveals = [], [], [], 0, 0
+    for number, block in enumerate(blocks(path.read_text()), 1):
+        if not single(block):
             continue
         last, ring = 0, []
         for i, r, prep, draw, gap, at in frames(block):
@@ -210,6 +290,7 @@ def report(path):
         ring = [f for f in ring if f[1] >= 60]
         rows += ring
         rings.append(ring)
+        numbers.append(number)
     print(f"{path}: {reveals} reveals, the longest gap is in the widest ring's frame in {worst}")
     if len(rows) < 40:
         return print("  too few frames to fit")
@@ -225,25 +306,38 @@ def report(path):
         print(f"  {low:3}-{high - 1:3} {len(here):5} {mean(f[4] for f, _ in here):5.1f} {mean(f[3] for f, _ in here):5.1f} {mean(f[2] for f, _ in here):5.1f} |"
               f" {mean(serial(s, *p) for _, s in here):5.1f} {mean(shared(s, *p) for _, s in here):7.1f} |"
               f" {mean(sum(w * h for w, h, _ in s) for _, s in here):6.0f} {mean(len(s) for _, s in here):6.1f}")
-    costs, k = (copy, blend, setup, base), 0
-    for n, ring in enumerate(rings):
-        rings[n] = []
-        for last, now, draw, prep, gap, _, at in ring:
-            rings[n].append({"from": last, "to": now, "at": at, "prep": prep, "rest": draw - serial(stripes[k], *costs)})
-            k += 1
+    costs, k, raw = (copy, blend, setup, base), 0, []
+    for ring in rings:
+        raw.append((ring, stripes[k : k + len(ring)]))
+        k += len(ring)
+    rings = [priced(ring, cuts, costs) for ring, cuts in raw]
     gaps = sorted(f[4] for f in rows)
     print("  gaps from 60 px on    mean   p95   max  over 60 Hz  reveals over 33 ms")
-    late, k = [], 0
-    for ring in rings:
-        late.append(max(f[4] for f in rows[k : k + len(ring)]))
-        k += len(ring)
-    found = mean(gaps), gaps[len(gaps) * 95 // 100], gaps[-1], sum(g > 16.67 for g in gaps) / len(gaps), sum(g > 33 for g in late)
+    slow = [max(f[4] for f in ring) for ring, _ in raw]
+    found = mean(gaps), gaps[len(gaps) * 95 // 100], gaps[-1], sum(g > 16.67 for g in gaps) / len(gaps), sum(g > LIMIT_MS for g in slow)
     for name, r in (("measured", found), ("replayed as it was", replay(rings, serial, costs)), ("replayed, shared", replay(rings, shared, costs))):
         print(f"  {name:20} {r[0]:5.1f} {r[1]:5.1f} {r[2]:5.1f} {r[3]:11.0%} {r[4]:6}")
+
+    if found[4]:
+        fits = close_fits(rows, stripes, list(costs), rms)
+        print("  exits over 33 ms: measured minus the modelled saving (range over costs that fit within 10% of the best error)")
+        print("  block frame  measured | replayed: was   now | minus the exit's saving | minus that frame's saving")
+        for number, gap, (ring, cuts), again in zip(numbers, slow, raw, rings):
+            if gap <= LIMIT_MS:
+                continue
+            frame, _, whole, alone = corrected(ring, cuts, fits)
+            was, now = replay([again], serial, costs)[2], replay([again], shared, costs)[2]
+            print(f"  {number:5} {frame:5} {gap:9.2f} | {was:13.2f} {now:5.2f} | {whole[0]:8.1f} ({min(whole):.1f} to {max(whole):.1f}) |"
+                  f" {alone[0]:8.1f} ({min(alone):.1f} to {max(alone):.1f})")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("log", type=Path, nargs="+")
-    for log in parser.parse_args().log:
-        report(log)
+    parser.add_argument("--late", action="store_true", help="only count and list late poses and slow or heavy frames")
+    args = parser.parse_args()
+    for log in args.log:
+        if args.late:
+            print(f"{log}: " + "\n".join(late(log.read_text())))
+        else:
+            report(log)
