@@ -2916,7 +2916,15 @@ The settle, the fade, the lids, the curve and every rate are as before. The mood
 | Error | model, 2b8316d | 22.0 / 45.6 / 48.8 | 66 | 21.7 / 26.1 | 23.7 / 37.0 |
 | Error | **model, now** | 22.7 / 29.0 / 39.0 | 0 | 15.6 / 20.7 | 16.6 / 23.4 |
 
-The older `REPLAY=70`, with the mood changing 0 to 450 ms in: Waiting to Working 36.0 → 31.7 ms p95, 45.5 → 37.5 max. To Waiting 43.3 → 36.2 max. **To Error 50.6 → 42.3 max, 3 of 70 returns still over 40** (24 before): a triangle that swaps beside the widest ring. Constant Working 24.9 → 22.3 p95. Sol and Comet: every figure identical.
+The older `REPLAY=70`, with the mood changing 0 to 450 ms in. **Its Classic figures vary from run to run** when the mood changes, because it waits a few real milliseconds for the outline worker. The ranges are ten runs. "2b8316d" is one run, so small differences to it mean nothing.
+
+| Classic, return to | 2b8316d, p95 / max ms | Now, p95 | Now, max | Returns over 40, 2b8316d | Now |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Working from Waiting | 36.0 / 45.5 | 31.0 to 31.9 | 37.5 to 39.1 | not recorded | 0 |
+| Waiting | max 43.3 | 31.5 to 32.0 | 35.7 to 38.6 | not recorded | 0 |
+| **Error** | max 50.6 | 30.0 to 30.8 | **42.1 to 43.6** | 24 | **2 to 4 of 70** |
+
+The review's five runs to Error gave 41.0 to 43.6 ms and 1 to 5 returns. The late frames are a triangle that swaps beside the widest ring. Constant Working (24.9 → 22.3 p95), Sol, Comet and `LANDINGS=70` gave the same figures in every run. Sol and Comet are also identical to 2b8316d.
 
 **How far to trust it.**
 
@@ -2927,9 +2935,11 @@ The older `REPLAY=70`, with the mood changing 0 to 450 ms in: Waiting to Working
 
 **Not changed:** a hop outside a reveal goes through LVGL as one box, also when a waiting bot happens to hop as the page lands. The other eight squash steps are drawn after the reveal and slow core 0 beside them.
 
-**Checks.** `test_landings` in `test_bot_face.c`: 48 returns, 829 frames in and 672 after a reveal, at four frame rates and four drift positions, with refreshes that never come, equal a full redraw. At most one area goes through LVGL beside a moving badge, and all painting happens during the sending. 2b8316d fails it on 3 areas a frame. `test_bot.c` stops outlines half way, in one case and in the race model (713 stops, no wrong or torn image). Taking out the early rows for LVGL, the painting before the mix, the sweep of the badge, the refusal under a name or the catch-up after a missed refresh makes a test fail. Finishing pending rows before a reversal keeps the old page is a precaution no test reaches. The outline in strips gives the same pixels as in one piece. Host suite with clang and gcc-16, thread sanitizer, cost budgets, 19 motion tests, IDF build and secret scan pass.
+**Checks.** `test_landings` in `test_bot_face.c`: 48 returns, 829 frames in and 672 after a reveal, at four frame rates and four drift positions, with refreshes that never come before the last frame, equal a full redraw. At most one area goes through LVGL beside a moving badge, and all painting happens during the sending. 2b8316d fails it on 3 areas a frame. `test_bot.c` stops outlines half way, in one case and in the race model (713 stops, no wrong or torn image). Taking out the early rows for LVGL, the painting before the mix, the sweep of the badge, the refusal under a name or the catch-up after a missed refresh makes a test fail. Finishing pending rows before a reversal keeps the old page is a precaution no test reaches. The outline in strips gives the same pixels as in one piece. Host suite with clang and gcc-16, thread sanitizer, cost budgets, 19 motion tests, IDF build and secret scan pass.
 
-**Memory.** Image +1,360 B (2,744,048), static internal RAM +48 B, static PSRAM +1,472 B. No heap, task or timer. `two_core` still needs an estimated 2,064 of 4,096 B.
+**When the last frame's refresh never comes** (found by the review of 6c7e2a2). Rows still waiting were finished by the next radius, and after the last one there is none. The next frame then replaced the remembered outline they needed, and pixels of the old ring stayed. No way to reach it on the knob is known, because that frame asks for its refresh at once. `page_fx_frame` now finishes waiting rows first in every frame, whether or not the iris moves (`iris_fx_catch_up`). With no refresh missed there are none, so nothing is painted earlier or twice. `test_last_refresh` leaves out one or two refreshes from the last frame of 96 returns on, while a push moves the outline. All outlines are drawn beforehand, so no worker decides the result. On 6c7e2a2 76 returns fail, by up to 4,648 px, now none.
+
+**Memory.** Image +1,360 B (2,744,048; 2,744,128 with the fix above), static internal RAM +48 B, static PSRAM +1,472 B. No heap, task or timer. `two_core` still needs an estimated 2,064 of 4,096 B.
 
 **New rows in `timing.py`:** `after_idle`, `after_prep`, `after_draw`, `face_late` (both cores' painting time inside `draw_NN`) and `rim_wait` (from asking for an outline to showing it). `sweep` now also counts the badge's frames. The gaps and their thresholds are unchanged.
 
