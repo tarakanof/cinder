@@ -50,7 +50,9 @@ def summary(log):
                              ("wipe_prep", 1000, "ms"), ("wipe", 1000, "ms"), ("iris_new", 1000, "ms"), ("iris_new_px", 1, "px"),
                              ("iris_mix", 1000, "ms"), ("wipe_px", 1, "px"),
                              ("wipe_sends", 1, ""), ("wipe_last", 1000, "ms"), ("next_gap", 1000, "ms"), ("after_gap", 1000, "ms"),
-                             ("after_prep", 1000, "ms"), ("after_draw", 1000, "ms"), ("rim_wait", 1000, "ms"), ("wx_late", 1000, "ms")):
+                             ("after_prep", 1000, "ms"), ("after_draw", 1000, "ms"), ("rim_wait", 1000, "ms"), ("wx_late", 1000, "ms"),
+                             ("arrive_frame", 1000, "ms"), ("arrive_gap", 1000, "ms"), ("arrive_busy", 1000, "ms"), ("arrive_prep", 1000, "ms"),
+                             ("arrive_draw", 1000, "ms"), ("arrive_px", 1, "px")):
         seen = [r[key] for r in reveals if r.get(key, (0,))[0]]
         if seen:
             avg = sum(n * a for n, a, _ in seen) / sum(n for n, _, _ in seen)

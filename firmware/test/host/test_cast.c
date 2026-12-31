@@ -590,6 +590,7 @@ static void test_motion(void)
             bool ok = true;
             for (int k = 0; k < 3 * frames; k++) {
                 int off = wx_cast_sheet_off(sh, false, k);
+                ok &= off == (int)lround(2.0 * sh->h * ((k + sh->delay_frames) % frames) / frames) % (2 * sh->h);
                 ok &= off >= 0 && off < 2 * sh->h && off == wx_cast_sheet_off(sh, false, k + frames);
                 ok &= wx_cast_sheet_off(sh, true, 2 * k) == wx_cast_sheet_off(sh, true, 2 * k + 2 * frames);
             }
@@ -796,8 +797,36 @@ static void test_paint(void)
     free(hero);
 }
 
+static float cover(float d) { return d >= 0.5f ? 0 : d <= -0.5f ? 1 : 0.5f - d; }
+
+/* The drop's ink by its definition, every pixel's distance to the whole shape: wx_paint_drop skips those it knows to be clear. */
+static void test_drop_exact(void)
+{
+    static uint16_t px[WX_DROP_BOX * WX_DROP_BOX];
+    static uint8_t a[WX_DROP_BOX * WX_DROP_BOX];
+    wx_img_t im = {.px = px, .a = a, .w = WX_DROP_BOX, .h = WX_DROP_BOX};
+    int bad = 0;
+    for (int q = 0; q < 4 * 360; q++) {
+        const float deg = (float)q / 4, t = deg * (float)M_PI / 180, ca = cosf(t), sa = sinf(t);
+        float hx, hy;
+        wx_paint_drop(&im, deg);
+        wx_cast_ring_xy(deg, &hx, &hy);
+        for (int i = 0; i < WX_DROP_BOX * WX_DROP_BOX; i++) {
+            const float dx = (float)(im.x0 + i % WX_DROP_BOX) + 0.5f - hx, dy = (float)(im.y0 + i / WX_DROP_BOX) + 0.5f - hy;
+            const float x = dx * ca + dy * sa, y = -dx * sa + dy * ca, f = (x + 15) / 15 * (WX_DROP_HW_N - 1);
+            float d = hypotf(x, y) - 7;
+            if (x < -15) d = fminf(d, hypotf(x + 15, y));
+            else if (x <= 0) d = fminf(d, fabsf(y) - (f >= WX_DROP_HW_N - 1 ? wx_drop_hw[WX_DROP_HW_N - 1] : wx_drop_hw[(int)f] + (wx_drop_hw[(int)f + 1] - wx_drop_hw[(int)f]) * (f - (float)(int)f)));
+            const float under = roundf(cover(d - 1) * 255) / 255, over = cover(d + 1);
+            bad += abs(a[i] - (int)lroundf((over + under * (1 - over)) * 255)) > 1;
+        }
+    }
+    CHECK(!bad, "the forecast drop has its definition's ink at every angle (%d px do not)", bad);
+}
+
 int main(void)
 {
+    test_drop_exact();
     test_round();
     test_canvases();
     test_states();

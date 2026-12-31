@@ -24,6 +24,8 @@ double page_fx_lid(double t);
 bool page_fx_finishing(double t);
 /* When the running iris began to open, 0 without one. */
 double page_fx_iris_at(void);
+/* No reveal draws this frame. */
+bool page_fx_resting(void);
 /* dt for a page's burn-in drift: 0 during a reveal, because a drift step redraws the whole page. */
 double page_fx_drift_dt(double dt);
 int page_fx_bot_period_ms(int normal);
@@ -31,6 +33,9 @@ int page_fx_resume_budget_ms(double t);
 uint32_t page_fx_clip_areas(lv_area_t *areas, uint8_t *joined, uint32_t count, uint32_t capacity);
 /* Whether nothing but the page dots lies over the page now. dots: where they show, x2 < x1 without any. */
 bool page_fx_clear(lv_area_t *dots);
+/* The page dots that show, 8 px circles from (x, y) down; 0: none. */
+int page_fx_dots(int *x, int *y, int *pitch);
+uint32_t page_fx_dot_rgb(int i);
 /* A bot face painted area a straight into the iris's new page: it is sent, and what lies over it is drawn again. */
 void page_fx_painted(const lv_area_t *a);
 bool page_fx_clip_rows(int32_t *y1, int32_t *y2);

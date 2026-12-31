@@ -450,7 +450,7 @@ static __attribute__((noinline)) int page_tick(double t, double dt)
     usage_view_set_offline(offline);
     wx_obs_t wx;
     bool have_wx = weather_client_get(&wx);
-    temp_face_update(have_wx ? &wx : NULL, offline, dt);
+    if (temp_face_update(have_wx ? &wx : NULL, offline, dt)) s_refresh = REFRESH_NOW;
     if (!page_fx_wipe_start()) ember_client_shown(shown_page(pg->id, usage_view_open()), temp_face_resolved());
 
     if (stage) {
@@ -594,7 +594,7 @@ static void frame_cb(lv_timer_t *timer)
         } else if (--s_resume_ticks) period = 5;
         if (bot) s_refresh = REFRESH_NOW;
     }
-    stats_frame_prepared(t, page_fx_wipe_start() || page_fx_finishing(t));
+    stats_frame_prepared(t, page_fx_wipe_start() || page_fx_finishing(t), page_fx_resting() && temp_face_arriving());
     schedule_refresh(lv_timer_get_user_data(timer), t, s_refresh);
     lv_timer_set_period(timer, period);
 }

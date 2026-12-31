@@ -1034,8 +1034,42 @@ static void strip(const char *dir)
     free(img);
 }
 
+static float cover(float d) { return d >= 0.5f ? 0 : d <= -0.5f ? 1 : 0.5f - d; }
+
+/* The mercury by its definition, every pixel's distance to every shape: what the faster wx_paint_mercury must give. */
+static void test_mercury_exact(void)
+{
+    static const uint32_t RGB[] = {0xF96747, 0x4CCAA3, 0x5A5A5A};
+    static uint16_t px[WX_THERMO_W * WX_THERMO_H], want[WX_THERMO_W * WX_THERMO_H];
+    static uint8_t a[WX_THERMO_W * WX_THERMO_H], want_a[WX_THERMO_W * WX_THERMO_H];
+    int bad = 0;
+    for (int q = 0; q <= 2 * (int)WX_MERC_BOTTOM; q++) {
+        const uint32_t rgb = RGB[q % 3];
+        const float top = (float)q / 2, cy = (top + WX_MERC_BOTTOM) / 2 + WX_THERMO_DY, hh = (WX_MERC_BOTTOM - top) / 2;
+        wx_img_t im = {.px = px, .a = a, .w = WX_THERMO_W, .h = WX_THERMO_H};
+        memset(px, 0x55, sizeof px);
+        memset(a, 0x55, sizeof a);
+        wx_paint_mercury(&im, top, rgb);
+        for (int i = 0; i < WX_THERMO_W * WX_THERMO_H; i++) {
+            const float fx = (float)(WX_THERMO_X + i % WX_THERMO_W) + 0.5f, fy = (float)(WX_THERMO_Y + i / WX_THERMO_W) + 0.5f;
+            const float qx = fabsf(fx - 233), qy = fabsf(fy - cy) - (hh - 4 > 0 ? hh - 4 : 0);
+            float in = cover(fminf((qy > 0 ? hypotf(qx, qy) : qx) - 4, hypotf(fx - 233, fy - (183 + WX_THERMO_DY)) - 10));
+            uint32_t c = rgb;
+            for (int t = 0; t < 3; t++) {
+                const float ty = 160 - 13 * (float)t, k = cover(hypotf(fx - (fx < 253 ? 253 : fx > 261 ? 261 : fx), fy - (ty + WX_THERMO_DY)) - 1.5f);
+                if (k > in) in = k, c = top <= ty ? rgb : 0x8A8A8A;
+            }
+            want[i] = in > 0.002f ? wx_rgb565(c) : 0;
+            want_a[i] = in > 0.002f ? (uint8_t)lroundf(in * 255) : 0;
+        }
+        bad += memcmp(px, want, sizeof px) != 0 || memcmp(a, want_a, sizeof a) != 0;
+    }
+    CHECK(!bad, "the mercury is its definition's at every height (%d heights differ)", bad);
+}
+
 int main(void)
 {
+    test_mercury_exact();
     test_scale();
     test_uv();
     test_face_from();

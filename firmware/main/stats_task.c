@@ -89,8 +89,31 @@ static int64_t s_wipe_frame_us, s_wipe_prepared_us;
 
 static int64_t s_last_ready, s_next_ready;
 
-void stats_frame_prepared(double frame_s, bool wiping)
+static EXT_RAM_BSS_ATTR int64_t s_arrive_frame_us, s_arrive_prepared_us, s_arrive_ready_us;
+
+static void arrive_prepared(int64_t frame_us)
 {
+    if (s_arrive_frame_us) timing_add(SPAN_ARRIVE_FRAME, frame_us - s_arrive_frame_us);
+    s_arrive_frame_us = frame_us;
+    s_arrive_prepared_us = esp_timer_get_time();
+}
+
+static void arrive_ready(int64_t now, int64_t drawing_us, int px)
+{
+    if (!s_arrive_prepared_us || !px) return;
+    if (s_arrive_ready_us) timing_add(SPAN_ARRIVE_GAP, now - s_arrive_ready_us);
+    timing_add(SPAN_ARRIVE_BUSY, now - s_arrive_frame_us);
+    timing_add(SPAN_ARRIVE_PREP, s_arrive_prepared_us - s_arrive_frame_us);
+    timing_add(SPAN_ARRIVE_DRAW, drawing_us);
+    timing_add(SPAN_ARRIVE_PX, px);
+    s_arrive_ready_us = now;
+    s_arrive_prepared_us = 0;
+}
+
+void stats_frame_prepared(double frame_s, bool wiping, bool arriving)
+{
+    if (arriving) arrive_prepared((int64_t)(frame_s * 1e6));
+    else s_arrive_frame_us = s_arrive_prepared_us = s_arrive_ready_us = 0;
     if (!wiping && !s_last_ready && !s_next_ready) return;
     s_wipe_frame_us = (int64_t)(frame_s * 1e6);
     s_wipe_prepared_us = esp_timer_get_time();
@@ -137,6 +160,7 @@ void stats_refr_cb(lv_event_t *e)
     int px = (int)s_refr.cur_px, sent, sends;
     bool iris = iris_fx_sent(&sent, &sends);
     if (iris) px = sent, flushes = sends;
+    arrive_ready(now, d, px ? px + (iris ? 0 : sent) : 0);
     if (s_refr.cur_px >= 140000) timing_add(SPAN_LARGE, d);
     if (s_refr.cur_px >= 200000) timing_add(SPAN_FULL, d);
     if (wipe && px) {

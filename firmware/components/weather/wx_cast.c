@@ -292,7 +292,7 @@ int wx_cast_sheet_off(const wx_cast_sheet_t *s, bool snow, int k)
     int frames = 2 * s->tile_frames * (snow ? 2 : 1), period = 2 * s->h;
     if (k < 0) k = 0;
     int a = (k + s->delay_frames) % frames;
-    return (int)lround((double)period * a / frames) % period;
+    return (2 * period * a + frames) / (2 * frames) % period;
 }
 
 static int steps_for(double s) { return (int)lround(s * WX_CAST_FPS); }

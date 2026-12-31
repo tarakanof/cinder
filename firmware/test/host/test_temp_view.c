@@ -1,178 +1,15 @@
-#include <pthread.h>
-#include <sched.h>
-#include <stdatomic.h>
-#include <stdio.h>
-#include <string.h>
+#include "temp_view.h"
 
-#include "display/lv_display_private.h"
-#include "iris.h"
-#include "iris_fx.h"
-#include "span_stats.h"
-#include "two_core.h"
-
-#include "../../main/temp_face.c"
-
-#define W IRIS_W
-#define H IRIS_H
-#define FPS 60
 #define IRIS_PEAK_PX 28320
 #define WHOLE_PX 200000
-#define BAKE_FRAMES 17
 #define OPENING_FRAMES ((int)((WX_ARRIVE_S + SUB_FADE_S) * FPS))
-enum { BOT, WEATHER, PAGES_HERE };
 
-static int failures;
-#define CHECK(cond, ...) do { if (!(cond)) { failures++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
+static uint16_t s_inc[W * H];
 
-static uint16_t s_fb[W * H], s_inc[W * H];
-static uint8_t s_pool[PAGE_CANVAS_BYTES];
-static lv_display_t *s_disp;
-static lv_obj_t *s_old_page;
-static pages_nav_t s_nav = {.order = {BOT, WEATHER}, .n = PAGES_HERE};
-static atomic_llong s_now_us;
-
-static struct {
-    pthread_mutex_t m;
-    pthread_cond_t c;
-    int baked, let;
-} s_gate = {.m = PTHREAD_MUTEX_INITIALIZER, .c = PTHREAD_COND_INITIALIZER};
-
-int64_t esp_timer_get_time(void) { return atomic_load(&s_now_us); }
-uint32_t esp_random(void) { return 7; }
-void esp_log_host(esp_log_level_t level, const char *tag, const char *fmt, ...) { (void)level, (void)tag, (void)fmt; }
-
-/* The bake task reports its time right before it publishes the bake: it waits here until the test lets the bake land. */
-void timing_add(int span, int64_t us)
+static const char *text(lv_obj_t *label)
 {
-    (void)us;
-    if (span != SPAN_WX_BAKE) return;
-    pthread_mutex_lock(&s_gate.m);
-    s_gate.baked++;
-    while (s_gate.let < s_gate.baked) pthread_cond_wait(&s_gate.c, &s_gate.m);
-    pthread_mutex_unlock(&s_gate.m);
-}
-
-static uint32_t tick_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
-
-static void flush_cb(lv_display_t *d, const lv_area_t *a, uint8_t *px)
-{
-    int w = lv_area_get_width(a);
-    for (int y = a->y1; y <= a->y2; y++) memcpy(&s_fb[y * W + a->x1], (uint16_t *)px + (y - a->y1) * w, (size_t)w * 2);
-    lv_display_flush_ready(d);
-}
-
-static void round_cb(lv_event_t *e)
-{
-    lv_area_t *a = lv_event_get_param(e);
-    a->x1 &= ~1, a->y1 &= ~1, a->x2 |= 1, a->y2 |= 1;
-}
-
-static int s_px;
-
-static void drawn_cb(lv_event_t *e)
-{
-    (void)e;
-    if (iris_fx_capturing()) return;
-    for (uint32_t i = 0; i < s_disp->inv_p; i++)
-        if (!s_disp->inv_area_joined[i]) s_px += (int)lv_area_get_size(&s_disp->inv_areas[i]);
-}
-
-static void show(int page)
-{
-    page_weather_show(page == WEATHER);
-    show_obj(s_old_page, page == BOT);
-    s_nav.page = page;
-}
-
-bool pages_step(pages_nav_t *nav, int steps)
-{
-    nav->pos = (nav->pos + steps + nav->n) % nav->n;
-    show(nav->order[nav->pos]);
-    return true;
-}
-
-bool pages_goto(pages_nav_t *nav, int pos) { return pages_step(nav, pos - nav->pos); }
-
-static wx_obs_t air(int aqi)
-{
-    return (wx_obs_t){.valid = true, .enabled = true, .has_temp = true, .temp_c = 12, .now_min = -1, .rise_min = -1, .set_min = -1,
-                      .has_today = true, .min_c = 6, .max_c = 14, .has_cloud = true, .cloud = 30, .has_aqi = true, .aqi = aqi};
-}
-
-static wx_obs_t temp(int hi)
-{
-    wx_obs_t o = air(20);
-    o.max_c = hi;
-    return o;
-}
-
-static wx_obs_t reading(int value, int hi)
-{
-    wx_obs_t o = temp(hi);
-    o.temp_c = value;
-    return o;
-}
-
-static double s_clock = 100;
-static const wx_obs_t *s_obs;
-static int s_land_in;
-static bool s_never_land;
-
-static int job(void) { return atomic_load(&s_job.state); }
-
-static void land(void)
-{
-    pthread_mutex_lock(&s_gate.m);
-    s_gate.let++;
-    pthread_cond_broadcast(&s_gate.c);
-    pthread_mutex_unlock(&s_gate.m);
-    while (job() != WX_JOB_DONE) sched_yield();
-    s_land_in = 0;
-}
-
-static int bakes(void)
-{
-    pthread_mutex_lock(&s_gate.m);
-    int n = s_gate.let + (s_gate.baked > s_gate.let);
-    pthread_mutex_unlock(&s_gate.m);
-    return n;
-}
-
-typedef struct {
-    int px;
-    bool iris, loading;
-} frame_t;
-
-static frame_t frame(void)
-{
-    s_clock += 1.0 / FPS;
-    atomic_store(&s_now_us, (long long)(s_clock * 1e6));
-    bool busy = job() == WX_JOB_QUEUED || job() == WX_JOB_RUNNING;
-    if (busy && !s_land_in) s_land_in = BAKE_FRAMES;
-    else if (busy && !s_never_land && --s_land_in == 0) land();
-    frame_t f = {.loading = temp_face_loading()};
-    page_fx_frame(s_clock, f.loading);
-    f.iris = page_fx_wipe_start() || page_fx_finishing(s_clock);
-    temp_face_update(s_obs, false, 1.0 / FPS);
-    s_px = 0;
-    lv_refr_now(s_disp);
-    f.px = s_px;
-    return f;
-}
-
-static void go(int steps) { page_go(&s_nav, steps, s_clock); }
-
-static void settle(double s)
-{
-    for (int i = 0; i < s * FPS; i++) frame();
-}
-
-static void home(void)
-{
-    if (s_nav.page == WEATHER) go(-1);
-    s_never_land = false;
-    settle(1.5);
-    CHECK(s_nav.page == BOT && !page_fx_wipe_start() && !s_job.bufs, "back on the other page with weather's memory free");
+    temp_face_sync();
+    return lv_label_get_text(label);
 }
 
 static int glass_diff(void)
@@ -188,7 +25,8 @@ static bool marker_off_ring(void)
 {
     if (!at_rest() || lv_obj_has_flag(s_marker, LV_OBJ_FLAG_HIDDEN) || lv_obj_has_flag(s_lo, LV_OBJ_FLAG_HIDDEN)) return false;
     if (s_rain || s_cast || s_wind || s_days || s_sun || s_air) return false;
-    int value = atoi(lv_label_get_text(s_value)), lo = atoi(lv_label_get_text(s_lo)), hi = atoi(lv_label_get_text(s_hi));
+    temp_face_sync();
+    int value = atoi(text(s_value)), lo = atoi(text(s_lo)), hi = atoi(text(s_hi));
     float x, y;
     wx_gauge_xy(fminf(fmaxf((float)(value - lo) / (float)(hi - lo), 0), 1), &x, &y);
     return fabsf(lv_obj_get_x(s_marker) + WX_MARKER / 2 - x) > 1 || fabsf(lv_obj_get_y(s_marker) + WX_MARKER / 2 - y) > 1;
@@ -217,7 +55,7 @@ static visit_t follow(const change_t *c, int n, const char *what)
         v.off += marker_off_ring();
         if (at_rest() && wx_job_late(&s_job)) {
             v.waits++;
-            snprintf(v.waiting, sizeof v.waiting, "%s", lv_label_get_text(s_value));
+            snprintf(v.waiting, sizeof v.waiting, "%s", text(s_value));
         }
         if (f.iris) {
             if (f.px > v.peak) v.peak = f.px;
@@ -250,7 +88,7 @@ static visit_t visit(const wx_obs_t *first, const change_t *c, int n, const char
     return follow(c, n, what);
 }
 
-static bool shows_air(void) { return s_air && !strcmp(s_shown.value, "62") && !strcmp(lv_label_get_text(s_unit), "AQI"); }
+static bool shows_air(void) { return s_air && !strcmp(s_shown.value, "62") && !strcmp(text(s_unit), "AQI"); }
 
 static void test_new_scene(void)
 {
@@ -322,7 +160,7 @@ static void test_ring(void)
     CHECK(!wx_job_late(&s_job), "the range back as it was: nothing is put off");
     v = follow(NULL, 0, "a ring landing in the iris after the range went back");
     CHECK(v.whole >= OPENING_FRAMES, "after the range went back: the finished ring stays out of the opening (%d frames)", v.whole);
-    CHECK(s_io.key.hi == 14 && !strcmp(lv_label_get_text(s_hi), "14\xC2\xB0") && job() == WX_JOB_IDLE, "after the range went back: its ring in the end");
+    CHECK(s_io.key.hi == 14 && !strcmp(text(s_hi), "14\xC2\xB0") && job() == WX_JOB_IDLE, "after the range went back: its ring in the end");
 }
 
 static void open_late(const wx_obs_t *then)
@@ -344,16 +182,16 @@ static void test_waiting_scene_keeps_its_values(void)
     int rest = 0, other = 0;
     while (wx_job_late(&s_job)) {
         rest += at_rest();
-        other += strcmp(lv_label_get_text(s_value), "--\xC2\xB0") != 0;
+        other += strcmp(text(s_value), "--\xC2\xB0") != 0;
         frame();
     }
     CHECK(rest && !other, "a face without data shows no number until the new one is baked (%d of the frames did, %d at rest)", other, rest);
     settle(2);
-    CHECK(!strcmp(lv_label_get_text(s_value), "12\xC2\xB0"), "then the number (%s)", lv_label_get_text(s_value));
+    CHECK(!strcmp(text(s_value), "12\xC2\xB0"), "then the number (%s)", text(s_value));
 
     visit_t v = visit(&cool, &(change_t){10, &grey}, 1, "another sky and value");
     CHECK(v.waits && !strcmp(v.waiting, "12\xC2\xB0"), "another sky: the old one keeps its value (%s)", v.waiting);
-    CHECK(!strcmp(lv_label_get_text(s_value), "18\xC2\xB0"), "another sky: the new one has the new value");
+    CHECK(!strcmp(text(s_value), "18\xC2\xB0"), "another sky: the new one has the new value");
 }
 
 static void test_leaving(void)
@@ -413,37 +251,159 @@ static void test_scene_end(void)
     CHECK(v.bakes == 1 && !v.whole && shows_air(), "back from a scene: the page opens on the real weather");
 }
 
+/* The page on screen against LVGL's own drawing of it; the LVGL objects catch up on the way. */
+static int behind(void)
+{
+    int px = s_px;
+    memcpy(s_inc, s_fb, sizeof s_fb);
+    lv_obj_invalidate(lv_screen_active());
+    lv_refr_now(s_disp);
+    s_px = px;
+    return glass_diff();
+}
+
+#define CORNER_PX 4
+#define ARRIVAL_PX 72000
+#define DOTS_PX (8 * 104)
+#define MOVING_S 0.6
+
+/* Every frame of an arrival goes straight to the panel, with every step it can show, and is what LVGL would have drawn. */
+static void test_arrival(void)
+{
+    static const int EVERY[] = {1, 7, 1000};
+    for (int i = 0; i < LOOKS * 3; i++) {
+        const look_t *l = &looks()[i / 3];
+        open_look(l);
+        int peak = 0, lvgl = 0, still = 0, off = 0, first = 0;
+        for (int k = 1; k <= 4 * FPS; k++) {
+            frame_t f = frame();
+            if (s_t < WX_ARRIVE_S && f.painted > peak) peak = f.painted;
+            if (s_t < WX_ARRIVE_S && f.px - f.painted > CORNER_PX) lvgl += f.px - f.painted - CORNER_PX;
+            if (k <= 2) first += f.painted > 0;
+            if (s_t < MOVING_S) still += !f.painted;
+            if (k % EVERY[i % 3] == 0) off += behind();
+        }
+        CHECK(first == 2, "%s: both frames after the iris show a step (%d do)", l->name, first);
+        CHECK(l->face == WXF_DAYS || !still, "%s: each of the arrival's first frames shows a step (%d do not)", l->name, still);
+        CHECK(peak <= ARRIVAL_PX, "%s: a frame changes only its own pixels (%d px)", l->name, peak);
+        CHECK(lvgl <= DOTS_PX, "%s: LVGL draws nothing but the dots away (%d px)", l->name, lvgl);
+        CHECK(!off && !behind(), "%s, compared every %d frames: what is painted is what LVGL draws (%d px differ)", l->name, EVERY[i % 3], off);
+    }
+}
+
+/* An update of the weather on an open page fades by painting too, and every step is LVGL's. */
+static void test_fade(void)
+{
+    static wx_obs_t grey;
+    grey = weather(18, 100);
+    open_look(&looks()[2]);
+    settle(3);
+    s_obs = &grey;
+    int whole = 0, lvgl = 0, off = 0;
+    for (int k = 0; k < 2 * FPS; k++) {
+        frame_t f = frame();
+        whole += f.painted >= WHOLE_PX;
+        lvgl += f.px - f.painted > CORNER_PX;
+        off += behind();
+    }
+    CHECK(whole >= 5 && !lvgl && !off, "a new sky: %d whole steps painted, %d frames by LVGL, %d px differ", whole, lvgl, off);
+}
+
+static void test_lying_over(void)
+{
+    open_look(&looks()[0]);
+    settle(0.2);
+    lv_obj_t *over = lv_obj_create(lv_layer_top());
+    lv_obj_remove_style_all(over);
+    lv_obj_set_size(over, 200, 90);
+    lv_obj_set_pos(over, 130, 170);
+    lv_obj_set_style_bg_color(over, lv_color_hex(0x8040C0), 0);
+    lv_obj_set_style_bg_opa(over, LV_OPA_COVER, 0);
+    int painted = 0;
+    for (int k = 0; k < 20; k++) {
+        painted += frame().painted;
+        if (k % 6 == 5) CHECK(!behind(), "under something else the page is drawn by LVGL, whole and in order");
+    }
+    CHECK(!painted, "nothing is painted over what lies on the page (%d px)", painted);
+    lv_obj_delete(over);
+    painted = 0;
+    for (int k = 0; k < 20; k++) painted += frame().painted;
+    CHECK(painted > 0 && !behind(), "afterwards the page is painted again");
+
+    open_look(&looks()[0]);
+    settle(0.1);
+    s_clock += 1.0 / FPS;
+    atomic_store(&s_now_us, (long long)(s_clock * 1e6));
+    page_fx_frame(s_clock, false);
+    CHECK(temp_face_update(s_obs, false, 1.0 / FPS), "a step waits for its refresh");
+    over = lv_obj_create(lv_layer_top());
+    lv_refr_now(s_disp);
+    lv_refr_now(s_disp);
+    lv_obj_delete(over);
+    lv_refr_now(s_disp);
+    CHECK(!behind(), "something that opens between a step and its refresh: LVGL draws the step");
+}
+
+static void test_missed_refresh(void)
+{
+    for (int i = 0; i < LOOKS; i++) {
+        open_look(&looks()[i]);
+        for (int k = 0; k < 30; k++) {
+            s_clock += 1.0 / FPS;
+            atomic_store(&s_now_us, (long long)(s_clock * 1e6));
+            page_fx_frame(s_clock, false);
+            temp_face_update(s_obs, false, 1.0 / FPS);
+            if (k % 4 == 3) lv_refr_now(s_disp);
+        }
+        lv_refr_now(s_disp);
+        CHECK(!behind(), "%s: steps whose refresh never came are painted with the next", looks()[i].name);
+    }
+}
+
+/* Leaving while the arrival plays: the iris opens over the page as it was painted last. */
+static void test_leaving_an_arrival(void)
+{
+    for (int i = 0; i < LOOKS; i++) {
+        open_look(&looks()[i]);
+        settle(0.3);
+        memcpy(s_inc, s_fb, sizeof s_fb);
+        go(-1);
+        int off = 0;
+        for (int k = 0; k < 8; k++) frame();
+        for (int p = 0; p < W * H; p++) {
+            double r = hypot(p % W + 0.5 - 236, p / W + 0.5 - 233);
+            off += r < 233 && r > 100 && !(p % W >= 440 && p % W < 452) && s_inc[p] != s_fb[p];
+        }
+        CHECK(page_fx_wipe_start() && !off, "%s: the page the iris opens over is the one that was on screen (%d px differ)", looks()[i].name, off);
+        settle(1.5);
+        CHECK(!s_job.bufs && !behind(), "%s: and nothing of it stays", looks()[i].name);
+        CHECK(!temp_face_arriving(), "%s: its arrival is over", looks()[i].name);
+    }
+}
+
+static void test_reading_the_objects(void)
+{
+    open_look(&looks()[0]);
+    settle(3);
+    temp_face_sync();
+    CHECK(!s_disp->inv_p && !strcmp(lv_label_get_text(s_value), "12\xC2\xB0") && lv_obj_get_style_text_opa(s_sub, 0) == 255, "for a snapshot the objects catch up without a redraw");
+}
+
 int main(void)
 {
-    lv_init();
-    lv_tick_set_cb(tick_ms);
-    static uint16_t buf[2][W * 60];
-    s_disp = lv_display_create(W, H);
-    lv_display_set_flush_cb(s_disp, flush_cb);
-    lv_display_add_event_cb(s_disp, round_cb, LV_EVENT_INVALIDATE_AREA, NULL);
-    lv_display_set_buffers(s_disp, buf[0], buf[1], sizeof buf[0], LV_DISPLAY_RENDER_MODE_PARTIAL);
-    CHECK(two_core_init(), "the second core helps");
-    iris_fx_init(s_disp);
-    lv_display_add_event_cb(s_disp, drawn_cb, LV_EVENT_RENDER_START, NULL);
-    page_canvas_init(s_pool, sizeof s_pool);
-    lv_obj_t *scr = lv_screen_active();
-    lv_obj_set_style_bg_color(scr, lv_color_black(), 0);
-    lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
-    lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
-    s_old_page = lv_obj_create(scr);
-    lv_obj_remove_style_all(s_old_page);
-    lv_obj_set_size(s_old_page, W, H);
-    lv_obj_set_style_bg_color(s_old_page, lv_color_hex(0x305070), 0);
-    lv_obj_set_style_bg_opa(s_old_page, LV_OPA_COVER, 0);
-    temp_face_create(scr);
-    page_fx_create();
-    show(BOT);
+    view_init();
     test_new_scene();
     test_ring();
     test_waiting_scene_keeps_its_values();
     test_leaving();
     test_turn();
     test_scene_end();
+    test_arrival();
+    test_fade();
+    test_lying_over();
+    test_missed_refresh();
+    test_leaving_an_arrival();
+    test_reading_the_objects();
     if (failures) printf("temp_view: %d FAILURES\n", failures);
     else printf("temp_view: ok\n");
     return failures != 0;

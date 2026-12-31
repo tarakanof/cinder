@@ -13,6 +13,8 @@
 #define DOT_PX 8
 #define DOT_PITCH 16
 #define DOTS_X 442
+#define DOT_RGB 0x4A4A4A
+#define DOT_LIT_RGB 0xFFFFFF
 static lv_obj_t *s_wipe, *s_dots;
 static int s_active_dot, s_dirty_dots;
 static int s_wipe_dir, s_wipe_edge = -TS_WIPE_BAND_PX;
@@ -116,12 +118,12 @@ static void dots_show(const pages_nav_t *nav, double until)
             lv_obj_set_pos(d, 0, i * DOT_PITCH);
             lv_obj_set_style_radius(d, LV_RADIUS_CIRCLE, 0);
             lv_obj_set_style_bg_opa(d, LV_OPA_COVER, 0);
-            lv_obj_set_style_bg_color(d, lv_color_hex(0x4A4A4A), 0);
+            lv_obj_set_style_bg_color(d, lv_color_hex(DOT_RGB), 0);
         }
     }
     if (s_active_dot != nav->pos) {
-        if (s_active_dot >= 0) lv_obj_set_style_bg_color(lv_obj_get_child(s_dots, s_active_dot), lv_color_hex(0x4A4A4A), 0);
-        lv_obj_set_style_bg_color(lv_obj_get_child(s_dots, nav->pos), lv_color_hex(0xFFFFFF), 0);
+        if (s_active_dot >= 0) lv_obj_set_style_bg_color(lv_obj_get_child(s_dots, s_active_dot), lv_color_hex(DOT_RGB), 0);
+        lv_obj_set_style_bg_color(lv_obj_get_child(s_dots, nav->pos), lv_color_hex(DOT_LIT_RGB), 0);
         s_active_dot = nav->pos;
     }
     lv_obj_remove_flag(s_dots, LV_OBJ_FLAG_HIDDEN);
@@ -152,7 +154,9 @@ bool page_fx_finishing(double t)
 
 double page_fx_iris_at(void) { return s_iris && s_wipe_dir ? s_reveal_t0 : 0; }
 
-double page_fx_drift_dt(double dt) { return s_wipe_dir || page_fx_finishing(s_frame_t) ? 0 : dt; }
+bool page_fx_resting(void) { return !s_wipe_dir && !page_fx_finishing(s_frame_t); }
+
+double page_fx_drift_dt(double dt) { return page_fx_resting() ? dt : 0; }
 
 int page_fx_resume_budget_ms(double t)
 {
@@ -199,6 +203,18 @@ bool page_fx_clear(lv_area_t *dots)
     }
     return true;
 }
+
+int page_fx_dots(int *x, int *y, int *pitch)
+{
+    if (!s_dots || lv_obj_has_flag(s_dots, LV_OBJ_FLAG_HIDDEN)) return 0;
+    int n = (int)lv_obj_get_child_count(s_dots);
+    *x = DOTS_X;
+    *y = dots_area(n).y1;
+    *pitch = DOT_PITCH;
+    return n;
+}
+
+uint32_t page_fx_dot_rgb(int i) { return i == s_active_dot ? DOT_LIT_RGB : DOT_RGB; }
 
 void page_fx_painted(const lv_area_t *a)
 {

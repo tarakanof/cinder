@@ -14,6 +14,18 @@ export T LVDEF="-DLV_CONF_SKIP -DLV_FONT_MONTSERRAT_18=1 -DLV_FONT_MONTSERRAT_24
 find "$LV/src" -name '*.c' -print0 | xargs -0 -P 8 -n 1 sh -c '"$CC" -std=c11 -O1 -w $LVDEF -I"$LV" -c "$1" -o "$T/lv/$(printf "%s" "$1" | tr / _).o"' sh
 INC="-I$T -I$D/view_stubs -I$LV -I$LV/src -I$F/main -I$D/idf_stubs"
 for c in bot ember_host usage link_state span_stats cinder_cfg pages provision page_canvas rotation weather bot_style bot_sol bot_comet; do INC="$INC -I$F/components/$c/include"; done
+if [ -n "${WEATHER:-}" ]; then
+    sh "$W/gen_art.sh" "$T"
+    PAINTS="$F/main/wx_stage.c $W/wx_layers.c" OLDER=
+    [ -f "$F/main/wx_stage.c" ] || PAINTS= OLDER=-DWEATHER_BY_LVGL
+    mkdir -p "$T/fw/test/host"
+    ln -s "$F/main" "$T/fw/main"
+    cp "$D"/{temp_view.h,paced_weather.c} "$T/fw/test/host"
+    "$CC" -std=c11 -D_DEFAULT_SOURCE -O2 -w -ffp-contract=off $LVDEF $OLDER $INC $F/main/{iris_fx,two_core,page_fx,bot_paint,font_digits_96,font_face_36}.c $PAINTS $G/iris.c $G/touch_swipe.c $F/components/page_canvas/page_canvas.c \
+        $W/weather_face.c $W/wx_{temp,shift,rain,paint,faces,cast,wind,days,sun,clock,air,job}.c "$T/fw/test/host/paced_weather.c" "$T"/lv/*.o -lm -lpthread -o "$T/weather"
+    "$T/weather" "$WEATHER"
+    exit
+fi
 OLDER=
 grep -q page_fx_painted "$F/main/page_fx.h" || OLDER="-Dpage_fx_painted=iris_fx_painted -DSPAN_LABEL_AHEAD=-1"
 PAINT="$F/main/bot_paint.c"

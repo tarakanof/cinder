@@ -74,7 +74,10 @@ a step marked (not a time). Classic in a reveal: face_late is the time both core
 it during a refresh, inside draw_NN, and face_draw stays empty; face_px counts its pixels.
 wx_late is how long an opening weather page kept its face although the data already asked for another one or
 another ring (count: how often). An ordinary return counts none; with one, a second wx_bake follows the arrival.
-sweep times the areas Classic sends itself after a refresh, inside its duration. rim_wait runs from a new
+arrive_* cover the weather page's arrival after the reveal: arrive_frame from one frame's start to the next,
+arrive_busy from the start of a frame that shows something to the panel, arrive_prep and arrive_draw its parts,
+arrive_px its pixels (not a time), arrive_gap between two refreshes, rests with nothing to move included.
+sweep times the areas Classic and the weather page send themselves after a refresh, inside its duration. rim_wait runs from a new
 mood's outline being asked for to the frame that shows it, a held blink included.
 
 The port is opened with raw termios and DTR/RTS left alone, so opening it does not reset

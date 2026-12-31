@@ -16,7 +16,8 @@ void stats_refr_init(void);
 void stats_refr_cb(lv_event_t *e);
 /* LVGL task, every frame_cb tick: the stall check's liveness count. */
 void stats_note_loop(void);
-void stats_frame_prepared(double frame_s, bool wiping);
+/* arriving: weather's arrival plays, after the reveal. */
+void stats_frame_prepared(double frame_s, bool wiping, bool arriving);
 /* LVGL task: bits for the next refresh's kind (1 pose, 2 glint). */
 void stats_note_frame_kind(int kind);
 /* Once in app_main: the first window of the pose redraw rate starts now. */

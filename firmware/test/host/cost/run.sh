@@ -30,3 +30,19 @@ python3 "$D/s3_to_c.py" "$OUT/target.elf" "$X-objdump" "$OUT/gen.h"
 "$CC" -std=gnu11 -O1 -w -I"$OUT" -I"$CO/bot/include" -I"$CO/bot_comet/include" -I"$CO/bot_sol/include" -I"$CO/cinder_cfg/include" "$D/cost.c" "$OUT/target.o" \
     "$CO/bot_comet/comet.c" "$CO/bot_comet/comet_paint.c" "$CO/bot_sol/bot_sol.c" "$CO/bot_sol/bot_sol_draw.c" "$CO/bot/bot_raster.c" "$CO/cinder_cfg/iris.c" -lm -o "$OUT/cost"
 "$OUT/cost" ${1:+compare}
+W="$CO/weather"
+[ -f "$W/wx_layers.c" ] || exit 0
+WX=("$W"/{wx_layers,wx_paint,weather_face,wx_temp,wx_shift,wx_rain,wx_faces,wx_cast,wx_wind,wx_days,wx_sun,wx_clock,wx_air}.c)
+KEEP=()
+for FN in weather_px weather_start weather_mercury weather_drop weather_paint; do KEEP+=("-Wl,-u,$FN"); done
+if ! "$X-gcc" -O2 -std=gnu17 -Wall -Wextra -mlongcalls -ffp-contract=off -fno-builtin-memcpy -fno-builtin-memset -mdisable-hardware-atomics -ffunction-sections \
+    -fno-jump-tables -fno-tree-switch-conversion -I"$W/include" "$D/weather_target.c" "${WX[@]}" -nostartfiles -Wl,--gc-sections "${KEEP[@]}" \
+    -Wl,-Ttext=0x42000000 -Wl,-e,main -lm -lc -lgcc -o "$OUT/weather.elf" 2>"$OUT/weather.log"; then
+    cat "$OUT/weather.log" >&2
+    exit 1
+fi
+mkdir "$OUT/weather"
+python3 "$D/s3_to_c.py" "$OUT/weather.elf" "$X-objdump" "$OUT/weather/gen.h"
+"$CC" -std=gnu11 -O1 -w -Dmain=target_main -I"$W/include" -c "$D/weather_target.c" -o "$OUT/weather.o"
+"$CC" -std=gnu11 -O1 -w -ffp-contract=off -I"$OUT/weather" -I"$W/include" "$D/weather.c" "$OUT/weather.o" "${WX[@]}" -lm -o "$OUT/weather/run"
+"$OUT/weather/run"

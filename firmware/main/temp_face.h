@@ -29,5 +29,12 @@ bool temp_face_loading(void);
 /* OTA face: call with true on every OTA frame (parks a queued bake, frees the hidden face once a running one ends). */
 void temp_face_hold(bool hold);
 
-/* dt in seconds; obs may be NULL (no data yet). offline: Ember is OFFLINE, show the observation's age. */
-void temp_face_update(const wx_obs_t *obs, bool offline, double dt);
+/* The page is open and its arrival plays. */
+bool temp_face_arriving(void);
+
+/* Before anything but a display refresh reads the page's LVGL objects (a snapshot): they may be behind the panel. */
+void temp_face_sync(void);
+
+/* dt in seconds; obs may be NULL (no data yet). offline: Ember is OFFLINE, show the observation's age. True: something
+   changed on the page and its refresh should run now. */
+bool temp_face_update(const wx_obs_t *obs, bool offline, double dt);

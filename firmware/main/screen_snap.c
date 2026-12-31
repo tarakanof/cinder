@@ -5,6 +5,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "lvgl.h"
+#include "temp_face.h"
 
 /* WANTED -> READY only by CAS: a snapshot finished after the requester timed out is destroyed. RELEASE -> IDLE on the LVGL task. */
 enum { ST_IDLE, ST_WANTED, ST_READY, ST_FAILED, ST_RELEASE };
@@ -22,6 +23,7 @@ void screen_snap_reap(void)
 void screen_snap_frame(void)
 {
     if (atomic_load(&s_state) != ST_WANTED) return;
+    temp_face_sync();
     lv_draw_buf_t *b = lv_snapshot_take(lv_screen_active(), LV_COLOR_FORMAT_RGB565);
     s_buf = b;
     int want = ST_WANTED;

@@ -22,6 +22,7 @@
 #include "wx_faces.h"
 #include "wx_job.h"
 #include "wx_paint.h"
+#include "wx_stage.h"
 #include "wx_sun.h"
 #include "wx_temp.h"
 #include "wx_wind.h"
@@ -90,7 +91,7 @@ static EXT_RAM_BSS_ATTR wx_drift_t s_cd;
 static wx_job_t s_job;
 static TaskHandle_t s_task;
 static EXT_RAM_BSS_ATTR double s_t;
-static EXT_RAM_BSS_ATTR bool s_opening;
+static EXT_RAM_BSS_ATTR bool s_opening, s_direct;
 static EXT_RAM_BSS_ATTR int64_t s_late_us;
 static EXT_RAM_BSS_ATTR int s_tick;
 static EXT_RAM_BSS_ATTR wx_faces_t s_faces;
@@ -136,12 +137,7 @@ static lv_obj_t *label(lv_obj_t *parent, const lv_font_t *font, lv_align_t align
     return l;
 }
 
-static void show_obj(lv_obj_t *o, bool on)
-{
-    if (on == !lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN)) return;
-    if (on) lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN);
-    else lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
-}
+static void show_obj(lv_obj_t *o, bool on) { ws_show(o, on); }
 
 static lv_obj_t *a8(lv_obj_t *parent, uint32_t rgb)
 {
@@ -326,50 +322,51 @@ void temp_face_create(lv_obj_t *parent)
     s_clabel = label(s_root, &lv_font_montserrat_24, LV_ALIGN_TOP_LEFT, 0, 0);
     lv_obj_set_style_text_color(s_clabel, lv_color_hex(WX_CAST_RGB), 0);
     lv_obj_add_flag(s_clabel, LV_OBJ_FLAG_HIDDEN);
+    ws_init(s_root, s_none);
 }
 
 static void detach(void)
 {
     show_obj(s_root, false);
-    lv_canvas_set_buffer(s_bg, s_none, 2, 2, LV_COLOR_FORMAT_RGB565);
-    lv_canvas_set_buffer(s_hero, s_none, 2, 2, LV_COLOR_FORMAT_RGB565A8);
-    for (int i = 0; i < WX_CLOUDS_MAX; i++) lv_canvas_set_buffer(s_cl[i], s_none, 2, 2, LV_COLOR_FORMAT_RGB565A8);
+    ws_buffer(s_bg, s_none, 2, 2, LV_COLOR_FORMAT_RGB565);
+    ws_buffer(s_hero, s_none, 2, 2, LV_COLOR_FORMAT_RGB565A8);
+    for (int i = 0; i < WX_CLOUDS_MAX; i++) ws_buffer(s_cl[i], s_none, 2, 2, LV_COLOR_FORMAT_RGB565A8);
     if (s_rain) {
         for (int s = 0; s < WX_SHEETS; s++) {
-            lv_canvas_set_buffer(s_strip[s][0], s_none, 2, 2, LV_COLOR_FORMAT_A8);
-            lv_canvas_set_buffer(s_strip[s][1], s_none, 2, 2, LV_COLOR_FORMAT_A8);
-            lv_canvas_set_buffer(s_top[s], s_none, 2, 2, LV_COLOR_FORMAT_A8);
-            lv_canvas_set_buffer(s_bottom[s], s_none, 2, 2, LV_COLOR_FORMAT_A8);
-            lv_canvas_set_buffer(s_cover[s], s_none, 2, 2, LV_COLOR_FORMAT_RGB565A8);
+            ws_buffer(s_strip[s][0], s_none, 2, 2, LV_COLOR_FORMAT_A8);
+            ws_buffer(s_strip[s][1], s_none, 2, 2, LV_COLOR_FORMAT_A8);
+            ws_buffer(s_top[s], s_none, 2, 2, LV_COLOR_FORMAT_A8);
+            ws_buffer(s_bottom[s], s_none, 2, 2, LV_COLOR_FORMAT_A8);
+            ws_buffer(s_cover[s], s_none, 2, 2, LV_COLOR_FORMAT_RGB565A8);
         }
-        for (int i = 0; i < WX_DRIPS; i++) lv_canvas_set_buffer(s_drip[i], s_none, 2, 2, LV_COLOR_FORMAT_A8);
-        for (int n = 0; n < WX_SPLASHES; n++) lv_canvas_set_buffer(s_splash[n], s_none, 2, 2, LV_COLOR_FORMAT_A8);
-        lv_canvas_set_buffer(s_bolt, s_none, 2, 2, LV_COLOR_FORMAT_A8);
+        for (int i = 0; i < WX_DRIPS; i++) ws_buffer(s_drip[i], s_none, 2, 2, LV_COLOR_FORMAT_A8);
+        for (int n = 0; n < WX_SPLASHES; n++) ws_buffer(s_splash[n], s_none, 2, 2, LV_COLOR_FORMAT_A8);
+        ws_buffer(s_bolt, s_none, 2, 2, LV_COLOR_FORMAT_A8);
     }
     if (s_cast) {
         for (int s = 0; s < WX_CAST_SIDES; s++) {
-            lv_canvas_set_buffer(s_cloud[s], s_none, 2, 2, LV_COLOR_FORMAT_RGB565A8);
-            lv_canvas_set_buffer(s_cstrip[s][0], s_none, 2, 2, LV_COLOR_FORMAT_A8);
-            lv_canvas_set_buffer(s_cstrip[s][1], s_none, 2, 2, LV_COLOR_FORMAT_A8);
-            lv_canvas_set_buffer(s_ctop[s], s_none, 2, 2, LV_COLOR_FORMAT_A8);
-            lv_canvas_set_buffer(s_cbottom[s], s_none, 2, 2, LV_COLOR_FORMAT_A8);
+            ws_buffer(s_cloud[s], s_none, 2, 2, LV_COLOR_FORMAT_RGB565A8);
+            ws_buffer(s_cstrip[s][0], s_none, 2, 2, LV_COLOR_FORMAT_A8);
+            ws_buffer(s_cstrip[s][1], s_none, 2, 2, LV_COLOR_FORMAT_A8);
+            ws_buffer(s_ctop[s], s_none, 2, 2, LV_COLOR_FORMAT_A8);
+            ws_buffer(s_cbottom[s], s_none, 2, 2, LV_COLOR_FORMAT_A8);
         }
     }
     if (s_wind) {
-        lv_canvas_set_buffer(s_wsock, s_none, 2, 2, LV_COLOR_FORMAT_A8);
-        lv_canvas_set_buffer(s_wdark, s_none, 2, 2, LV_COLOR_FORMAT_A8);
-        for (int r = 0; r < WX_WIND_ROWS; r++) lv_canvas_set_buffer(s_wstreak[r], s_none, 2, 2, LV_COLOR_FORMAT_A8);
-        for (int i = 0; i < WX_WIND_LEAVES; i++) lv_canvas_set_buffer(s_wleaf[i], s_none, 2, 2, LV_COLOR_FORMAT_A8);
+        ws_buffer(s_wsock, s_none, 2, 2, LV_COLOR_FORMAT_A8);
+        ws_buffer(s_wdark, s_none, 2, 2, LV_COLOR_FORMAT_A8);
+        for (int r = 0; r < WX_WIND_ROWS; r++) ws_buffer(s_wstreak[r], s_none, 2, 2, LV_COLOR_FORMAT_A8);
+        for (int i = 0; i < WX_WIND_LEAVES; i++) ws_buffer(s_wleaf[i], s_none, 2, 2, LV_COLOR_FORMAT_A8);
     }
     if (s_days) {
-        for (int i = 0; i < WX_DAYS; i++) lv_canvas_set_buffer(s_dicon[i], s_none, 2, 2, LV_COLOR_FORMAT_RGB565A8);
+        for (int i = 0; i < WX_DAYS; i++) ws_buffer(s_dicon[i], s_none, 2, 2, LV_COLOR_FORMAT_RGB565A8);
     }
     if (s_sun) {
-        lv_canvas_set_buffer(s_srays, s_none, 2, 2, LV_COLOR_FORMAT_A8);
-        lv_canvas_set_buffer(s_ssun, s_none, 2, 2, LV_COLOR_FORMAT_RGB565A8);
+        ws_buffer(s_srays, s_none, 2, 2, LV_COLOR_FORMAT_A8);
+        ws_buffer(s_ssun, s_none, 2, 2, LV_COLOR_FORMAT_RGB565A8);
     }
     if (s_air) {
-        lv_canvas_set_buffer(s_apetal, s_none, 2, 2, LV_COLOR_FORMAT_RGB565A8);
+        ws_buffer(s_apetal, s_none, 2, 2, LV_COLOR_FORMAT_RGB565A8);
     }
 }
 
@@ -378,9 +375,9 @@ static void release(void)
     int64_t start = timing_now();
     detach();
     int64_t detached = timing_now();
-    lv_canvas_set_buffer(s_thermo, s_none, 2, 2, LV_COLOR_FORMAT_RGB565A8);
-    lv_canvas_set_buffer(s_marker, s_none, 2, 2, LV_COLOR_FORMAT_RGB565A8);
-    lv_canvas_set_buffer(s_drop, s_none, 2, 2, LV_COLOR_FORMAT_RGB565A8);
+    ws_buffer(s_thermo, s_none, 2, 2, LV_COLOR_FORMAT_RGB565A8);
+    ws_buffer(s_marker, s_none, 2, 2, LV_COLOR_FORMAT_RGB565A8);
+    ws_buffer(s_drop, s_none, 2, 2, LV_COLOR_FORMAT_RGB565A8);
     s_buf.bg = NULL;
     page_canvas_give(PAGE_CANVAS_WEATHER);
     DROP(s_buf.lut);
@@ -423,11 +420,11 @@ static bool acquire(void)
     wx_img_t mk = {.px = (uint16_t *)s_marker_buf, .a = s_marker_buf + WX_MARKER * WX_MARKER * 2, .w = WX_MARKER,
                    .h = WX_MARKER};
     wx_paint_marker(&mk);
-    lv_canvas_set_buffer(s_thermo, s_thermo_buf, WX_THERMO_W, WX_THERMO_H, LV_COLOR_FORMAT_RGB565A8);
-    lv_canvas_set_buffer(s_marker, s_marker_buf, WX_MARKER, WX_MARKER, LV_COLOR_FORMAT_RGB565A8);
+    ws_buffer(s_thermo, s_thermo_buf, WX_THERMO_W, WX_THERMO_H, LV_COLOR_FORMAT_RGB565A8);
+    ws_buffer(s_marker, s_marker_buf, WX_MARKER, WX_MARKER, LV_COLOR_FORMAT_RGB565A8);
     s_drop_img = (wx_img_t){.px = (uint16_t *)s_drop_buf, .a = s_drop_buf + WX_DROP_BOX * WX_DROP_BOX * 2, .w = WX_DROP_BOX,
                             .h = WX_DROP_BOX};
-    lv_canvas_set_buffer(s_drop, s_drop_buf, WX_DROP_BOX, WX_DROP_BOX, LV_COLOR_FORMAT_RGB565A8);
+    ws_buffer(s_drop, s_drop_buf, WX_DROP_BOX, WX_DROP_BOX, LV_COLOR_FORMAT_RGB565A8);
     memset(&s_shown, 0xFF, sizeof s_shown);
     s_shown.value[0] = s_shown.sub[0] = s_shown.label[0] = s_shown.label_sub[0] = 0;
     s_shown.unit = NULL;
@@ -445,8 +442,8 @@ static void end_label(lv_obj_t *l, char *buf, size_t n, bool on, int v)
     show_obj(l, on);
     if (!on) return;
     deg_text(buf, n, v);
-    lv_label_set_text_static(l, buf);
-    lv_obj_set_style_text_color(l, lv_color_hex(wx_temp_rgb((float)v)), 0);
+    ws_text(l, buf);
+    ws_color(l, wx_temp_rgb((float)v));
 }
 
 static void pct_label(lv_obj_t *l, char *buf, size_t n, bool on, int v, uint32_t rgb)
@@ -454,16 +451,16 @@ static void pct_label(lv_obj_t *l, char *buf, size_t n, bool on, int v, uint32_t
     show_obj(l, on);
     if (!on) return;
     snprintf(buf, n, "%d%%", v);
-    lv_label_set_text_static(l, buf);
-    lv_obj_set_style_text_color(l, lv_color_hex(rgb), 0);
+    ws_text(l, buf);
+    ws_color(l, rgb);
 }
 
 static void fixed_label(lv_obj_t *l, const char *txt, bool on, uint32_t rgb)
 {
     show_obj(l, on);
     if (!on) return;
-    lv_label_set_text_static(l, txt);
-    lv_obj_set_style_text_color(l, lv_color_hex(rgb), 0);
+    ws_text(l, txt);
+    ws_color(l, rgb);
 }
 
 static void sprite(lv_obj_t *c, uint8_t *buf, wx_box_t b)
@@ -471,9 +468,9 @@ static void sprite(lv_obj_t *c, uint8_t *buf, wx_box_t b)
     int w = b.x1 - b.x0, h = b.y1 - b.y0;
     show_obj(c, w > 0 && h > 0);
     if (w <= 0 || h <= 0) return;
-    lv_canvas_set_buffer(c, buf, w, h, LV_COLOR_FORMAT_RGB565A8);
-    lv_obj_set_pos(c, b.x0, b.y0);
-    lv_obj_invalidate(c);
+    ws_buffer(c, buf, w, h, LV_COLOR_FORMAT_RGB565A8);
+    ws_pos(c, b.x0, b.y0);
+    ws_redraw(c);
 }
 
 static void rain_attach(const wx_rain_t *r)
@@ -484,24 +481,24 @@ static void rain_attach(const wx_rain_t *r)
         wx_box_t b = wx_sheet(s)->box, c = s_lay.cover_box[s];
         int w = b.x1 - b.x0;
         for (int k = 0; k < 2; k++) {
-            lv_canvas_set_buffer(s_strip[s][k], m + s_lay.tile[s], w, WX_SHEET_PERIOD, LV_COLOR_FORMAT_A8);
-            lv_obj_set_style_image_recolor(s_strip[s][k], lv_color_hex(col), 0);
+            ws_buffer(s_strip[s][k], m + s_lay.tile[s], w, WX_SHEET_PERIOD, LV_COLOR_FORMAT_A8);
+            ws_color(s_strip[s][k], col);
         }
-        lv_canvas_set_buffer(s_top[s], m + s_lay.top[s], w, s_lay.ramp_h[s], LV_COLOR_FORMAT_A8);
-        lv_canvas_set_buffer(s_bottom[s], m + s_lay.bottom[s], w, s_lay.ramp_h[s], LV_COLOR_FORMAT_A8);
-        lv_canvas_set_buffer(s_cover[s], m + s_lay.cover[s], c.x1 - c.x0, c.y1 - c.y0, LV_COLOR_FORMAT_RGB565A8);
-        lv_obj_invalidate(s_sheet[s]);
+        ws_buffer(s_top[s], m + s_lay.top[s], w, s_lay.ramp_h[s], LV_COLOR_FORMAT_A8);
+        ws_buffer(s_bottom[s], m + s_lay.bottom[s], w, s_lay.ramp_h[s], LV_COLOR_FORMAT_A8);
+        ws_buffer(s_cover[s], m + s_lay.cover[s], c.x1 - c.x0, c.y1 - c.y0, LV_COLOR_FORMAT_RGB565A8);
+        ws_redraw(s_sheet[s]);
     }
     for (int i = 0; i < WX_DRIPS; i++) {
-        lv_obj_set_style_image_recolor(s_drip[i], lv_color_hex(col), 0);
+        ws_color(s_drip[i], col);
         show_obj(s_drip[i], false);
     }
     for (int n = 0; n < WX_SPLASHES; n++) {
-        lv_canvas_set_buffer(s_splash[n], m + s_lay.splash[n], WX_SPLASH_W, WX_SPLASH_H, LV_COLOR_FORMAT_A8);
-        lv_obj_set_style_image_recolor(s_splash[n], lv_color_hex(col), 0);
+        ws_buffer(s_splash[n], m + s_lay.splash[n], WX_SPLASH_W, WX_SPLASH_H, LV_COLOR_FORMAT_A8);
+        ws_color(s_splash[n], col);
         show_obj(s_splash[n], false);
     }
-    lv_canvas_set_buffer(s_bolt, m + s_lay.bolt, WX_BOLT_W, WX_BOLT_H, LV_COLOR_FORMAT_A8);
+    ws_buffer(s_bolt, m + s_lay.bolt, WX_BOLT_W, WX_BOLT_H, LV_COLOR_FORMAT_A8);
     show_obj(s_bolt, false);
     memset(&s_shown.rain, 0xFF, sizeof s_shown.rain);
     s_shown.rain_opa = -1;
@@ -522,20 +519,20 @@ static void cast_attach(const wx_cast_t *c)
         const wx_cast_sheet_t *sh = wx_cast_sheet(c->variant, s);
         wx_box_t b = s_clay.box[s], cb = s_clay.cloud[s], sb = sh->box;
         int w = sb.x1 - sb.x0, h = sb.y1 - sb.y0;
-        lv_obj_set_pos(s_cbox[s], b.x0, b.y0);
-        lv_obj_set_size(s_cbox[s], b.x1 - b.x0, b.y1 - b.y0);
-        lv_canvas_set_buffer(s_cloud[s], m + s_clay.cloud_at[s], cb.x1 - cb.x0, cb.y1 - cb.y0, LV_COLOR_FORMAT_RGB565A8);
-        lv_obj_set_pos(s_cloud[s], cb.x0, cb.y0);
-        lv_obj_set_pos(s_csheet[s], sb.x0, sb.y0);
-        lv_obj_set_size(s_csheet[s], w, h);
+        ws_pos(s_cbox[s], b.x0, b.y0);
+        ws_size(s_cbox[s], b.x1 - b.x0, b.y1 - b.y0);
+        ws_buffer(s_cloud[s], m + s_clay.cloud_at[s], cb.x1 - cb.x0, cb.y1 - cb.y0, LV_COLOR_FORMAT_RGB565A8);
+        ws_pos(s_cloud[s], cb.x0, cb.y0);
+        ws_pos(s_csheet[s], sb.x0, sb.y0);
+        ws_size(s_csheet[s], w, h);
         for (int k = 0; k < 2; k++) {
-            lv_canvas_set_buffer(s_cstrip[s][k], m + s_clay.strip[s], w, 2 * sh->h, LV_COLOR_FORMAT_A8);
-            lv_obj_set_style_image_recolor(s_cstrip[s][k], lv_color_hex(col), 0);
+            ws_buffer(s_cstrip[s][k], m + s_clay.strip[s], w, 2 * sh->h, LV_COLOR_FORMAT_A8);
+            ws_color(s_cstrip[s][k], col);
         }
-        lv_canvas_set_buffer(s_ctop[s], m + s_clay.top[s], w, s_clay.ramp_h[s], LV_COLOR_FORMAT_A8);
-        lv_canvas_set_buffer(s_cbottom[s], m + s_clay.bottom[s], w, s_clay.ramp_h[s], LV_COLOR_FORMAT_A8);
-        lv_obj_set_y(s_cbottom[s], h - s_clay.ramp_h[s]);
-        lv_obj_invalidate(s_cbox[s]);
+        ws_buffer(s_ctop[s], m + s_clay.top[s], w, s_clay.ramp_h[s], LV_COLOR_FORMAT_A8);
+        ws_buffer(s_cbottom[s], m + s_clay.bottom[s], w, s_clay.ramp_h[s], LV_COLOR_FORMAT_A8);
+        ws_y(s_cbottom[s], h - s_clay.ramp_h[s]);
+        ws_redraw(s_cbox[s]);
     }
     s_shown.cast_gate = s_shown.drop_q = s_shown.drop_opa = s_shown.label_opa = INT_MIN;
     s_shown.label[0] = s_shown.label_sub[0] = 0;
@@ -547,21 +544,21 @@ static void wind_attach(const wx_wind_t *w)
     wx_wind_layout(w->level, &s_wlay);
     wx_box_t a = s_wlay.area, b = s_wlay.sock;
     int sw = b.x1 - b.x0, sh = b.y1 - b.y0;
-    lv_obj_set_pos(s_wbox, a.x0, a.y0);
-    lv_obj_set_size(s_wbox, a.x1 - a.x0, a.y1 - a.y0);
+    ws_pos(s_wbox, a.x0, a.y0);
+    ws_size(s_wbox, a.x1 - a.x0, a.y1 - a.y0);
     show_obj(s_wbox, true);
-    lv_canvas_set_buffer(s_wsock, m + s_wlay.fill[1], sw, sh, LV_COLOR_FORMAT_A8);
-    lv_canvas_set_buffer(s_wdark, m + s_wlay.dark[1], sw, sh, LV_COLOR_FORMAT_A8);
-    lv_obj_set_pos(s_wsock, b.x0, b.y0);
-    lv_obj_set_pos(s_wdark, b.x0, b.y0);
+    ws_buffer(s_wsock, m + s_wlay.fill[1], sw, sh, LV_COLOR_FORMAT_A8);
+    ws_buffer(s_wdark, m + s_wlay.dark[1], sw, sh, LV_COLOR_FORMAT_A8);
+    ws_pos(s_wsock, b.x0, b.y0);
+    ws_pos(s_wdark, b.x0, b.y0);
     show_obj(s_wsock, true);
     show_obj(s_wdark, true);
     for (int r = 0; r < WX_WIND_ROWS; r++) {
         show_obj(s_wstreak[r], false);
         s_shown.streak_dx[r] = s_shown.streak_opa[r] = INT_MIN;
         if (r >= s_wlay.nrows) continue;
-        lv_canvas_set_buffer(s_wstreak[r], m + s_wlay.streak[r], s_wlay.streak_w[r], WX_STREAK_H, LV_COLOR_FORMAT_A8);
-        lv_obj_set_y(s_wstreak[r], wx_wind_streak_y(w->level, r));
+        ws_buffer(s_wstreak[r], m + s_wlay.streak[r], s_wlay.streak_w[r], WX_STREAK_H, LV_COLOR_FORMAT_A8);
+        ws_y(s_wstreak[r], wx_wind_streak_y(w->level, r));
     }
     for (int i = 0; i < WX_WIND_LEAVES; i++) {
         show_obj(s_wleaf[i], false);
@@ -570,7 +567,7 @@ static void wind_attach(const wx_wind_t *w)
     s_shown.wind_pose = 1;
     s_shown.sock_opa = INT_MIN;
     s_shown.sock_rgb = 0xFFFFFFFF;
-    lv_obj_invalidate(s_wbox);
+    ws_redraw(s_wbox);
 }
 
 static void days_attach(const wx_days_t *d)
@@ -579,8 +576,8 @@ static void days_attach(const wx_days_t *d)
     wx_days_layout(d, &s_dlay);
     const wx_days_cols_t *c = &s_dlay.c;
     wx_box_t a = s_dlay.area, sp = s_dlay.sprite;
-    lv_obj_set_pos(s_dbox, a.x0, a.y0);
-    lv_obj_set_size(s_dbox, a.x1 - a.x0, a.y1 - a.y0);
+    ws_pos(s_dbox, a.x0, a.y0);
+    ws_size(s_dbox, a.x1 - a.x0, a.y1 - a.y0);
     show_obj(s_dbox, s_dlay.n > 0);
     int temp_y = WX_DAYS_ROW_UP - font_face_36.line_height / 2;
     for (int i = 0; i < WX_DAYS; i++) {
@@ -591,21 +588,21 @@ static void days_attach(const wx_days_t *d)
         const wx_days_row_t *r = &d->row[i];
         wx_box_t rb = wx_days_row_box(&s_dlay, i, 0);
         int w = rb.x1 - rb.x0;
-        lv_obj_set_pos(s_drow[i], rb.x0, rb.y0);
-        lv_obj_set_size(s_drow[i], w, rb.y1 - rb.y0);
-        lv_canvas_set_buffer(s_dicon[i], m + s_dlay.at[i], sp.x1 - sp.x0, sp.y1 - sp.y0, LV_COLOR_FORMAT_RGB565A8);
-        lv_obj_set_pos(s_dicon[i], sp.x0 - rb.x0, sp.y0);
-        lv_label_set_text_static(s_dday[i], wx_weekday_name(r->wday));
-        lv_obj_align(s_dday[i], LV_ALIGN_TOP_LEFT, c->day_x - rb.x0, WX_DAYS_ROW_UP - lv_font_montserrat_30.line_height / 2);
-        lv_obj_align(s_dlo[i], LV_ALIGN_TOP_RIGHT, c->lo_x + c->lo_w - rb.x1, temp_y);
-        lv_obj_align(s_dhi[i], LV_ALIGN_TOP_LEFT, c->hi_x - rb.x0, temp_y);
+        ws_pos(s_drow[i], rb.x0, rb.y0);
+        ws_size(s_drow[i], w, rb.y1 - rb.y0);
+        ws_buffer(s_dicon[i], m + s_dlay.at[i], sp.x1 - sp.x0, sp.y1 - sp.y0, LV_COLOR_FORMAT_RGB565A8);
+        ws_pos(s_dicon[i], sp.x0 - rb.x0, sp.y0);
+        ws_text(s_dday[i], wx_weekday_name(r->wday));
+        ws_align(s_dday[i], LV_ALIGN_TOP_LEFT, c->day_x - rb.x0, WX_DAYS_ROW_UP - lv_font_montserrat_30.line_height / 2);
+        ws_align(s_dlo[i], LV_ALIGN_TOP_RIGHT, c->lo_x + c->lo_w - rb.x1, temp_y);
+        ws_align(s_dhi[i], LV_ALIGN_TOP_LEFT, c->hi_x - rb.x0, temp_y);
         show_obj(s_dpop[i], r->pop >= 0);
         if (r->pop < 0) continue;
         snprintf(s_dpop_txt[i], sizeof s_dpop_txt[i], "%d%%", r->pop);
-        lv_label_set_text_static(s_dpop[i], s_dpop_txt[i]);
-        lv_obj_align(s_dpop[i], LV_ALIGN_TOP_MID, c->icon_x + WX_DAYS_ICON / 2 - rb.x0 - w / 2, WX_DAYS_ROW_UP + WX_DAYS_POP_DY);
+        ws_text(s_dpop[i], s_dpop_txt[i]);
+        ws_align(s_dpop[i], LV_ALIGN_TOP_MID, c->icon_x + WX_DAYS_ICON / 2 - rb.x0 - w / 2, WX_DAYS_ROW_UP + WX_DAYS_POP_DY);
     }
-    lv_obj_invalidate(s_dbox);
+    ws_redraw(s_dbox);
 }
 
 static void sun_attach(void)
@@ -613,22 +610,22 @@ static void sun_attach(void)
     uint8_t *m = s_buf.scene;
     wx_sun_layout(&s_slay);
     wx_box_t r = s_slay.rays, b = s_slay.sun;
-    lv_canvas_set_buffer(s_srays, m + s_slay.rays_at, r.x1 - r.x0, r.y1 - r.y0, LV_COLOR_FORMAT_A8);
-    lv_obj_set_pos(s_srays, r.x0, r.y0);
-    lv_obj_set_pos(s_sbox, b.x0, b.y0);
-    lv_obj_set_size(s_sbox, b.x1 - b.x0, b.y1 - b.y0);
-    lv_canvas_set_buffer(s_ssun, m + s_slay.sun_at, b.x1 - b.x0, b.y1 - b.y0, LV_COLOR_FORMAT_RGB565A8);
+    ws_buffer(s_srays, m + s_slay.rays_at, r.x1 - r.x0, r.y1 - r.y0, LV_COLOR_FORMAT_A8);
+    ws_pos(s_srays, r.x0, r.y0);
+    ws_pos(s_sbox, b.x0, b.y0);
+    ws_size(s_sbox, b.x1 - b.x0, b.y1 - b.y0);
+    ws_buffer(s_ssun, m + s_slay.sun_at, b.x1 - b.x0, b.y1 - b.y0, LV_COLOR_FORMAT_RGB565A8);
     show_obj(s_srays, false);
     show_obj(s_sbox, true);
     s_shown.sun_dy = s_shown.sun_opa = s_shown.rays_opa = INT_MIN;
-    lv_obj_invalidate(s_sbox);
+    ws_redraw(s_sbox);
 }
 
 static void air_attach(const wx_air_t *a)
 {
     wx_box_t b = wx_air_petal_box();
-    lv_obj_set_pos(s_abox, b.x0, b.y0);
-    lv_obj_set_size(s_abox, b.x1 - b.x0, b.y1 - b.y0);
+    ws_pos(s_abox, b.x0, b.y0);
+    ws_size(s_abox, b.x1 - b.x0, b.y1 - b.y0);
     show_obj(s_abox, a->wilted);
     show_obj(s_apetal, false);
     s_shown.petal_x = s_shown.petal_y = s_shown.petal_rot = s_shown.petal_opa = INT_MIN;
@@ -645,7 +642,7 @@ static void face_kind(const wx_temp_t *t)
     s_unit_on = s_rain || s_cast || s_wind || s_sun || s_air;
     show_obj(s_thermo, !s_rain && !s_cast && !s_wind && !s_days && !s_sun && !s_air);
     show_obj(s_unit, s_rain);
-    lv_label_set_text_static(s_unit, "%");
+    ws_text(s_unit, "%");
     s_shown.unit = NULL;
     for (int s = 0; s < WX_SHEETS && !s_rain; s++) show_obj(s_sheet[s], false);
     for (int s = 0; s < WX_CAST_SIDES && !s_cast; s++) {
@@ -671,13 +668,13 @@ static void face_kind(const wx_temp_t *t)
     if (!s_air) show_obj(s_abox, false);
     bool rows = s_days && t->days.have;
     show_obj(s_value, !rows);
-    lv_obj_align(s_sub, LV_ALIGN_TOP_MID, 0, rows ? WX_DAYS_SUB_Y : SUB_Y);
+    ws_align(s_sub, LV_ALIGN_TOP_MID, 0, rows ? WX_DAYS_SUB_Y : SUB_Y);
     show_obj(s_drop, false);
     show_obj(s_clabel, false);
-    lv_label_set_recolor(s_sub, s_cast || s_wind);
+    ws_markup(s_sub, s_cast || s_wind);
     int unit = lv_font_get_glyph_width(&lv_font_montserrat_30, '%', 0) + UNIT_GAP;
     int deg = lv_font_get_glyph_width(&font_digits_96, 0x00B0, 0) + VALUE_SPACE;
-    lv_obj_align(s_value, LV_ALIGN_TOP_MID, s_rain ? -unit / 2 : s_cast || s_wind || s_days || s_sun || s_air ? 0 : deg / 2, VALUE_Y);
+    ws_align(s_value, LV_ALIGN_TOP_MID, s_rain ? -unit / 2 : s_cast || s_wind || s_days || s_sun || s_air ? 0 : deg / 2, VALUE_Y);
     s_shown.value[0] = 0;
     s_shown.value_w = -1;
 }
@@ -685,7 +682,7 @@ static void face_kind(const wx_temp_t *t)
 static void apply(const wx_temp_t *t, const wx_bake_out_t *o, int kind)
 {
     if (kind & WX_BAKE_SCENE) {
-        lv_canvas_set_buffer(s_bg, s_buf.bg, WX_FACE, WX_FACE, LV_COLOR_FORMAT_RGB565);
+        ws_buffer(s_bg, s_buf.bg, WX_FACE, WX_FACE, LV_COLOR_FORMAT_RGB565);
         for (int i = 0; i < WX_CLOUDS_MAX; i++) {
             bool on = i < o->nclouds;
             sprite(s_cl[i], on ? s_buf.scene + o->cloud_at[i] : s_none, on ? o->cloud[i] : (wx_box_t){0, 0, 0, 0});
@@ -701,7 +698,7 @@ static void apply(const wx_temp_t *t, const wx_bake_out_t *o, int kind)
     } else if (kind & WX_BAKE_RING) {
         wx_ring_blit(s_buf.ring, s_buf.bg);
     }
-    if (kind & (WX_BAKE_SCENE | WX_BAKE_RING)) lv_obj_invalidate(s_bg);
+    if (kind & (WX_BAKE_SCENE | WX_BAKE_RING)) ws_redraw(s_bg);
     if (kind & WX_BAKE_HERO) {
         s_front ^= 1;
         sprite(s_hero, s_hero_buf[s_front], o->hero);
@@ -735,27 +732,24 @@ static void shift_root(void)
 {
     int dx, dy;
     wx_shift_xy(&s_shift, &WX_SHIFT_SQUARE, &dx, &dy);
-    lv_obj_set_style_translate_x(s_root, dx, 0);
-    lv_obj_set_style_translate_y(s_root, dy, 0);
+    ws_shift(dx, dy);
 }
 
 static void set_value(const char *txt, uint32_t rgb)
 {
     if (strcmp(txt, s_shown.value) != 0) {
         strlcpy(s_shown.value, txt, sizeof s_shown.value);
-        lv_label_set_text_static(s_value, s_shown.value);
+        ws_text(s_value, s_shown.value);
         lv_point_t sz = {0};
         if (s_unit_on) lv_text_get_size(&sz, s_shown.value, &font_digits_96, VALUE_SPACE, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
         if (s_unit_on && sz.x != s_shown.value_w) {
             s_shown.value_w = sz.x;
-            lv_obj_update_layout(s_value);
-            lv_obj_align_to(s_unit, s_value, LV_ALIGN_OUT_RIGHT_BOTTOM, UNIT_GAP,
-                            lv_font_montserrat_30.base_line - font_digits_96.base_line);
+            ws_beside(s_unit, s_value, UNIT_GAP, lv_font_montserrat_30.base_line - font_digits_96.base_line);
         }
     }
     if (rgb != s_shown.value_rgb) {
         s_shown.value_rgb = rgb;
-        lv_obj_set_style_text_color(s_value, lv_color_hex(rgb), 0);
+        ws_color(s_value, rgb);
     }
 }
 
@@ -763,22 +757,22 @@ static void set_unit(uint32_t rgb)
 {
     if (rgb == s_shown.unit_rgb) return;
     s_shown.unit_rgb = rgb;
-    lv_obj_set_style_text_color(s_unit, lv_color_hex(rgb), 0);
+    ws_color(s_unit, rgb);
 }
 
 static void set_sub(const char *txt, uint32_t rgb, int opa)
 {
     if (strcmp(txt, s_shown.sub) != 0) {
         strlcpy(s_shown.sub, txt, sizeof s_shown.sub);
-        lv_label_set_text_static(s_sub, s_shown.sub);
+        ws_text(s_sub, s_shown.sub);
     }
     if (rgb != s_shown.sub_rgb) {
         s_shown.sub_rgb = rgb;
-        lv_obj_set_style_text_color(s_sub, lv_color_hex(rgb), 0);
+        ws_color(s_sub, rgb);
     }
     if (opa != s_shown.sub_opa) {
         s_shown.sub_opa = opa;
-        lv_obj_set_style_text_opa(s_sub, (lv_opa_t)opa, 0);
+        ws_opa(s_sub, (lv_opa_t)opa);
     }
 }
 
@@ -790,7 +784,7 @@ static void place_marker(float x, float y, bool on)
     if (mx == s_shown.marker_x && my == s_shown.marker_y) return;
     s_shown.marker_x = mx;
     s_shown.marker_y = my;
-    lv_obj_set_pos(s_marker, mx, my);
+    ws_pos(s_marker, mx, my);
 }
 
 static void set_marker(float frac, bool on)
@@ -807,12 +801,12 @@ static void set_unit_text(const char *u)
     show_obj(s_unit, u != NULL);
     int w = 0;
     if (u) {
-        lv_label_set_text_static(s_unit, u);
+        ws_text(s_unit, u);
         lv_point_t sz = {0};
         lv_text_get_size(&sz, u, &lv_font_montserrat_30, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
         w = sz.x + UNIT_GAP;
     }
-    lv_obj_align(s_value, LV_ALIGN_TOP_MID, -w / 2, VALUE_Y);
+    ws_align(s_value, LV_ALIGN_TOP_MID, -w / 2, VALUE_Y);
     s_shown.value[0] = 0;
     s_shown.value_w = -1;
 }
@@ -822,20 +816,20 @@ static void set_label(const wx_cast_t *c, int opa)
     if (strcmp(c->label, s_shown.label) != 0 || strcmp(c->sub, s_shown.label_sub) != 0) {
         strlcpy(s_shown.label, c->label, sizeof s_shown.label);
         strlcpy(s_shown.label_sub, c->sub, sizeof s_shown.label_sub);
-        lv_label_set_text_static(s_clabel, s_shown.label);
+        ws_text(s_clabel, s_shown.label);
         lv_point_t sz = {0}, sub = {0};
         lv_text_get_size(&sz, s_shown.label, &lv_font_montserrat_24, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
         lv_text_get_size(&sub, c->sub, &lv_font_montserrat_30, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_RECOLOR);
         int x, y;
         s_shown.label_clear = wx_cast_label_place(c->label_deg, sz.x, sz.y, wx_cast_sub_box(sub.x, sub.y), &x, &y);
-        lv_obj_set_pos(s_clabel, x, y);
+        ws_pos(s_clabel, x, y);
     }
     bool on = c->has_count && opa > 0 && s_shown.label_clear;
     show_obj(s_clabel, on);
     if (!on) return;
     if (opa != s_shown.label_opa) {
         s_shown.label_opa = opa;
-        lv_obj_set_style_text_opa(s_clabel, (lv_opa_t)opa, 0);
+        ws_opa(s_clabel, (lv_opa_t)opa);
     }
 }
 
@@ -848,12 +842,12 @@ static void set_drop(const wx_cast_t *c, double ta, int fo)
     if (q != s_shown.drop_q) {
         s_shown.drop_q = q;
         wx_box_t b = wx_paint_drop(&s_drop_img, (float)q / 4);
-        lv_obj_set_pos(s_drop, b.x0, b.y0);
-        lv_obj_invalidate(s_drop);
+        ws_pos(s_drop, b.x0, b.y0);
+        ws_redraw(s_drop);
     }
     if (opa != s_shown.drop_opa) {
         s_shown.drop_opa = opa;
-        lv_obj_set_style_image_opa(s_drop, (lv_opa_t)opa, 0);
+        ws_opa(s_drop, (lv_opa_t)opa);
     }
 }
 
@@ -866,8 +860,8 @@ static void set_cast(const wx_cast_t *c, int fo, int sprite_opa)
         const wx_cast_sheet_t *sh = wx_cast_sheet(c->variant, s);
         int dx = wx_cast_breathe(c->variant, s, k), opa = sprite_opa * wx_cast_gloom(c->variant, k) / 255;
         bool cloud = dx != s_shown.cast_dx[s] || opa != s_shown.cast_opa[s];
-        if (dx != s_shown.cast_dx[s]) lv_obj_set_x(s_cloud[s], s_clay.cloud[s].x0 + dx);
-        if (opa != s_shown.cast_opa[s]) lv_obj_set_style_image_opa(s_cloud[s], (lv_opa_t)opa, 0);
+        if (dx != s_shown.cast_dx[s]) ws_x(s_cloud[s], s_clay.cloud[s].x0 + dx);
+        if (opa != s_shown.cast_opa[s]) ws_opa(s_cloud[s], (lv_opa_t)opa);
         s_shown.cast_dx[s] = dx;
         s_shown.cast_opa[s] = opa;
         show_obj(s_csheet[s], rain);
@@ -875,15 +869,15 @@ static void set_cast(const wx_cast_t *c, int fo, int sprite_opa)
             int off = wx_cast_sheet_off(sh, c->snow, k);
             if (off != s_shown.cast_off[s]) {
                 s_shown.cast_off[s] = off;
-                lv_obj_set_y(s_cstrip[s][0], off - 2 * sh->h);
-                lv_obj_set_y(s_cstrip[s][1], off);
+                ws_y(s_cstrip[s][0], off - 2 * sh->h);
+                ws_y(s_cstrip[s][1], off);
             }
             if (gate != s_shown.cast_gate) {
-                lv_obj_set_style_image_opa(s_cstrip[s][0], (lv_opa_t)gate, 0);
-                lv_obj_set_style_image_opa(s_cstrip[s][1], (lv_opa_t)gate, 0);
+                ws_opa(s_cstrip[s][0], (lv_opa_t)gate);
+                ws_opa(s_cstrip[s][1], (lv_opa_t)gate);
             }
         }
-        if (cloud) lv_obj_invalidate(s_cbox[s]);
+        if (cloud) ws_redraw(s_cbox[s]);
     }
     if (rain) s_shown.cast_gate = gate;
 }
@@ -896,20 +890,20 @@ static void set_wind(const wx_wind_t *w, uint32_t rgb, int fo, int opa)
     if (f.pose != s_shown.wind_pose) {
         wx_box_t b = s_wlay.sock;
         s_shown.wind_pose = f.pose;
-        lv_canvas_set_buffer(s_wsock, s_buf.scene + s_wlay.fill[f.pose], b.x1 - b.x0, b.y1 - b.y0, LV_COLOR_FORMAT_A8);
-        lv_canvas_set_buffer(s_wdark, s_buf.scene + s_wlay.dark[f.pose], b.x1 - b.x0, b.y1 - b.y0, LV_COLOR_FORMAT_A8);
+        ws_buffer(s_wsock, s_buf.scene + s_wlay.fill[f.pose], b.x1 - b.x0, b.y1 - b.y0, LV_COLOR_FORMAT_A8);
+        ws_buffer(s_wdark, s_buf.scene + s_wlay.dark[f.pose], b.x1 - b.x0, b.y1 - b.y0, LV_COLOR_FORMAT_A8);
         dirty = true;
     }
     if (rgb != s_shown.sock_rgb) {
         s_shown.sock_rgb = rgb;
-        lv_obj_set_style_image_recolor(s_wsock, lv_color_hex(rgb), 0);
-        lv_obj_set_style_image_recolor(s_wdark, lv_color_hex(wx_wind_dark(rgb)), 0);
+        ws_color(s_wsock, rgb);
+        ws_color(s_wdark, wx_wind_dark(rgb));
         dirty = true;
     }
     if (opa != s_shown.sock_opa) {
         s_shown.sock_opa = opa;
-        lv_obj_set_style_image_opa(s_wsock, (lv_opa_t)opa, 0);
-        lv_obj_set_style_image_opa(s_wdark, (lv_opa_t)opa, 0);
+        ws_opa(s_wsock, (lv_opa_t)opa);
+        ws_opa(s_wdark, (lv_opa_t)opa);
         dirty = true;
     }
     for (int r = 0; r < s_wlay.nrows; r++) {
@@ -923,12 +917,12 @@ static void set_wind(const wx_wind_t *w, uint32_t rgb, int fo, int opa)
         }
         if (f.streak_dx[r] != s_shown.streak_dx[r]) {
             s_shown.streak_dx[r] = f.streak_dx[r];
-            lv_obj_set_x(s_wstreak[r], wx_wind_streak_x(w->level, r) + f.streak_dx[r]);
+            ws_x(s_wstreak[r], wx_wind_streak_x(w->level, r) + f.streak_dx[r]);
             dirty = true;
         }
         if (o != s_shown.streak_opa[r]) {
             s_shown.streak_opa[r] = o;
-            lv_obj_set_style_image_opa(s_wstreak[r], (lv_opa_t)o, 0);
+            ws_opa(s_wstreak[r], (lv_opa_t)o);
             dirty = true;
         }
     }
@@ -943,22 +937,22 @@ static void set_wind(const wx_wind_t *w, uint32_t rgb, int fo, int opa)
         }
         if (f.leaf_rot[i] != s_shown.leaf_rot[i]) {
             s_shown.leaf_rot[i] = f.leaf_rot[i];
-            lv_canvas_set_buffer(s_wleaf[i], s_buf.scene + s_wlay.leaf[f.leaf_rot[i]], WX_LEAF_BOX, WX_LEAF_BOX, LV_COLOR_FORMAT_A8);
+            ws_buffer(s_wleaf[i], s_buf.scene + s_wlay.leaf[f.leaf_rot[i]], WX_LEAF_BOX, WX_LEAF_BOX, LV_COLOR_FORMAT_A8);
             dirty = true;
         }
         if (f.leaf_x[i] != s_shown.leaf_x[i] || f.leaf_y[i] != s_shown.leaf_y[i]) {
             s_shown.leaf_x[i] = f.leaf_x[i];
             s_shown.leaf_y[i] = f.leaf_y[i];
-            lv_obj_set_pos(s_wleaf[i], f.leaf_x[i], f.leaf_y[i]);
+            ws_pos(s_wleaf[i], f.leaf_x[i], f.leaf_y[i]);
             dirty = true;
         }
         if (o != s_shown.leaf_opa[i]) {
             s_shown.leaf_opa[i] = o;
-            lv_obj_set_style_image_opa(s_wleaf[i], (lv_opa_t)o, 0);
+            ws_opa(s_wleaf[i], (lv_opa_t)o);
             dirty = true;
         }
     }
-    if (dirty) lv_obj_invalidate(s_wbox);
+    if (dirty) ws_redraw(s_wbox);
 }
 
 static void set_days(const wx_days_t *d, double ta, int fo)
@@ -970,12 +964,12 @@ static void set_days(const wx_days_t *d, double ta, int fo)
         int opa = f.opa[i] * fo / 255, dy = f.dy[i], lo = f.lo[i], hi = f.hi[i];
         if (opa != s_shown.day_opa[i]) {
             s_shown.day_opa[i] = opa;
-            lv_obj_set_style_opa(s_drow[i], (lv_opa_t)opa, 0);
+            ws_opa(s_drow[i], (lv_opa_t)opa);
             dirty = true;
         }
         if (dy != s_shown.day_dy[i]) {
             s_shown.day_dy[i] = dy;
-            lv_obj_set_y(s_drow[i], wx_days_row_box(&s_dlay, i, dy).y0);
+            ws_y(s_drow[i], wx_days_row_box(&s_dlay, i, dy).y0);
             dirty = true;
         }
         if (lo != s_shown.day_lo[i]) {
@@ -989,7 +983,7 @@ static void set_days(const wx_days_t *d, double ta, int fo)
             dirty = true;
         }
     }
-    if (dirty) lv_obj_invalidate(s_dbox);
+    if (dirty) ws_redraw(s_dbox);
 }
 
 static void set_sun(const wx_sun_t *sn, double ta, int fo)
@@ -1000,21 +994,21 @@ static void set_sun(const wx_sun_t *sn, double ta, int fo)
     show_obj(s_sbox, hero);
     if (f.dy != s_shown.sun_dy) {
         s_shown.sun_dy = f.dy;
-        lv_obj_set_y(s_ssun, f.dy);
+        ws_y(s_ssun, f.dy);
         dirty = true;
     }
     if (fo != s_shown.sun_opa) {
         s_shown.sun_opa = fo;
-        lv_obj_set_style_image_opa(s_ssun, (lv_opa_t)fo, 0);
+        ws_opa(s_ssun, (lv_opa_t)fo);
         dirty = true;
     }
     int rays = hero ? f.rays_opa * fo / 255 : 0;
     show_obj(s_srays, rays > 0);
     if (rays != s_shown.rays_opa) {
         s_shown.rays_opa = rays;
-        lv_obj_set_style_image_opa(s_srays, (lv_opa_t)rays, 0);
+        ws_opa(s_srays, (lv_opa_t)rays);
     }
-    if (dirty) lv_obj_invalidate(s_sbox);
+    if (dirty) ws_redraw(s_sbox);
 }
 
 static void set_air(const wx_air_t *aq, int fo)
@@ -1029,23 +1023,23 @@ static void set_air(const wx_air_t *aq, int fo)
     } else {
         if (p.rot != s_shown.petal_rot) {
             s_shown.petal_rot = p.rot;
-            lv_canvas_set_buffer(s_apetal, s_buf.scene + p.rot * WX_PETAL_BOX * WX_PETAL_BOX * 3, WX_PETAL_BOX, WX_PETAL_BOX,
+            ws_buffer(s_apetal, s_buf.scene + p.rot * WX_PETAL_BOX * WX_PETAL_BOX * 3, WX_PETAL_BOX, WX_PETAL_BOX,
                                  LV_COLOR_FORMAT_RGB565A8);
             dirty = true;
         }
         if (p.x != s_shown.petal_x || p.y != s_shown.petal_y) {
             s_shown.petal_x = p.x;
             s_shown.petal_y = p.y;
-            lv_obj_set_pos(s_apetal, p.x - b.x0, p.y - b.y0);
+            ws_pos(s_apetal, p.x - b.x0, p.y - b.y0);
             dirty = true;
         }
         if (p.opa != s_shown.petal_opa) {
             s_shown.petal_opa = p.opa;
-            lv_obj_set_style_image_opa(s_apetal, (lv_opa_t)p.opa, 0);
+            ws_opa(s_apetal, (lv_opa_t)p.opa);
             dirty = true;
         }
     }
-    if (dirty) lv_obj_invalidate(s_abox);
+    if (dirty) ws_redraw(s_abox);
 }
 
 static void set_mercury(float top, uint32_t rgb)
@@ -1055,24 +1049,24 @@ static void set_mercury(float top, uint32_t rgb)
     s_shown.merc_q = q;
     s_shown.merc_rgb = rgb;
     wx_paint_mercury(&s_thermo_img, q / 2.0f, rgb);
-    lv_obj_invalidate(s_thermo);
+    ws_redraw(s_thermo);
 }
 
 static void set_face_opa(int opa)
 {
     if (opa == s_shown.face_opa) return;
     s_shown.face_opa = opa;
-    lv_obj_set_style_image_opa(s_bg, (lv_opa_t)opa, 0);
-    lv_obj_set_style_image_opa(s_thermo, (lv_opa_t)opa, 0);
-    lv_obj_set_style_image_opa(s_marker, (lv_opa_t)opa, 0);
-    lv_obj_set_style_text_opa(s_value, (lv_opa_t)opa, 0);
-    lv_obj_set_style_text_opa(s_lo, (lv_opa_t)opa, 0);
-    lv_obj_set_style_text_opa(s_hi, (lv_opa_t)opa, 0);
-    lv_obj_set_style_text_opa(s_unit, (lv_opa_t)opa, 0);
+    ws_opa(s_bg, (lv_opa_t)opa);
+    ws_opa(s_thermo, (lv_opa_t)opa);
+    ws_opa(s_marker, (lv_opa_t)opa);
+    ws_opa(s_value, (lv_opa_t)opa);
+    ws_opa(s_lo, (lv_opa_t)opa);
+    ws_opa(s_hi, (lv_opa_t)opa);
+    ws_opa(s_unit, (lv_opa_t)opa);
     for (int s = 0; s < WX_SHEETS; s++) {
-        lv_obj_set_style_image_opa(s_top[s], (lv_opa_t)opa, 0);
-        lv_obj_set_style_image_opa(s_bottom[s], (lv_opa_t)opa, 0);
-        lv_obj_set_style_image_opa(s_cover[s], (lv_opa_t)opa, 0);
+        ws_opa(s_top[s], (lv_opa_t)opa);
+        ws_opa(s_bottom[s], (lv_opa_t)opa);
+        ws_opa(s_cover[s], (lv_opa_t)opa);
     }
 }
 
@@ -1080,12 +1074,12 @@ static void set_sprites(int opa, bool drift)
 {
     if (opa != s_shown.sprite_opa) {
         s_shown.sprite_opa = opa;
-        lv_obj_set_style_image_opa(s_hero, (lv_opa_t)opa, 0);
-        for (int i = 0; i < WX_CLOUDS_MAX; i++) lv_obj_set_style_image_opa(s_cl[i], (lv_opa_t)opa, 0);
+        ws_opa(s_hero, (lv_opa_t)opa);
+        for (int i = 0; i < WX_CLOUDS_MAX; i++) ws_opa(s_cl[i], (lv_opa_t)opa);
     }
     int i = drift ? wx_drift_step(&s_cd) : -1;
     if (i < 0) return;
-    lv_obj_set_pos(s_cl[i], s_out.cloud[i].x0 + s_cd.dx[i], s_out.cloud[i].y0 + s_cd.dy[i]);
+    ws_pos(s_cl[i], s_out.cloud[i].x0 + s_cd.dx[i], s_out.cloud[i].y0 + s_cd.dy[i]);
 }
 
 static void set_rain(const wx_rain_t *r, int opa, bool shown)
@@ -1099,27 +1093,27 @@ static void set_rain(const wx_rain_t *r, int opa, bool shown)
     s_shown.rain_opa = opa;
     for (int s = 0; s < WX_SHEETS; s++) {
         if (op.strip_y[s]) {
-            lv_obj_set_y(s_strip[s][0], op.strip_top[s][0]);
-            lv_obj_set_y(s_strip[s][1], op.strip_top[s][1]);
+            ws_y(s_strip[s][0], op.strip_top[s][0]);
+            ws_y(s_strip[s][1], op.strip_top[s][1]);
         }
         if (op.opa) {
-            lv_obj_set_style_image_opa(s_strip[s][0], (lv_opa_t)op.layer_opa, 0);
-            lv_obj_set_style_image_opa(s_strip[s][1], (lv_opa_t)op.layer_opa, 0);
+            ws_opa(s_strip[s][0], (lv_opa_t)op.layer_opa);
+            ws_opa(s_strip[s][1], (lv_opa_t)op.layer_opa);
         }
     }
     for (int i = 0; i < WX_DRIPS; i++) {
         if (op.drip_buf[i])
-            lv_canvas_set_buffer(s_drip[i], s_buf.scene + s_lay.drip[op.drip_pose[i]], WX_DRIP_W, WX_DRIP_H, LV_COLOR_FORMAT_A8);
-        if (op.drip_y[i]) lv_obj_set_y(s_drip[i], op.drip_top[i]);
-        if (op.drip_opa[i]) lv_obj_set_style_image_opa(s_drip[i], (lv_opa_t)op.drip_alpha[i], 0);
+            ws_buffer(s_drip[i], s_buf.scene + s_lay.drip[op.drip_pose[i]], WX_DRIP_W, WX_DRIP_H, LV_COLOR_FORMAT_A8);
+        if (op.drip_y[i]) ws_y(s_drip[i], op.drip_top[i]);
+        if (op.drip_opa[i]) ws_opa(s_drip[i], (lv_opa_t)op.drip_alpha[i]);
         show_obj(s_drip[i], op.drip_on[i]);
     }
     for (int n = 0; n < WX_SPLASHES; n++) {
-        if (op.splash_y[n]) lv_obj_set_y(s_splash[n], op.splash_top[n]);
-        if (op.splash_opa[n]) lv_obj_set_style_image_opa(s_splash[n], (lv_opa_t)op.splash_alpha[n], 0);
+        if (op.splash_y[n]) ws_y(s_splash[n], op.splash_top[n]);
+        if (op.splash_opa[n]) ws_opa(s_splash[n], (lv_opa_t)op.splash_alpha[n]);
         show_obj(s_splash[n], op.splash_on[n]);
     }
-    if (op.opa) lv_obj_set_style_image_opa(s_bolt, (lv_opa_t)op.layer_opa, 0);
+    if (op.opa) ws_opa(s_bolt, (lv_opa_t)op.layer_opa);
     show_obj(s_bolt, op.bolt_on);
     s_shown.rain = f;
 }
@@ -1127,7 +1121,7 @@ static void set_rain(const wx_rain_t *r, int opa, bool shown)
 static void paint(const wx_temp_t *t, const wx_obs_t *obs, bool offline, int fo)
 {
     set_face_opa(fo);
-    double ta = floor(s_t * ARRIVE_FPS) / ARRIVE_FPS;
+    double ta = s_direct ? s_t : floor(s_t * ARRIVE_FPS) / ARRIVE_FPS;
     double a = wx_arrive(ta);
     double tf = floor(s_t * FADE_FPS) / FADE_FPS;
     int sprite_opa = (int)lround(fo * wx_arrive(tf));
@@ -1260,9 +1254,12 @@ void temp_face_show(bool on)
         s_face = -1;
     }
     int64_t hide = timing_now();
+    ws_begin(false);
     if (!on) show_obj(s_root, false);
+    ws_end();
     if (!on) timing_add(SPAN_WX_HIDE, timing_now() - hide);
     act(wx_job_show(&s_job, on));
+    ws_end();
 }
 
 void temp_face_set_list(const uint8_t *ids, int n) { wx_face_list_set(&s_faces.list, ids, n); }
@@ -1275,7 +1272,14 @@ void temp_face_turn(int detents)
 
 int temp_face_picked(void) { return s_faces.pick; }
 
-bool temp_face_loading(void) { return s_root && s_job.visible && s_job.bufs && lv_obj_has_flag(s_root, LV_OBJ_FLAG_HIDDEN); }
+bool temp_face_loading(void) { return s_root && s_job.visible && s_job.bufs && !ws_shown(s_root); }
+
+bool temp_face_arriving(void) { return s_root && s_job.visible && ws_shown(s_root) && s_t > 0 && s_t < WX_ARRIVE_S + SUB_FADE_S; }
+
+void temp_face_sync(void)
+{
+    if (s_root) ws_sync();
+}
 
 int temp_face_resolved(void) { return s_root && s_job.visible ? s_face : -1; }
 
@@ -1288,7 +1292,10 @@ void temp_face_pick(int face)
 
 void temp_face_hold(bool hold)
 {
-    if (s_root) act(wx_job_hold(&s_job, hold));
+    if (!s_root) return;
+    ws_begin(false);
+    act(wx_job_hold(&s_job, hold));
+    ws_end();
 }
 
 static void note_late(void)
@@ -1301,9 +1308,8 @@ static void note_late(void)
     }
 }
 
-void temp_face_update(const wx_obs_t *obs, bool offline, double dt)
+static void update(const wx_obs_t *obs, bool offline, double dt)
 {
-    if (!s_root) return;
     if (!isfinite(dt) || dt < 0) dt = 0;
     wx_temp_t t = {0};
     if (s_job.visible) {
@@ -1321,7 +1327,7 @@ void temp_face_update(const wx_obs_t *obs, bool offline, double dt)
     if (!page_fx_wipe_start()) s_t += dt;
     if (s_t >= WX_ARRIVE_S) wx_drift_tick(&s_cd, dt);
     int tick = (int)floor(s_t * ARRIVE_FPS);
-    if (s_t < WX_ARRIVE_S + SUB_FADE_S && tick == s_tick && s_job.opa == s_shown.face_opa) return;
+    if (!s_direct && s_t < WX_ARRIVE_S + SUB_FADE_S && tick == s_tick && s_job.opa == s_shown.face_opa) return;
     s_tick = tick;
     paint(wx_job_late(&s_job) & WX_BAKE_SCENE ? &s_io.key : &t, obs, offline, s_job.opa);
     show_obj(s_root, true);
@@ -1329,6 +1335,16 @@ void temp_face_update(const wx_obs_t *obs, bool offline, double dt)
         timing_add(SPAN_WX_READY, timing_now() - s_open_us);
         s_open_us = 0;
     }
+}
+
+bool temp_face_update(const wx_obs_t *obs, bool offline, double dt)
+{
+    if (!s_root) return false;
+    lv_area_t dots;
+    s_direct = s_job.visible && page_fx_resting() && page_fx_clear(&dots);
+    ws_begin(s_direct);
+    update(obs, offline, dt);
+    return ws_end();
 }
 
 void page_weather_show(bool on) { temp_face_show(on); }

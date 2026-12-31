@@ -241,8 +241,8 @@ if [ -n "$WIRING" ]; then
 fi
 echo "cJSON hook wiring: app_main sets PSRAM-first hooks before anything parses"
 TFC="$D/../../main/temp_face.c"
-body "$TFC" temp_face_update | grep -qF 'if (wx_shift_tick(&s_shift, &WX_SHIFT_SQUARE, page_fx_drift_dt(dt))) shift_root();' || WIRING="$WIRING update-steps-the-burn-in-shift"
-body "$TFC" shift_root | grep -qF 'lv_obj_set_style_translate_y(s_root, dy, 0);' || WIRING="$WIRING shift-moves-the-root"
+body "$TFC" update | grep -qF 'if (wx_shift_tick(&s_shift, &WX_SHIFT_SQUARE, page_fx_drift_dt(dt))) shift_root();' || WIRING="$WIRING update-steps-the-burn-in-shift"
+body "$TFC" shift_root | grep -qF 'ws_shift(dx, dy);' || WIRING="$WIRING shift-moves-the-root"
 [ "$(grep -c 'wx_bake(' "$TFC")" -eq 1 ] && body "$TFC" bake_task | grep -qF 'wx_bake(t, s_io.kind, &s_buf, &s_io.out);' ||
     WIRING="$WIRING wx_bake-only-in-bake_task"
 body "$TFC" bake_task | awk '/s_yield_at = t0;/ {y = NR} /wx_bake\(/ {p = NR} END {exit !(y && p > y)}' &&
@@ -266,24 +266,29 @@ grep -qE 'atomic_|JOB_(IDLE|BUSY|DONE)' "$TFC" && WIRING="$WIRING job-state-only
 grep -qF 'static wx_job_t s_job;' "$TFC" || WIRING="$WIRING job-state-in-internal-RAM"
 body "$TFC" temp_face_show | grep -qF 'act(wx_job_show(&s_job, on));' || WIRING="$WIRING show-through-wx_job"
 body "$TFC" temp_face_hold | grep -qF 'act(wx_job_hold(&s_job, hold));' || WIRING="$WIRING hold-through-wx_job"
-body "$TFC" temp_face_update | grep -qF 'int a = wx_job_step(&s_job, &t, dt);' || WIRING="$WIRING update-steps-wx_job"
-body "$TFC" temp_face_update | awk '/^    wx_job_opening\(&s_job, s_opening\);$/ {o = NR} /wx_job_step\(/ {s = NR} END {exit !(o && s > o)}' ||
+body "$TFC" update | grep -qF 'int a = wx_job_step(&s_job, &t, dt);' || WIRING="$WIRING update-steps-wx_job"
+body "$TFC" update | awk '/^    wx_job_opening\(&s_job, s_opening\);$/ {o = NR} /wx_job_step\(/ {s = NR} END {exit !(o && s > o)}' ||
     WIRING="$WIRING update-tells-wx_job-the-page-is-opening-before-the-step"
-body "$TFC" temp_face_update | grep -qF 'if (!(a & WX_DO_PAINT)) return;' || WIRING="$WIRING update-paints-only-on-WX_DO_PAINT"
-body "$TFC" temp_face_update | grep -qF 'wx_temp_listed(obs, s_job.baked ? &s_io.key : NULL, s_faces.pick, &s_faces.list, &t);' ||
+body "$TFC" update | grep -qF 'if (!(a & WX_DO_PAINT)) return;' || WIRING="$WIRING update-paints-only-on-WX_DO_PAINT"
+body "$TFC" update | grep -qF 'wx_temp_listed(obs, s_job.baked ? &s_io.key : NULL, s_faces.pick, &s_faces.list, &t);' ||
     WIRING="$WIRING update-keeps-the-shown-band-on-the-picked-face"
-body "$TFC" temp_face_update | grep -qxF '        s_face = t.face;' || WIRING="$WIRING update-records-the-shown-face"
+body "$TFC" update | grep -qxF '        s_face = t.face;' || WIRING="$WIRING update-records-the-shown-face"
 body "$TFC" temp_face_show | grep -qF 'wx_faces_open(&s_faces);' && body "$TFC" temp_face_show | grep -qxF '        s_face = -1;' ||
     WIRING="$WIRING show-opens-on-the-auto-face-and-forgets-the-last-face"
-body "$TFC" temp_face_update | grep -qxF '    if (s_job.visible) {' || WIRING="$WIRING update-resolves-the-face-without-buffers-too"
+body "$TFC" update | grep -qxF '    if (s_job.visible) {' || WIRING="$WIRING update-resolves-the-face-without-buffers-too"
 body "$TFC" temp_face_turn | grep -qF 'if (wx_faces_turn(&s_faces, wx_job_face(&s_job), s_face, detents)) wx_job_cut(&s_job);' &&
     body "$TFC" temp_face_pick | grep -qF 'if (face != WXF_AUTO && wx_job_face(&s_job) != face) wx_job_cut(&s_job);' &&
     [ "$(grep -c 'wx_job_cut(' "$TFC")" -eq 2 ] || WIRING="$WIRING turn-and-demo-pick-cut-only-on-a-new-face"
 body "$TFC" act | awk '/if \(a & WX_DO_ARRIVE\) \{/ {on = 1} on && /s_t = 0;/ {t = 1} on && /s_tick = -1;/ {k = 1} END {exit !(t && k)}' ||
     WIRING="$WIRING act-replays-the-arrival"
+body "$TFC" temp_face_update | awk '/^    ws_begin\(s_direct\);$/ {b = NR} /^    update\(obs, offline, dt\);$/ {u = NR} /^    return ws_end\(\);$/ {e = NR} END {exit !(b && u == b + 1 && e == u + 1)}' &&
+    body "$TFC" temp_face_update | grep -qxF '    s_direct = s_job.visible && page_fx_resting() && page_fx_clear(&dots);' ||
+    WIRING="$WIRING the-weather-page-paints-only-at-rest-with-nothing-over-it"
+grep -qxF '    if (temp_face_update(have_wx ? &wx : NULL, offline, dt)) s_refresh = REFRESH_NOW;' "$MAINC" || WIRING="$WIRING a-weather-step-refreshes-at-once"
+body "$D/../../main/screen_snap.c" screen_snap_frame | awk '/^    temp_face_sync\(\);$/ {s = NR} /lv_snapshot_take\(/ {t = NR} END {exit !(s && t == s + 1)}' || WIRING="$WIRING a-snapshot-reads-the-weather-objects-after-a-catch-up"
 body "$TFC" page_weather_input | grep -qF 'if (in->detents) temp_face_turn(in->detents);' ||
     WIRING="$WIRING weather-page-turns-switch-faces"
-body "$TFC" temp_face_update | grep -qxF '    paint(wx_job_late(&s_job) & WX_BAKE_SCENE ? &s_io.key : &t, obs, offline, s_job.opa);' ||
+body "$TFC" update | grep -qxF '    paint(wx_job_late(&s_job) & WX_BAKE_SCENE ? &s_io.key : &t, obs, offline, s_job.opa);' ||
     WIRING="$WIRING update-paints-at-the-job-opa-and-the-scene-on-screen-while-another-waits"
 for ACT in 'if (a & WX_DO_RELEASE) release();' 'wx_job_acquired(&s_job, ok);' 'if (a & WX_DO_DETACH) detach();' \
     'if (a & WX_DO_BAKE) xTaskNotifyGive(s_task);' 'if (a & WX_DO_APPLY) apply(&s_io.key, &s_io.out, s_io.kind);'; do
@@ -293,18 +298,18 @@ done
 body "$TFC" detach | grep -qF 'show_obj(s_root, false);' || WIRING="$WIRING detach-hides-the-face"
 for CV in s_bg s_hero 's_cl[i]' 's_strip[s][0]' 's_strip[s][1]' 's_top[s]' 's_bottom[s]' 's_cover[s]' 's_drip[i]' \
     's_splash[n]' s_bolt; do
-    body "$TFC" detach | grep -qF "lv_canvas_set_buffer($CV, s_none, " || WIRING="$WIRING detach-$CV"
+    body "$TFC" detach | grep -qF "ws_buffer($CV, s_none, " || WIRING="$WIRING detach-$CV"
 done
-RAIN_CV='lv_canvas_set_buffer\(s_(strip|top|bottom|cover|splash|bolt|drip)'
+RAIN_CV='ws_buffer\(s_(strip|top|bottom|cover|splash|bolt|drip)'
 [ "$(grep -cE "$RAIN_CV" "$TFC")" -eq $(( $(body "$TFC" detach | grep -cE "$RAIN_CV") + $(body "$TFC" rain_attach | grep -cE "$RAIN_CV") +
     $(body "$TFC" set_rain | grep -cE "$RAIN_CV") )) ] && ! body "$TFC" detach | grep -E "$RAIN_CV" | grep -vqF 's_none, ' ||
     WIRING="$WIRING rain-layers-attach-only-in-rain_attach-and-set_rain"
 body "$TFC" apply | grep -qF 'if (t->rain.on) rain_attach(&t->rain);' || WIRING="$WIRING rain-attaches-on-a-scene-apply"
 body "$TFC" apply | grep -qF 'if (t->cast.on) cast_attach(&t->cast);' || WIRING="$WIRING forecast-attaches-on-a-scene-apply"
 for CV in 's_cloud[s]' 's_cstrip[s][0]' 's_cstrip[s][1]' 's_ctop[s]' 's_cbottom[s]'; do
-    body "$TFC" detach | grep -qF "lv_canvas_set_buffer($CV, s_none, " || WIRING="$WIRING detach-$CV"
+    body "$TFC" detach | grep -qF "ws_buffer($CV, s_none, " || WIRING="$WIRING detach-$CV"
 done
-CAST_CV='lv_canvas_set_buffer\(s_(cloud|cstrip|ctop|cbottom)'
+CAST_CV='ws_buffer\(s_(cloud|cstrip|ctop|cbottom)'
 [ "$(grep -cE "$CAST_CV" "$TFC")" -eq $(( $(body "$TFC" detach | grep -cE "$CAST_CV") + $(body "$TFC" cast_attach | grep -cE "$CAST_CV") )) ] &&
     body "$TFC" cast_attach | grep -qF 'uint8_t *m = s_buf.scene;' || WIRING="$WIRING forecast-layers-attach-only-in-cast_attach-from-the-scene-buffer"
 body "$TFC" paint | grep -qF 'const wx_cast_t *c = wx_cast_same_scene(&t->cast, &s_io.key.cast) ? &t->cast : &s_io.key.cast;' ||
@@ -312,15 +317,15 @@ body "$TFC" paint | grep -qF 'const wx_cast_t *c = wx_cast_same_scene(&t->cast, 
 body "$TFC" paint | grep -qF 'const char *unit = wx_cast_value(c, wx_count_step(wx_cast_count_n(c), ta), txt, sizeof txt, &rgb);' &&
     body "$TFC" paint | grep -qF 'set_unit_text(unit);' || WIRING="$WIRING forecast-value-and-unit-from-wx_cast_value"
 body "$TFC" set_cast | grep -qF 'bool rain = fo == 255 && gate > 0 && !c->dry;' || WIRING="$WIRING forecast-sheets-hidden-while-fading-and-when-dry"
-body "$TFC" set_cast | grep -qF 'if (cloud) lv_obj_invalidate(s_cbox[s]);' || WIRING="$WIRING forecast-cloud-and-sheet-in-one-area"
+body "$TFC" set_cast | grep -qF 'if (cloud) ws_redraw(s_cbox[s]);' || WIRING="$WIRING forecast-cloud-and-sheet-in-one-area"
 body "$TFC" set_label | grep -qF 'lv_text_get_size(&sub, c->sub, &lv_font_montserrat_30, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_RECOLOR);' &&
     body "$TFC" set_label | grep -qF 's_shown.label_clear = wx_cast_label_place(c->label_deg, sz.x, sz.y, wx_cast_sub_box(sub.x, sub.y), &x, &y);' &&
     body "$TFC" set_label | grep -qF 'bool on = c->has_count && opa > 0 && s_shown.label_clear;' || WIRING="$WIRING forecast-label-clears-the-sub-line"
 body "$TFC" apply | grep -qF 'if (t->wind.on) wind_attach(&t->wind);' || WIRING="$WIRING wind-attaches-on-a-scene-apply"
 for CV in s_wsock s_wdark 's_wstreak[r]' 's_wleaf[i]'; do
-    body "$TFC" detach | grep -qF "lv_canvas_set_buffer($CV, s_none, " || WIRING="$WIRING detach-$CV"
+    body "$TFC" detach | grep -qF "ws_buffer($CV, s_none, " || WIRING="$WIRING detach-$CV"
 done
-WIND_CV='lv_canvas_set_buffer\(s_w(sock|dark|streak|leaf)'
+WIND_CV='ws_buffer\(s_w(sock|dark|streak|leaf)'
 [ "$(grep -cE "$WIND_CV" "$TFC")" -eq $(( $(body "$TFC" detach | grep -cE "$WIND_CV") + $(body "$TFC" wind_attach | grep -cE "$WIND_CV") +
     $(body "$TFC" set_wind | grep -cE "$WIND_CV") )) ] && body "$TFC" wind_attach | grep -qF 'uint8_t *m = s_buf.scene;' &&
     [ "$(body "$TFC" set_wind | grep -cF 's_buf.scene + s_wlay.')" -eq 3 ] || WIRING="$WIRING wind-layers-attach-only-from-the-scene-buffer"
@@ -328,31 +333,31 @@ body "$TFC" paint | grep -qF 'const wx_wind_t *w = wx_wind_same_scene(&t->wind, 
     WIRING="$WIRING paint-keeps-the-baked-wind-while-fading-out"
 body "$TFC" set_wind | grep -qF 'wx_wind_frame(w->level, w->have && fo == 255 ? (int)floor(s_t * WX_WIND_FPS) : -1, &f);' ||
     WIRING="$WIRING wind-moves-only-with-data-at-full-opacity"
-body "$TFC" set_wind | grep -qF 'if (dirty) lv_obj_invalidate(s_wbox);' && [ "$(grep -c 'lv_obj_invalidate(s_wbox);' "$TFC")" -eq 2 ] ||
+body "$TFC" set_wind | grep -qF 'if (dirty) ws_redraw(s_wbox);' && [ "$(grep -c 'ws_redraw(s_wbox);' "$TFC")" -eq 2 ] ||
     WIRING="$WIRING wind-redraws-one-box"
 body "$TFC" apply | grep -qF 'if (t->days.on) days_attach(&t->days);' || WIRING="$WIRING days-attach-on-a-scene-apply"
-body "$TFC" detach | grep -qF 'lv_canvas_set_buffer(s_dicon[i], s_none, ' || WIRING="$WIRING detach-s_dicon[i]"
-[ "$(grep -c 'lv_canvas_set_buffer(s_dicon' "$TFC")" -eq 2 ] && body "$TFC" days_attach | grep -qF 'uint8_t *m = s_buf.scene;' &&
-    body "$TFC" days_attach | grep -qF 'lv_canvas_set_buffer(s_dicon[i], m + s_dlay.at[i], ' || WIRING="$WIRING days-sprites-attach-only-from-the-scene-buffer"
+body "$TFC" detach | grep -qF 'ws_buffer(s_dicon[i], s_none, ' || WIRING="$WIRING detach-s_dicon[i]"
+[ "$(grep -c 'ws_buffer(s_dicon' "$TFC")" -eq 2 ] && body "$TFC" days_attach | grep -qF 'uint8_t *m = s_buf.scene;' &&
+    body "$TFC" days_attach | grep -qF 'ws_buffer(s_dicon[i], m + s_dlay.at[i], ' || WIRING="$WIRING days-sprites-attach-only-from-the-scene-buffer"
 body "$TFC" paint | grep -qF 'const wx_days_t *d = &s_io.key.days;' || WIRING="$WIRING paint-shows-the-baked-days"
 body "$TFC" face_kind | grep -qxF '    bool rows = s_days && t->days.have;' && body "$TFC" face_kind | grep -qxF '    show_obj(s_value, !rows);' &&
     [ "$(grep -c 'show_obj(s_value, ' "$TFC")" -eq 1 ] || WIRING="$WIRING days-hide-the-value-under-the-rows"
-body "$TFC" face_kind | grep -qxF '    lv_obj_align(s_sub, LV_ALIGN_TOP_MID, 0, rows ? WX_DAYS_SUB_Y : SUB_Y);' || WIRING="$WIRING days-sub-line-under-the-rows"
+body "$TFC" face_kind | grep -qxF '    ws_align(s_sub, LV_ALIGN_TOP_MID, 0, rows ? WX_DAYS_SUB_Y : SUB_Y);' || WIRING="$WIRING days-sub-line-under-the-rows"
 [ "$(body "$TFC" apply | grep -A2 -xF '    if (t->cast.on || t->days.on || t->air.on) {')" = "$(printf '%s\n' \
     '    if (t->cast.on || t->days.on || t->air.on) {' '        show_obj(s_lo, false);' '        show_obj(s_hi, false);')" ] ||
     WIRING="$WIRING days-and-air-hide-the-gauge-end-labels"
-body "$TFC" set_days | grep -qxF '    wx_days_frame(d, ta, &f);' && body "$TFC" set_days | grep -qxF '            lv_obj_set_y(s_drow[i], wx_days_row_box(&s_dlay, i, dy).y0);' &&
+body "$TFC" set_days | grep -qxF '    wx_days_frame(d, ta, &f);' && body "$TFC" set_days | grep -qxF '            ws_y(s_drow[i], wx_days_row_box(&s_dlay, i, dy).y0);' &&
     body "$TFC" days_attach | grep -qxF '        wx_box_t rb = wx_days_row_box(&s_dlay, i, 0);' &&
-    body "$TFC" days_attach | grep -qxF '        lv_obj_set_pos(s_drow[i], rb.x0, rb.y0);' &&
-    body "$TFC" days_attach | grep -qxF '        lv_obj_set_size(s_drow[i], w, rb.y1 - rb.y0);' || WIRING="$WIRING days-rows-from-the-host-model"
+    body "$TFC" days_attach | grep -qxF '        ws_pos(s_drow[i], rb.x0, rb.y0);' &&
+    body "$TFC" days_attach | grep -qxF '        ws_size(s_drow[i], w, rb.y1 - rb.y0);' || WIRING="$WIRING days-rows-from-the-host-model"
 body "$TFC" set_days | grep -qF 'int opa = f.opa[i] * fo / 255, dy = f.dy[i], lo = f.lo[i], hi = f.hi[i];' || WIRING="$WIRING days-rows-fade-with-the-face"
-body "$TFC" set_days | grep -qF 'if (dirty) lv_obj_invalidate(s_dbox);' && [ "$(grep -c 'lv_obj_invalidate(s_dbox);' "$TFC")" -eq 2 ] ||
+body "$TFC" set_days | grep -qF 'if (dirty) ws_redraw(s_dbox);' && [ "$(grep -c 'ws_redraw(s_dbox);' "$TFC")" -eq 2 ] ||
     WIRING="$WIRING days-redraw-one-box"
 body "$TFC" apply | grep -qxF '        if (t->sun.on) sun_attach();' || WIRING="$WIRING sun-attaches-on-a-scene-apply"
 for CV in s_srays s_ssun; do
-    body "$TFC" detach | grep -qF "lv_canvas_set_buffer($CV, s_none, " || WIRING="$WIRING detach-$CV"
+    body "$TFC" detach | grep -qF "ws_buffer($CV, s_none, " || WIRING="$WIRING detach-$CV"
 done
-SUN_CV='lv_canvas_set_buffer\(s_s(rays|sun), '
+SUN_CV='ws_buffer\(s_s(rays|sun), '
 [ "$(grep -cE "$SUN_CV" "$TFC")" -eq 4 ] && [ "$(body "$TFC" sun_attach | grep -cE "$SUN_CV")" -eq 2 ] &&
     body "$TFC" sun_attach | grep -qxF '    uint8_t *m = s_buf.scene;' || WIRING="$WIRING sun-sprites-attach-only-from-the-scene-buffer"
 body "$TFC" sun_create | grep -qxF '    s_ssun = canvas(s_sbox, LV_COLOR_FORMAT_RGB565A8);' &&
@@ -369,13 +374,13 @@ body "$TFC" paint | grep -qxF '        const char *unit = wx_sun_value(sn, wx_co
 body "$TFC" paint | grep -qxF '        set_marker(sn->frac * (float)a, sn->have && sn->has_now);' && body "$TFC" paint | grep -qxF '        set_sun(sn, ta, fo);' ||
     WIRING="$WIRING sun-marker-and-arrival"
 body "$TFC" paint | grep -qF 's_sun ? sn->sub_rgb : ' || WIRING="$WIRING sun-sub-line-colour"
-body "$TFC" set_sun | grep -qxF '    wx_sun_frame(ta, &f);' && body "$TFC" set_sun | grep -qxF '        lv_obj_set_y(s_ssun, f.dy);' &&
+body "$TFC" set_sun | grep -qxF '    wx_sun_frame(ta, &f);' && body "$TFC" set_sun | grep -qxF '        ws_y(s_ssun, f.dy);' &&
     body "$TFC" set_sun | grep -qxF '    int rays = hero ? f.rays_opa * fo / 255 : 0;' || WIRING="$WIRING sun-frames-from-the-host-model"
 body "$TFC" set_sun | grep -qxF '    bool hero = wx_sun_hero(sn), dirty = false;' && body "$TFC" set_sun | grep -qxF '    show_obj(s_sbox, hero);' &&
     body "$TFC" set_sun | grep -qxF '    show_obj(s_srays, rays > 0);' || WIRING="$WIRING sun-and-rays-shown-only-with-a-sun"
-body "$TFC" set_sun | grep -qxF '        lv_obj_set_style_image_opa(s_ssun, (lv_opa_t)fo, 0);' &&
-    body "$TFC" set_sun | grep -qxF '        lv_obj_set_style_image_opa(s_srays, (lv_opa_t)rays, 0);' || WIRING="$WIRING sun-and-rays-fade"
-for LINE in 'lv_obj_set_pos(s_srays, r.x0, r.y0);' 'lv_obj_set_pos(s_sbox, b.x0, b.y0);' 'lv_obj_set_size(s_sbox, b.x1 - b.x0, b.y1 - b.y0);' \
+body "$TFC" set_sun | grep -qxF '        ws_opa(s_ssun, (lv_opa_t)fo);' &&
+    body "$TFC" set_sun | grep -qxF '        ws_opa(s_srays, (lv_opa_t)rays);' || WIRING="$WIRING sun-and-rays-fade"
+for LINE in 'ws_pos(s_srays, r.x0, r.y0);' 'ws_pos(s_sbox, b.x0, b.y0);' 'ws_size(s_sbox, b.x1 - b.x0, b.y1 - b.y0);' \
     'show_obj(s_sbox, true);' 's_shown.sun_dy = s_shown.sun_opa = s_shown.rays_opa = INT_MIN;'; do
     body "$TFC" sun_attach | grep -qxF "    $LINE" || WIRING="$WIRING sun_attach:$LINE"
 done
@@ -387,21 +392,21 @@ body "$TFC" face_kind | grep -qxF '    s_unit_on = s_rain || s_cast || s_wind ||
 body "$TFC" apply | grep -qxF '        strlcpy(s_lo_txt, t->sun.rise, sizeof s_lo_txt);' && body "$TFC" apply | grep -qxF '        strlcpy(s_hi_txt, t->sun.set, sizeof s_hi_txt);' ||
     WIRING="$WIRING sun-end-label-texts"
 body "$TFC" temp_face_create | grep -qxF '    sun_create();' || WIRING="$WIRING sun-objects-created"
-body "$TFC" set_sun | grep -qxF '    if (dirty) lv_obj_invalidate(s_sbox);' && [ "$(grep -c 'lv_obj_invalidate(s_sbox);' "$TFC")" -eq 2 ] ||
+body "$TFC" set_sun | grep -qxF '    if (dirty) ws_redraw(s_sbox);' && [ "$(grep -c 'ws_redraw(s_sbox);' "$TFC")" -eq 2 ] ||
     WIRING="$WIRING sun-redraws-one-box"
 body "$TFC" apply | grep -qxF '        fixed_label(s_lo, s_lo_txt, t->sun.have, WX_SUN_HZN_RGB);' &&
     body "$TFC" apply | grep -qxF '        fixed_label(s_hi, s_hi_txt, t->sun.have, WX_SUN_HZN_RGB);' || WIRING="$WIRING sun-end-labels-are-the-sun-times"
 body "$TFC" apply | grep -qxF '        if (t->air.on) air_attach(&t->air);' || WIRING="$WIRING air-attaches-on-a-scene-apply"
-body "$TFC" detach | grep -qF 'lv_canvas_set_buffer(s_apetal, s_none, ' || WIRING="$WIRING detach-s_apetal"
-[ "$(grep -c 'lv_canvas_set_buffer(s_apetal, ' "$TFC")" -eq 2 ] &&
-    body "$TFC" set_air | grep -qF 'lv_canvas_set_buffer(s_apetal, s_buf.scene + p.rot * WX_PETAL_BOX * WX_PETAL_BOX * 3, ' ||
+body "$TFC" detach | grep -qF 'ws_buffer(s_apetal, s_none, ' || WIRING="$WIRING detach-s_apetal"
+[ "$(grep -c 'ws_buffer(s_apetal, ' "$TFC")" -eq 2 ] &&
+    body "$TFC" set_air | grep -qF 'ws_buffer(s_apetal, s_buf.scene + p.rot * WX_PETAL_BOX * WX_PETAL_BOX * 3, ' ||
     WIRING="$WIRING air-petal-frames-from-the-scene-buffer"
 body "$TFC" air_create | grep -qxF '    s_apetal = canvas(s_abox, LV_COLOR_FORMAT_RGB565A8);' || WIRING="$WIRING air-petal-in-its-box"
 body "$TFC" face_kind | grep -qxF '    if (!s_air) show_obj(s_abox, false);' && body "$TFC" air_attach | grep -qxF '    show_obj(s_abox, a->wilted);' ||
     WIRING="$WIRING air-petal-only-on-the-wilted-flower"
 body "$TFC" set_air | grep -qxF '    wx_air_petal(aq->wilted && fo == 255 ? (int)floor(s_t * WX_AIR_FPS) : -1, &p);' &&
-    body "$TFC" set_air | grep -qxF '            lv_obj_set_pos(s_apetal, p.x - b.x0, p.y - b.y0);' || WIRING="$WIRING air-petal-from-the-host-model"
-body "$TFC" set_air | grep -qxF '    if (dirty) lv_obj_invalidate(s_abox);' && [ "$(grep -c 'lv_obj_invalidate(s_abox);' "$TFC")" -eq 1 ] ||
+    body "$TFC" set_air | grep -qxF '            ws_pos(s_apetal, p.x - b.x0, p.y - b.y0);' || WIRING="$WIRING air-petal-from-the-host-model"
+body "$TFC" set_air | grep -qxF '    if (dirty) ws_redraw(s_abox);' && [ "$(grep -c 'ws_redraw(s_abox);' "$TFC")" -eq 1 ] ||
     WIRING="$WIRING air-redraws-one-box"
 body "$TFC" paint | grep -qF 'const wx_air_t *aq = wx_air_same_scene(&t->air, &s_io.key.air) ? &t->air : &s_io.key.air;' ||
     WIRING="$WIRING paint-keeps-the-baked-air-while-fading-out"
@@ -428,27 +433,27 @@ wx_rain_ops(&s_shown.rain, s_shown.rain_opa, &f, opa, &op);
 s_shown.rain_opa = opa;
 for (int s = 0; s < WX_SHEETS; s++) {
 if (op.strip_y[s]) {
-lv_obj_set_y(s_strip[s][0], op.strip_top[s][0]);
-lv_obj_set_y(s_strip[s][1], op.strip_top[s][1]);
+ws_y(s_strip[s][0], op.strip_top[s][0]);
+ws_y(s_strip[s][1], op.strip_top[s][1]);
 }
 if (op.opa) {
-lv_obj_set_style_image_opa(s_strip[s][0], (lv_opa_t)op.layer_opa, 0);
-lv_obj_set_style_image_opa(s_strip[s][1], (lv_opa_t)op.layer_opa, 0);
+ws_opa(s_strip[s][0], (lv_opa_t)op.layer_opa);
+ws_opa(s_strip[s][1], (lv_opa_t)op.layer_opa);
 }
 }
 for (int i = 0; i < WX_DRIPS; i++) {
 if (op.drip_buf[i])
-lv_canvas_set_buffer(s_drip[i], s_buf.scene + s_lay.drip[op.drip_pose[i]], WX_DRIP_W, WX_DRIP_H, LV_COLOR_FORMAT_A8);
-if (op.drip_y[i]) lv_obj_set_y(s_drip[i], op.drip_top[i]);
-if (op.drip_opa[i]) lv_obj_set_style_image_opa(s_drip[i], (lv_opa_t)op.drip_alpha[i], 0);
+ws_buffer(s_drip[i], s_buf.scene + s_lay.drip[op.drip_pose[i]], WX_DRIP_W, WX_DRIP_H, LV_COLOR_FORMAT_A8);
+if (op.drip_y[i]) ws_y(s_drip[i], op.drip_top[i]);
+if (op.drip_opa[i]) ws_opa(s_drip[i], (lv_opa_t)op.drip_alpha[i]);
 show_obj(s_drip[i], op.drip_on[i]);
 }
 for (int n = 0; n < WX_SPLASHES; n++) {
-if (op.splash_y[n]) lv_obj_set_y(s_splash[n], op.splash_top[n]);
-if (op.splash_opa[n]) lv_obj_set_style_image_opa(s_splash[n], (lv_opa_t)op.splash_alpha[n], 0);
+if (op.splash_y[n]) ws_y(s_splash[n], op.splash_top[n]);
+if (op.splash_opa[n]) ws_opa(s_splash[n], (lv_opa_t)op.splash_alpha[n]);
 show_obj(s_splash[n], op.splash_on[n]);
 }
-if (op.opa) lv_obj_set_style_image_opa(s_bolt, (lv_opa_t)op.layer_opa, 0);
+if (op.opa) ws_opa(s_bolt, (lv_opa_t)op.layer_opa);
 show_obj(s_bolt, op.bolt_on);
 s_shown.rain = f;
 }
@@ -466,8 +471,8 @@ body "$TFC" set_value | grep -qxF '        if (s_unit_on && sz.x != s_shown.valu
 body "$TFC" set_rain | grep -qF 'wx_rain_frame(r, (int)floor(s_t * WX_RAIN_FPS), &f);' || WIRING="$WIRING rain-frames-at-15-fps"
 body "$TFC" release | grep -qF 'detach();' && body "$TFC" release | grep -qF 'wx_job_released(&s_job);' ||
     WIRING="$WIRING release-detaches-and-tells-wx_job"
-grep -qF 'lv_canvas_set_buffer(s_bg, s_buf.bg, ' "$TFC" && [ "$(grep -c 'lv_canvas_set_buffer(s_bg, s_buf.bg, ' "$TFC")" -eq 1 ] &&
-    body "$TFC" apply | grep -qF 'lv_canvas_set_buffer(s_bg, s_buf.bg, ' || WIRING="$WIRING bg-attached-only-on-apply"
+grep -qF 'ws_buffer(s_bg, s_buf.bg, ' "$TFC" && [ "$(grep -c 'ws_buffer(s_bg, s_buf.bg, ' "$TFC")" -eq 1 ] &&
+    body "$TFC" apply | grep -qF 'ws_buffer(s_bg, s_buf.bg, ' || WIRING="$WIRING bg-attached-only-on-apply"
 [ "$(grep -c 'wx_ring_blit(' "$TFC")" -eq 1 ] && body "$TFC" apply | grep -qF 'wx_ring_blit(s_buf.ring, s_buf.bg);' ||
     WIRING="$WIRING ring-blit-only-in-apply"
 body "$TFC" apply | awk '/s_front \^= 1;/ {f = NR} /sprite\(s_hero, s_hero_buf\[s_front\], / {if (f) h = NR} /s_buf\.hero = s_hero_buf\[!s_front\];/ {if (h) b = 1} END {exit !b}' &&
@@ -479,20 +484,20 @@ body "$TFC" apply | awk '/if \(kind & WX_BAKE_SCENE\) \{/ {s = NR} /\} else if \
     /wx_drift_start\(&s_cd, o->nclouds, o->cloud_back, esp_random\(\)\);/ {d = NR}
     /^    \}/ && s && !d {out = 1} END {exit !(s && l > s && c > l && d > c && e > d && !out)}' &&
     [ "$(grep -c 'wx_drift_start(' "$TFC")" -eq 1 ] &&
-    [ "$(grep -c 'sprite(s_cl\[' "$TFC")" -eq 1 ] && [ "$(grep -c 'lv_canvas_set_buffer(s_cl\[' "$TFC")" -eq 1 ] ||
+    [ "$(grep -c 'sprite(s_cl\[' "$TFC")" -eq 1 ] && [ "$(grep -c 'ws_buffer(s_cl\[' "$TFC")" -eq 1 ] ||
     WIRING="$WIRING a-scene-apply-shows-every-cloud-sprite-and-starts-new-drift-paths"
-body "$TFC" detach | grep -qxF '    for (int i = 0; i < WX_CLOUDS_MAX; i++) lv_canvas_set_buffer(s_cl[i], s_none, 2, 2, LV_COLOR_FORMAT_RGB565A8);' &&
+body "$TFC" detach | grep -qxF '    for (int i = 0; i < WX_CLOUDS_MAX; i++) ws_buffer(s_cl[i], s_none, 2, 2, LV_COLOR_FORMAT_RGB565A8);' &&
     body "$TFC" temp_face_create | grep -qxF '    for (int i = 0; i < WX_CLOUDS_MAX; i++) s_cl[i] = canvas(s_root, LV_COLOR_FORMAT_RGB565A8);' &&
     body "$TFC" temp_face_create | grep -qxF '    for (int i = 0; i < WX_CLOUDS_MAX; i++) lv_obj_add_flag(s_cl[i], LV_OBJ_FLAG_HIDDEN);' ||
     WIRING="$WIRING every-cloud-canvas-created-hidden-and-detached"
-body "$TFC" set_sprites | grep -qxF '        for (int i = 0; i < WX_CLOUDS_MAX; i++) lv_obj_set_style_image_opa(s_cl[i], (lv_opa_t)opa, 0);' &&
-    [ "$(grep -c 'lv_obj_set_style_image_opa(s_cl\[' "$TFC")" -eq 1 ] || WIRING="$WIRING every-cloud-fades-with-the-sprites"
+body "$TFC" set_sprites | grep -qxF '        for (int i = 0; i < WX_CLOUDS_MAX; i++) ws_opa(s_cl[i], (lv_opa_t)opa);' &&
+    [ "$(grep -c 'ws_opa(s_cl\[' "$TFC")" -eq 1 ] || WIRING="$WIRING every-cloud-fades-with-the-sprites"
 body "$TFC" set_sprites | grep -qxF '    int i = drift ? wx_drift_step(&s_cd) : -1;' &&
-    body "$TFC" set_sprites | grep -qxF '    lv_obj_set_pos(s_cl[i], s_out.cloud[i].x0 + s_cd.dx[i], s_out.cloud[i].y0 + s_cd.dy[i]);' &&
-    [ "$(grep -cE 'lv_obj_set_(pos|x|y)\(s_cl\[' "$TFC")" -eq 1 ] && [ "$(grep -c 'wx_drift_step(' "$TFC")" -eq 1 ] &&
+    body "$TFC" set_sprites | grep -qxF '    ws_pos(s_cl[i], s_out.cloud[i].x0 + s_cd.dx[i], s_out.cloud[i].y0 + s_cd.dy[i]);' &&
+    [ "$(grep -cE 'ws_(pos|x|y)\(s_cl\[' "$TFC")" -eq 1 ] && [ "$(grep -c 'wx_drift_step(' "$TFC")" -eq 1 ] &&
     body "$TFC" paint | grep -qxF '    set_sprites(sprite_opa, temp && s_t >= WX_ARRIVE_S);' ||
     WIRING="$WIRING drift-moves-only-the-stepped-cloud-and-only-on-the-temperature-face-after-the-arrival"
-body "$TFC" temp_face_update | awk '/^    if \(!page_fx_wipe_start\(\)\) s_t \+= dt;$/ {t = NR} /^    if \(s_t >= WX_ARRIVE_S\) wx_drift_tick\(&s_cd, dt\);$/ {if (t == NR - 1) k = 1} END {exit !k}' &&
+body "$TFC" update | awk '/^    if \(!page_fx_wipe_start\(\)\) s_t \+= dt;$/ {t = NR} /^    if \(s_t >= WX_ARRIVE_S\) wx_drift_tick\(&s_cd, dt\);$/ {if (t == NR - 1) k = 1} END {exit !k}' &&
     [ "$(grep -c 'wx_drift_tick(' "$TFC")" -eq 1 ] &&
     ! grep -qE '(^|[^A-Za-z_0-9])s_cd(\.[a-z_]+(\[[^]]*\])?)? *(([-+*/%&|^]|<<|>>)?=[^=]|\+\+|--)|(\+\+|--) *s_cd([^A-Za-z_0-9]|$)' "$TFC" && ! body "$TFC" set_sprites | grep -q 's_t' ||
     WIRING="$WIRING the-drift-runs-on-its-own-clock-so-a-show-that-rewinds-s_t-never-freezes-it"
@@ -1031,7 +1036,7 @@ if [ -d "$LV" ]; then
         "$C/offline_glyph.c" "$H/ember_host.c" "$D/test_iris_view.c" "$OUT_DIR"/lv/*.o -lm -lpthread -o "${OUT}_iris_view"
     "$CC" $CFLAGS $FPC $LVDEF -I"$OUT_DIR" -I"$D/view_stubs" -I"$LV" -I"$LV/src" -I"$D/../../main" -I"$C/include" -I"$BSTY/include" -I"$H/include" -I"$U/include" -I"$LS/include" -I"$SS/include" -I"$G/include" -I"$PG/include" -I"$V/include" -I"$PCV/include" -I"$RT/include" -I"$W/include" -I"$D/idf_stubs" \
         "$D/../../main/iris_fx.c" "$D/../../main/two_core.c" "$D/../../main/page_fx.c" "$D/../../main/font_digits_96.c" "$D/../../main/font_face_36.c" "$G/iris.c" "$G/touch_swipe.c" "$PCV/page_canvas.c" \
-        "$W/weather_face.c" "$W/wx_temp.c" "$W/wx_shift.c" "$W/wx_rain.c" "$W/wx_paint.c" "$W/wx_faces.c" "$W/wx_cast.c" "$W/wx_wind.c" "$W/wx_days.c" "$W/wx_sun.c" "$W/wx_clock.c" "$W/wx_air.c" "$W/wx_job.c" \
+        "$W/weather_face.c" "$W/wx_temp.c" "$W/wx_shift.c" "$W/wx_rain.c" "$W/wx_paint.c" "$W/wx_faces.c" "$W/wx_cast.c" "$W/wx_wind.c" "$W/wx_days.c" "$W/wx_sun.c" "$W/wx_clock.c" "$W/wx_air.c" "$W/wx_job.c" "$W/wx_layers.c" "$D/../../main/bot_paint.c" "$D/../../main/wx_stage.c" \
         "$D/test_temp_view.c" "$OUT_DIR"/lv/*.o -lm -lpthread -o "${OUT}_temp_view"
     "$CC" $CFLAGS $FPC -O2 $LVDEF -DHOST_HEAP_FAIL -DHOST_HEAP_ALLOCED -DHOST_HEAP_FREED -I"$OUT_DIR" -I"$D/view_stubs" -I"$LV" -I"$LV/src" -I"$D/../../main" -I"$C/include" -I"$BSTY/include" -I"$BSOL/include" -I"$BCOM/include" \
         -I"$H/include" -I"$U/include" -I"$LS/include" -I"$SS/include" -I"$G/include" -I"$PG/include" -I"$V/include" -I"$PCV/include" -I"$RT/include" -I"$W/include" -I"$D/idf_stubs" \
