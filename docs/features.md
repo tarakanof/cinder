@@ -2592,7 +2592,7 @@ Each block: working, error, asleep, offline; printer alert, room moment, print d
 
 - The renderer writes straight into LVGL's draw buffer. When LVGL has already queued something for that buffer, such as the black background beside a drifted page, the face first waits for it.
 - The burn-in drift, the panel dimming and the reveal work on the page, so all three faces share them. The arriving lids go to the renderer. During a reveal Sol's corona and Comet's orbit wait until the iris reaches them, and Sol then spends one area a step.
-- State: Sol 8,312 B plus a 91,944 B lookup table in PSRAM, Comet 7,720 B plus a 71,684 B block in PSRAM (47,324 B for its sky's colours by radius and the orbit's ring, 24,360 B for the letters of a status). The state goes to internal RAM only when at least 40 KB stay free there, else to PSRAM. Without its table or cache either face draws the same picture more slowly, and the log warns with the size it wanted and the free and largest PSRAM. Without memory for the state Classic shows. The LVGL objects after it are not covered: LVGL asserts on a failed allocation, here as in every other view (`CONFIG_LV_USE_ASSERT_MALLOC`).
+- State: Sol 8,312 B plus a 91,944 B lookup table in PSRAM, Comet 7,768 B plus a 71,684 B block in PSRAM (47,324 B for its sky's colours by radius and the orbit's ring, 24,360 B for the letters of a status). The state goes to internal RAM only when at least 40 KB stay free there, else to PSRAM. Without its table or cache either face draws the same picture more slowly, and the log warns with the size it wanted and the free and largest PSRAM. Without memory for the state Classic shows. The LVGL objects after it are not covered: LVGL asserts on a failed allocation, here as in every other view (`CONFIG_LV_USE_ASSERT_MALLOC`).
 
 **What the bot's behaviour drives.** Mood (`bot_pose_t.face`, so shapes change behind closed lids), gaze, blinks, taps and the arrival come from the same `bot_t` as Classic. The knob's angle also turns Sol's corona. Comet follows its comet only while working and only when no knob look or scripted act holds the gaze. Sol gets no sound level: there is no playback source, so it stays silent.
 
@@ -2645,7 +2645,7 @@ Pixels sent per frame by the host test at 60 fps, drawn as the firmware does. Th
 - Transfers per frame: 2.0 for Sol, 2.1 for a working Comet, 2.0 for a working Classic.
 - Largest refresh in a reveal at 60 fps: 119,568 px returning to Sol, 137,692 px to Comet, 108,408 px leaving either.
 - Against `74db333`: image +44,928 B (2,687,408 to 2,732,336), static internal RAM +40 B, static PSRAM +552 B. The image fills 65% of a 4 MB OTA slot.
-- Peak heap for a face: Sol 100,256 B, Comet 79,404 B, all but the state in PSRAM, plus LVGL's four objects and, for 1.5 s, the name. One face is in memory at a time.
+- Peak heap for a face: Sol 100,256 B, Comet 79,452 B, all but the state in PSRAM, plus LVGL's four objects and, for 1.5 s, the name. One face is in memory at a time.
 - LVGL task stack: the frames from `frame_cb` down to the renderer added up to about 4.0 KB for Comet and 3.8 KB for Sol before the speed-up, read from the compiled code. Since then Comet's deepest step frame shrank by 1,008 B and Sol's step grew by 560 B. The task has 10,496 B and kept 4,688 B free on the knob before the change.
 
 ### Drawing cost (2026-12-30)
@@ -3409,7 +3409,7 @@ The first row that fits is the result:
 
 ##### A late status at a small radius
 
-**Status: changed after 14dc043. The change has not run on the knob.** Figures marked *log* are measured at 14dc043 (build `ae912214`, 80 MHz, archive `2027-01-01-widest-iris-ae912214.zip` beside the display performance research note). All others are counted or modelled on the host.
+**Status: measured at e804ff9** ([results](https://github.com/tarakanof/cinder/pull/344#issuecomment-8293122456)): exits over 33 ms fell from 12 to 2 of 280 on Comet, none of them late at a small radius, and Working's p95 from 30.06 to 28.27 ms. The two are [the next section](#painting-only-the-comets-own-pixels). Everything below is from before that run. Figures marked *log* are measured at 14dc043 (build `ae912214`, 80 MHz, archive `2027-01-01-widest-iris-ae912214.zip` beside the display performance research note). All others are counted or modelled on the host.
 
 **Where the two worst gaps went** (*log*, `ring-more-waiting`, ms):
 
@@ -3487,6 +3487,74 @@ At the higher price two p95 rise: Working to Error 28.9 to 29.6, Working to Idle
 9. Send back all logs, these outputs, both `fw_build` numbers and the video.
 
 Expect on the new build: no heavy frame between 90 and 170 px on Waiting, `iris_new` at most about 11 ms and `iris_new_px` at most 28,320 in every Waiting block, Working's p95 at or below the old build's. A gap over 33.0 ms is a miss, wherever it is. `face_late` now contains the text, so it rises in the frame that shows it.
+
+##### Painting only the comet's own pixels
+
+**Status: changed after e804ff9. The change has not run on the knob, so 33 ms is not shown.** Figures marked *log* are measured at e804ff9 (build `497993ec`, 80 MHz, 140 exits, archive `2027-01-02-comet-497993ec.zip` beside the display performance research note). All others are counted or modelled on the host.
+
+**The two misses** (*log*, `late-new-working`). Neither has a late pose.
+
+| | Block 14 | Block 110 |
+| --- | ---: | ---: |
+| Frame, radius | 14, 204 → 229 px | 14, 230 px |
+| Preparation / drawing / gap, ms | 2.9 / 29.5 / 33.72 | 4.0 / 28.3 / 33.36 |
+
+- **Their ring was ordinary.** Block 2 made the same step, 204 → 229 px: the same 118,328 px in 10 transfers, drawn in 24.2 ms. So neither the cuts nor the radius explain the 5.3 ms.
+- **The excess is jitter.** Among 464 frames from 190 px on with an exact twin step in four or more exits, drawing spreads by 1.24 ms (standard deviation) and reaches 5.5 above the median. Waiting has such frames too (6 over +4 ms, Working 14), from a lower level. They follow no order across exits. The log does not name their cause: other tasks, interrupts and the memory bus all fit.
+- **What can be lowered is the level.** At 230 to 237 px a frame draws for 25.0 ms on Working and 17.3 on Waiting (medians; about 1 ms of that is the wider step of a slower frame). Painting, both cores added up, is 9.5 ms a frame on Working and 4.2 on Waiting over the whole reveal (`face_late`).
+
+**What was wasted.** Each step repainted the comet's boxes whole, 18,000 to 21,000 px of sky, of which 6,300 to 7,700 changed. The ring is mixed at the same time, from the same PSRAM.
+
+**What changed.**
+
+- **In an area of the orbit only the comet's pixels are painted**: in each row, from the first to the last column that the orbit's ring, the head or a star of the tail reaches, now or a step before. The sky beside them is still right and stays. `comet_rect_t.orbit` marks such an area. Any area that is joined with another, or put off until the iris shows it, loses the mark and is painted whole.
+- **The eyes and the smile are not drawn again there.** They never reach the orbit.
+- **Less work for the same pixels:** a star skips columns outside its points and the edge arithmetic far from its edge, the trail has a loop of its own for full opacity, and the 27 background stars are searched by area once.
+
+The areas, pixels sent, transfers, curve, feather, lids, orbit, gaze, rates, blocks and both cores' split are as before. No work moves to another frame. LVGL's own drawing of Comet, outside a reveal, still paints whole areas. Classic and Sol are untouched.
+
+| A working Comet's step | e804ff9 | Now |
+| --- | ---: | ---: |
+| Painted for the orbit, 28 ms a step | 18,886 px | 12,163 px |
+| 64-byte lines of the page written, eyes included, 26 ms a step | 875 | 656 |
+| One core, by the cost tool | 7.04 ms | 6.29 ms |
+| The same with the page drifted 4 px | 7.37 ms | 6.48 ms |
+
+**What that may be worth: an estimate.** The cost tool counts instructions, not waiting for memory. The step before this one is a measured yardstick: 14dc043 to e804ff9 saved 0.8 ms in the same tool, and the knob's preparation and drawing fell from 28.6 to 27.0 ms at 215 to 237 px and from 27.8 to 26.2 at 190 to 214. This change saves 0.75 to 0.9 ms in the tool, and writes a quarter fewer lines, which the tool does not see. A similar 1 to 1.6 ms would put the two misses at about 32 to 33 ms. It is one comparison, and the earlier build also changed the texts.
+
+**How far to trust it.**
+
+- **Jitter of 5 ms stays.** A rarer, larger one can still pass 33 ms. None in 140 exits would fit a rate of up to 2.1% (95%, one-sided), against 2 in 140 now: **such a run cannot prove the misses gone**. Judge the change by the level: `draw_NN` at a similar radius, over all exits.
+- The pipeline model in `iris_time.py` and the prices in `paced.sh` are not used here. The first describes fcdb66c, the second prices areas, which have not changed.
+- 60 Hz is not reached beside the widest ring.
+
+**Looked at and left out**
+
+- *Blocks that start with the page's drift*, so that they fit the comet's 24-row areas. It saved 0.3 ms in the tool before this change and 0.2 after, and needs new arithmetic in the code both cores share. The page is off by some rows on most exits, so the logs should show steps of several exits; ten-exit means of the drawing time, corrected for the ring, show none (autocorrelation −0.02).
+- *Not painting the part of the orbit that the iris has not reached*: it would be painted later, beside a wider ring.
+- *Other cuts of the ring, vector instructions, a third buffer*: [as before](#the-widest-ring).
+
+**Memory.** Against e804ff9, both built here: image +2,224 B (2,756,720), static internal RAM and IRAM unchanged, static PSRAM +248 B, Comet's state +48 B (79,452 B in all). The list of areas is 80 B longer, on the `lvgl` task's stack. `two_core` needs an estimated 2,112 of 4,096 B (2,064). No allocation, task, timer or lock.
+
+**Checks**
+
+- `test_orbit_spans` in `test_comet.c`: steps of 16, 21, 28, 33 and 60 ms, with and without the cache, with text, and with the comet coming and going. Every step equals a full redraw, at most 15,000 px are painted, and without `fine` no area is marked. `test_bounds` checks the two bounds the shortcuts rest on.
+- `test_bot_face poses`: the returns with a late status still equal a full redraw. 84 settled poses equal e804ff9's (`look/run.sh`).
+- Each of six faults put in on purpose fails: the last step's comet forgotten, a narrower head, narrower stars, areas marked for LVGL too, a star's shortcut too wide, and areas marked while the orbit rests.
+- `cost/run.sh`: budgets for the blocks down from 7.2 and 7.55 ms to 6.45 and 6.65.
+- Host suite with clang and gcc-16, address and undefined-behaviour sanitizers on the renderer, thread sanitizer on all six scenarios (clean apart from the known LVGL flushing flag), 19 motion tests, IDF build.
+
+**Retest on the knob**, once approved: the [retest of the late status](#a-late-status-at-a-small-radius) with e804ff9 as the old build and this branch's as the new one. Name the logs `span-old-*` and `span-new-*`. These steps differ:
+
+1. Use the held `bot.working` scene for Working on both builds, and the same 6 s of `face.temp.overcast` before each exit. Run Working first on each build.
+2. Keep 140 complete exits each to Waiting and Working, 30 each to Classic and Sol, with the same rules for incomplete exits.
+3. Run `python3 firmware/tools/reveal_stats.py --frames span-old-* span-new-*`.
+4. Run `python3 firmware/test/host/iris_time.py --late` on `span-old-waiting span-old-working`, then on `span-new-waiting span-new-working`, then on the Classic and Sol logs of each build.
+5. Film five Working exits at 240 fps. Look at the orbit while the circle opens: no trace behind the tail, no gap or box around the head, no missing star beside it.
+6. Turn back to Weather while the comet moves and return at once, ten times: no piece of an old comet may stay.
+7. Send back all logs, these outputs, both `fw_build` numbers and the video.
+
+Expect on the new build: Working's mean `draw` in frames 12 to 17 lower by about 1 ms, `face_late` lower, the p95 at or below 28.27 ms, `wipe_px`, `wipe_sends` and `face_px` at the same maxima within a few percent (`face_px` counts areas, not painted pixels), and Waiting, Classic and Sol without a gap over 33.0 ms. A gap over 33.0 ms is a miss, wherever it is. If the level does not fall, the painting waits for something this change does not touch.
 
 #### The knob run at 809aa89: weather changing while it opens
 
