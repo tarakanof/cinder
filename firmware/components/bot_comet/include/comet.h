@@ -27,8 +27,7 @@ extern "C" {
 #define COMET_TEXT_TOP ((comet_rect_t){83, 237, 300, 72, false})
 #define COMET_TEXT_BOTTOM ((comet_rect_t){113, 309, 240, 40, false})
 
-/* orbit: only what the comet covers, or covered a step before, changed in it. comet_draw then leaves the other pixels alone,
-   so they must still be there. Set by comet_update with pose.fine; false is always right. */
+/* orbit: comet_draw paints only the comet, now and a step before, so the other pixels must still be there; false is always right. */
 typedef struct { int16_t x, y, w, h; bool orbit; } comet_rect_t;
 typedef struct { int n; comet_rect_t r[COMET_MAX_RECTS]; } comet_dirty_t;
 

@@ -288,7 +288,6 @@ static void draw_dot(const view_t *view, float cx, float cy, float r, ink_t ink,
 }
 
 #define STAR_REACH 1.2f
-/* More than half of star_cover's gradient anywhere within STAR_REACH, which is 4.91 at most. */
 #define STAR_FAR 2.5f
 
 static inline int star_cover(float x, float y, float size)
@@ -307,7 +306,6 @@ static inline int star_cover(float x, float y, float size)
     return k > 0 ? k : 0;
 }
 
-/* The dx for which |at + dx * step| is at most STAR_REACH, cut to lo and hi. */
 static inline void star_side(float at, float step, float per, float *lo, float *hi)
 {
     if (fabsf(step) < 1e-3f) return;
@@ -339,7 +337,6 @@ static void draw_star(const view_t *view, float cx, float cy, float size, float 
     }
 }
 
-/* One side of the ring on row y from column x: n ring pixels, taken from p on by dir. back is ~0 where the angle counts down. */
 static inline __attribute__((always_inline)) void trail_run(const comet_stamp_t *trail, uint16_t *d, int x, const comet_polar_t *p, int dir, int n, uint32_t turn, uint32_t back,
                                                             const uint32_t th[4], int alpha)
 {
@@ -427,7 +424,6 @@ static void draw_halo(const comet_t *c, const view_t *view, float cx, float cy, 
 
 typedef struct { float x, y, r2; } spot_t;
 
-/* The head and the stars of its tail, now and a step before, that reach into the view. */
 static int spots_in(const comet_t *c, const view_t *v, spot_t out[2 * (CM_STAR_N + 1)])
 {
     int n = 0;
@@ -443,7 +439,6 @@ static int spots_in(const comet_t *c, const view_t *v, spot_t out[2 * (CM_STAR_N
     return n;
 }
 
-/* Narrows the row to the columns in which the comet is, or was a step before. */
 static inline bool comet_span(const comet_t *c, const view_t *v, const spot_t *spot, int spots, int y, view_t *row)
 {
     const int iy = y < CM_C ? CM_C - 1 - y : y - CM_C, in = c->ring_x[iy], out = in + c->ring_at[iy + 1] - c->ring_at[iy];
