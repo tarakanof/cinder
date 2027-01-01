@@ -27,7 +27,7 @@ static comet_pose_t pose(bot_mood_t m) { return (comet_pose_t){.mood = m, .text 
 
 static void full(const comet_t *c, uint16_t *fb)
 {
-    comet_draw(c, &(comet_dst_t){fb, N, {0, 0, N, N}}, NULL);
+    comet_draw(c, &(comet_dst_t){fb, N, {0, 0, N, N, false}}, NULL);
 }
 
 static void sky_only(const comet_t *c)
@@ -54,7 +54,8 @@ static void flush(const comet_t *c, const comet_dirty_t *d)
               "rect %d,%d %dx%d", r.x, r.y, r.w, r.h);
         int st = r.w + 9;
         for (int k = 0; k < st * r.h; k++) strip[k] = GUARD;
-        comet_draw(c, &(comet_dst_t){strip, st, r}, NULL);
+        for (int y = 0; y < r.h && r.orbit; y++) memcpy(&strip[y * st], &s_fb[(r.y + y) * N + r.x], (size_t)r.w * 2);
+        comet_draw(c, &(comet_dst_t){strip, st, r}, &r);
         for (int y = 0; y < r.h; y++) {
             for (int k = r.w; k < st; k++)
                 if (strip[y * st + k] != GUARD) { CHECK(0, "stride padding written"); return; }
@@ -68,6 +69,52 @@ static int differ(const uint16_t *a, const uint16_t *b)
     int n = 0;
     for (int i = 0; i < N * N; i++) n += a[i] != b[i];
     return n;
+}
+
+/* An orbit's area repaints the comet, now and a step before, and leaves the sky around it. */
+static void test_orbit_spans(void)
+{
+    static const int MS[] = {16, 21, 28, 33, 60};
+    for (int k = 0; k < 5; k++) {
+        static comet_t c;
+        comet_dirty_t d;
+        comet_init(&c, k & 1 ? NULL : s_cache, k & 1 ? 0 : s_cache_bytes, 0);
+        comet_pose_t p = pose(BOT_WORKING);
+        p.fine = true;
+        long box = 0, drawn = 0, most = 0, areas = 0, bad = 0;
+        int steps = 8000 / MS[k];
+        comet_update(&c, &p, 0, &d);
+        full(&c, s_fb);
+        for (int f = 1; f <= steps; f++) {
+            p.mood = f % 97 > 90 ? BOT_IDLE : BOT_WORKING;
+            p.text = f / 50 & 1;
+            comet_update(&c, &p, f * MS[k] * 1e-3, &d);
+            long now = 0;
+            for (int i = 0; i < d.n; i++) {
+                if (!d.r[i].orbit) continue;
+                for (int j = 0; j < N * N; j++) s_was[j] = GUARD;
+                comet_draw(&c, &(comet_dst_t){s_was, N, {0, 0, N, N, false}}, &d.r[i]);
+                for (int j = 0; j < N * N; j++) now += s_was[j] != GUARD;
+                box += d.r[i].w * d.r[i].h;
+                areas++;
+            }
+            drawn += now;
+            if (now > most) most = now;
+            flush(&c, &d);
+            full(&c, s_full);
+            bad += differ(s_fb, s_full) > 0;
+        }
+        printf("orbit spans, steps of %d ms: %.0f areas, %ld px in them, %ld painted, %ld at most\n", MS[k], (double)areas / steps, box / steps, drawn / steps, most);
+        p.fine = false;
+        p.mood = BOT_WORKING;
+        for (int f = 1; f < 9; f++) {
+            comet_update(&c, &p, (steps + f) * MS[k] * 1e-3, &d);
+            for (int i = 0; i < d.n; i++) CHECK(!d.r[i].orbit, "%d ms: LVGL's buffers do not hold the last step", MS[k]);
+        }
+        CHECK(!bad, "%d ms: %ld steps differ from a full redraw", MS[k], bad);
+        CHECK(areas > 8 * steps, "%d ms: %ld orbit areas in %d steps", MS[k], areas, steps);
+        CHECK(most <= 15000 && drawn * 20 <= box * 14, "%d ms: %ld px painted at most, %ld of %ld", MS[k], most, drawn, box);
+    }
 }
 
 static void test_sequences(void)
@@ -380,8 +427,8 @@ static void test_clips(void)
     comet_update(&c, &p, 1.3, &d);
     full(&c, s_full);
     for (int k = 0; k < 400; k++) {
-        comet_rect_t at = {(int)rnd(560) - 80, (int)rnd(560) - 80, 1 + (int)rnd(300), 1 + (int)rnd(200)};
-        comet_rect_t clip = {(int)rnd(560) - 80, (int)rnd(560) - 80, (int)rnd(300), (int)rnd(300)};
+        comet_rect_t at = {(int)rnd(560) - 80, (int)rnd(560) - 80, 1 + (int)rnd(300), 1 + (int)rnd(200), false};
+        comet_rect_t clip = {(int)rnd(560) - 80, (int)rnd(560) - 80, (int)rnd(300), (int)rnd(300), false};
         int st = at.w + (int)rnd(40), bad = 0;
         for (int i = 0; i < st * (at.h + 1); i++) buf[i] = GUARD;
         comet_draw(&c, &(comet_dst_t){buf, st, at}, k % 3 ? &clip : NULL);
@@ -394,12 +441,12 @@ static void test_clips(void)
         CHECK(!bad, "clip %d: %d px", k, bad);
     }
     uint16_t one = GUARD;
-    comet_draw(&c, &(comet_dst_t){&one, 1, {0, 0, 2, 1}}, NULL);
-    comet_draw(&c, &(comet_dst_t){&one, 1, {N, 0, 1, 1}}, NULL);
-    comet_draw(&c, &(comet_dst_t){&one, 1, {0, 0, 1, 0}}, NULL);
-    comet_draw(&c, &(comet_dst_t){&one, 1, {0, 0, 1, 1}}, &(comet_rect_t){0, 0, 0, 1});
-    comet_draw(&c, &(comet_dst_t){&one, 1, {0, 0, 1, 1}}, &(comet_rect_t){INT16_MIN, 0, INT16_MAX, 1});
-    comet_draw(&c, &(comet_dst_t){&one, 1, {0, 0, 1, 1}}, &(comet_rect_t){INT16_MAX, 0, INT16_MAX, 1});
+    comet_draw(&c, &(comet_dst_t){&one, 1, {0, 0, 2, 1, false}}, NULL);
+    comet_draw(&c, &(comet_dst_t){&one, 1, {N, 0, 1, 1, false}}, NULL);
+    comet_draw(&c, &(comet_dst_t){&one, 1, {0, 0, 1, 0, false}}, NULL);
+    comet_draw(&c, &(comet_dst_t){&one, 1, {0, 0, 1, 1, false}}, &(comet_rect_t){0, 0, 0, 1, false});
+    comet_draw(&c, &(comet_dst_t){&one, 1, {0, 0, 1, 1, false}}, &(comet_rect_t){INT16_MIN, 0, INT16_MAX, 1, false});
+    comet_draw(&c, &(comet_dst_t){&one, 1, {0, 0, 1, 1, false}}, &(comet_rect_t){INT16_MAX, 0, INT16_MAX, 1, false});
     CHECK(one == GUARD, "an empty or bad destination is written");
 }
 
@@ -412,12 +459,12 @@ static void test_refusals(void)
     CHECK(!comet_init(NULL, NULL, 0, 0), "init without memory");
     comet_update(NULL, &p, 0, &d);
     CHECK(d.n == 0, "update without memory");
-    comet_draw(NULL, &(comet_dst_t){&px, 1, {0, 0, 1, 1}}, NULL);
+    comet_draw(NULL, &(comet_dst_t){&px, 1, {0, 0, 1, 1, false}}, NULL);
     comet_invalidate(NULL);
     CHECK(!comet_head_deg(NULL, NULL), "head without memory");
     memset(&c, 0, sizeof c);
     comet_update(&c, &p, 0, &d);
-    comet_draw(&c, &(comet_dst_t){&px, 1, {0, 0, 1, 1}}, NULL);
+    comet_draw(&c, &(comet_dst_t){&px, 1, {0, 0, 1, 1, false}}, NULL);
     CHECK(d.n == 0 && px == GUARD, "an uninitialised face draws");
     comet_init(&c, NULL, 0, NAN);
     comet_update(&c, &p, 7, &d);
@@ -426,7 +473,7 @@ static void test_refusals(void)
     CHECK(d.n == 0, "no pose");
     comet_update(&c, &p, 8, NULL);
     comet_draw(&c, NULL, NULL);
-    comet_draw(&c, &(comet_dst_t){NULL, 9, {0, 0, 9, 9}}, NULL);
+    comet_draw(&c, &(comet_dst_t){NULL, 9, {0, 0, 9, 9, false}}, NULL);
     comet_update(&c, &p, 8, &d);
     comet_scene_t s = c.scene;
     comet_update(&c, &p, 2, &d);
@@ -483,6 +530,24 @@ static void test_shortcuts(void)
     }
     CHECK(!ink, "%d packed blends differ from blend()", ink);
     CHECK(!disc && !oval && !star, "coverage off: %d discs, %d ovals, %d stars", disc, oval, star);
+}
+
+/* The shortcuts in drawing stars and the ring rest on these two bounds. */
+static void test_bounds(void)
+{
+    double steep = 0;
+    for (double x = 0; x <= STAR_REACH + 1e-6; x += 0.01)
+        for (double y = 0; x + y <= STAR_REACH + 1e-6; y += 0.01) {
+            double w1 = (1 - x - y) * 1.25, w2 = x - 0.1 * w1, w0 = y - 0.1 * w1;
+            steep = fmax(steep, hypot(-2.5 * w1 - 4 * (0.125 * w2 + 1.125 * w0), -2.5 * w1 - 4 * (1.125 * w2 + 0.125 * w0)));
+        }
+    CHECK(steep / 2 < STAR_FAR - 0.02, "a star's gradient reaches %.3f", steep);
+    static comet_t c;
+    int row = 0;
+    comet_init(&c, NULL, 0, 0);
+    for (int iy = 0; iy < CM_C; iy++) row = row > c.ring_at[iy + 1] - c.ring_at[iy] ? row : c.ring_at[iy + 1] - c.ring_at[iy];
+    CHECK(row <= RING_ROW, "a ring row has %d px", row);
+    printf("a star's gradient is %.2f at most, a ring row %d px\n", steep, row);
 }
 
 static void test_cache(void)
@@ -567,7 +632,7 @@ static void measure(const char *name, comet_pose_t p, int fps)
         memcpy(s_was, s_fb, sizeof s_was);
         double at = cpu_us();
         comet_update(&c, &p, 1 + (double)f / fps, &d);
-        for (int i = 0; i < d.n; i++) comet_draw(&c, &(comet_dst_t){s_fb, N, {0, 0, N, N}}, &d.r[i]);
+        for (int i = 0; i < d.n; i++) comet_draw(&c, &(comet_dst_t){s_fb, N, {0, 0, N, N, false}}, &d.r[i]);
         at = cpu_us() - at;
         us += at;
         worst = fmax(worst, at);
@@ -626,6 +691,7 @@ int main(void)
     if (!s_cache) return 1;
     printf("cache %zu bytes\n", s_cache_bytes);
     test_shortcuts();
+    test_bounds();
     test_cache();
     test_raster();
     test_orbit();
@@ -639,6 +705,7 @@ int main(void)
     test_expressions();
     test_clips();
     test_refusals();
+    test_orbit_spans();
     test_sequences();
     test_cost();
     free(s_cache);

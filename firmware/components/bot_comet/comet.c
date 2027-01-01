@@ -137,10 +137,10 @@ static void put(comet_dirty_t *d, float x0, float y0, float x1, float y1)
     if (ax >= bx || ay >= by) return;
     if (d->n == COMET_MAX_RECTS) {
         d->n = 1;
-        d->r[0] = (comet_rect_t){0, 0, COMET_SIZE, COMET_SIZE};
+        d->r[0] = (comet_rect_t){0, 0, COMET_SIZE, COMET_SIZE, false};
         return;
     }
-    d->r[d->n++] = (comet_rect_t){(int16_t)ax, (int16_t)ay, (int16_t)(bx - ax), (int16_t)(by - ay)};
+    d->r[d->n++] = (comet_rect_t){(int16_t)ax, (int16_t)ay, (int16_t)(bx - ax), (int16_t)(by - ay), false};
 }
 
 typedef struct { float x0, y0, x1, y1; } span_t;
@@ -247,7 +247,10 @@ static __attribute__((noinline)) bool put_side(comet_dirty_t *d, const comet_sce
 static void put_comet(comet_dirty_t *d, const comet_scene_t *was, const comet_scene_t *is, bool fine)
 {
     int n = d->n;
-    if (fine && put_side(d, was, is, -1e6f, 0, FINE_MAX) && put_side(d, was, is, 0, 1e6f, FINE_MAX)) return;
+    if (fine && put_side(d, was, is, -1e6f, 0, FINE_MAX) && put_side(d, was, is, 0, 1e6f, FINE_MAX)) {
+        for (; n < d->n; n++) d->r[n].orbit = true;
+        return;
+    }
     d->n = n;
     put_side(d, was, is, -1e6f, 1e6f, 0);
 }
@@ -339,6 +342,8 @@ void comet_update(comet_t *c, const comet_pose_t *p, double t, comet_dirty_t *ou
 
     comet_scene_t was = c->scene;
     c->scene = s;
+    c->was_comet = was.comet > 0;
+    memcpy(c->was, c->head, sizeof c->was);
     for (int k = 0; s.comet && k <= CM_STAR_N; k++) {
         float a = s.q * CM_TAU / 65536 - CM_STAR_STEP * (float)k;
         c->head[k][0] = sinf(a);
@@ -348,7 +353,7 @@ void comet_update(comet_t *c, const comet_pose_t *p, double t, comet_dirty_t *ou
     if (c->fresh) {
         c->fresh = false;
         out->n = 1;
-        out->r[0] = (comet_rect_t){0, 0, COMET_SIZE, COMET_SIZE};
+        out->r[0] = (comet_rect_t){0, 0, COMET_SIZE, COMET_SIZE, false};
         return;
     }
     if (was.comet != s.comet || was.q != s.q) put_comet(out, &was, &s, p->fine);

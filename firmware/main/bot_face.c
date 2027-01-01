@@ -100,8 +100,8 @@ static void draw_rows(const void *job, int from, int end)
         bot_sol_target_t dst = {c->px, c->stride, c->bx, c->by, c->bw, c->bh};
         bot_sol_draw(sol(), &dst, &(bot_sol_box_t){c->cx, c->cy + from, c->cw, end - from});
     } else {
-        comet_dst_t dst = {c->px, c->stride, {c->bx, c->by, c->bw, c->bh}};
-        comet_draw(comet(), &dst, &(comet_rect_t){c->cx, c->cy + from, c->cw, end - from});
+        comet_dst_t dst = {c->px, c->stride, {c->bx, c->by, c->bw, c->bh, false}};
+        comet_draw(comet(), &dst, &(comet_rect_t){c->cx, c->cy + from, c->cw, end - from, false});
     }
 }
 
@@ -501,7 +501,7 @@ static bool paint_start(paint_t *p, bool music)
     p->px = iris_fx_frame(&p->open);
     if (!p->px || !p->open || !iris_fx_drawn(&p->rows) || bot_face_named() || music || moment_view_busy() || !page_fx_clear(&dots)) return false;
     lv_obj_get_coords(F.face, &p->at);
-    p->dots = (comet_rect_t){dots.x1 - p->at.x1, dots.y1 - p->at.y1, lv_area_get_width(&dots), lv_area_get_height(&dots)};
+    p->dots = (comet_rect_t){dots.x1 - p->at.x1, dots.y1 - p->at.y1, lv_area_get_width(&dots), lv_area_get_height(&dots), false};
     return true;
 }
 
@@ -526,7 +526,7 @@ static void gather(comet_dirty_t *d, comet_rect_t r, int worth)
             i++;
             continue;
         }
-        r = (comet_rect_t){(int16_t)x, (int16_t)y, (int16_t)w, (int16_t)h};
+        r = (comet_rect_t){(int16_t)x, (int16_t)y, (int16_t)w, (int16_t)h, false};
         d->r[i] = d->r[--d->n];
         i = 0;
     }
@@ -543,7 +543,7 @@ static void lines_wipe(paint_t *p)
         lv_obj_get_coords(F.line[i], &a);
         hide(F.line[i], true);
         if (lv_area_get_width(&a) > 0 && lv_area_get_height(&a) > 0)
-            gather(&p->d, (comet_rect_t){(int16_t)(a.x1 - p->at.x1), (int16_t)(a.y1 - p->at.y1), (int16_t)lv_area_get_width(&a), (int16_t)lv_area_get_height(&a)}, 0);
+            gather(&p->d, (comet_rect_t){(int16_t)(a.x1 - p->at.x1), (int16_t)(a.y1 - p->at.y1), (int16_t)lv_area_get_width(&a), (int16_t)lv_area_get_height(&a), false}, 0);
     }
     lv_display_enable_invalidation(disp, true);
 }
@@ -615,7 +615,7 @@ static void line_box(paint_t *p, int i, comet_rect_t *r, int *n)
     lv_area_t a;
     lv_obj_get_coords(F.line[i], &a);
     if (lv_area_get_width(&a) > 0 && lv_area_get_height(&a) > 0)
-        r[(*n)++] = (comet_rect_t){(int16_t)(a.x1 - p->at.x1), (int16_t)(a.y1 - p->at.y1), (int16_t)lv_area_get_width(&a), (int16_t)lv_area_get_height(&a)};
+        r[(*n)++] = (comet_rect_t){(int16_t)(a.x1 - p->at.x1), (int16_t)(a.y1 - p->at.y1), (int16_t)lv_area_get_width(&a), (int16_t)lv_area_get_height(&a), false};
 }
 
 static void letters_show(paint_t *p, const bot_msg_t *m, bot_mood_t face, int64_t *px)
@@ -776,7 +776,8 @@ static __attribute__((noinline)) int comet_step(const bot_face_in_t *in, const b
         letters_show(&direct, m, p->face, px);
         trim(d, direct.rows.y1 - direct.at.y1, direct.rows.y2 + 1 - direct.at.y1);
         bool rests = in->t < c.orbit_from;
-        s_job.dst = (comet_dst_t){direct.px, SCREEN_W, {(int16_t)-direct.at.x1, (int16_t)-direct.at.y1, SCREEN_W, SCREEN_H}};
+        for (int i = 0; i < d->n && rests; i++) d->r[i].orbit = false;
+        s_job.dst = (comet_dst_t){direct.px, SCREEN_W, {(int16_t)-direct.at.x1, (int16_t)-direct.at.y1, SCREEN_W, SCREEN_H, false}};
         s_job.n = 0;
         s_job.y1 = direct.rows.y1, s_job.y2 = direct.rows.y2;
         letters_place(&direct);
