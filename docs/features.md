@@ -3432,7 +3432,8 @@ The first row that fits is the result:
 **What changed.**
 
 - **Comet paints a new status itself during a reveal**, in the same job as its face, on both cores and while the panel takes other pixels. LVGL draws none of it. The letters come from LVGL's own fonts and layout and are mixed with LVGL's function, so every pixel is the one LVGL draws.
-- **The letters are prepared while the eyes close.** The pose names the coming mood before it shows it. In the host's exits they were ready every time.
+- **The letters are prepared while the eyes close, when no text shows before.** The pose names the coming mood before it shows it. In the host's returns from no text they were ready every time (132 of 132). **When one status replaces another, or only the label changes, they are prepared in the frame that shows them** (210 of 210): the lines still hold the old text until then.
+- **A text the letters cannot hold is tried once**, not in every frame while the eyes close, until the message changes. LVGL draws it, as before.
 - **Only a line that changed is painted.** With a new label the status word stays.
 - **LVGL still draws** notes and moments, which fade, a text with a letter its font lacks, any text when the cache got no memory, and everything outside a reveal.
 - **Blocks of 24 rows again**, and the comet's sines and cosines once a step.
@@ -3461,13 +3462,13 @@ The curve, feather, lids, eyes, orbit, text, its moment and every rate are as be
 
 At the higher price two p95 rise: Working to Error 28.9 to 29.6, Working to Idle 28.3 to 29.5. Classic's and Sol's output is identical.
 
-**How far to trust it.** The pixel counts are exact. The model prices text like any other pixel: 0.245 ms per 1,000 drawn by LVGL, 0.15 or 0.31 painted. It put the old late frame near 110 px at 25 ms where the knob took 30 to 39, so it reads low for LVGL's text. Preparing and mixing the letters is not priced. **Constant Working shows no gain in this model**, because it does not see the blocks. The cost tool gives 7.84 to 7.04 ms a step on one core, and 8.05 to 7.37 with the page moved 4 px. Whether 33 ms holds, and whether Working's p95 comes back, only the knob can tell.
+**How far to trust it.** The pixel counts are exact. The model prices text like any other pixel: 0.245 ms per 1,000 drawn by LVGL, 0.15 or 0.31 painted. It put the old late frame near 110 px at 25 ms where the knob took 30 to 39, so it reads low for LVGL's text. Preparing and mixing the letters is not priced. So the gains above for Working to Waiting and Working to Error leave out work that falls in the critical frame: expect a higher `prep` there on the knob. **Constant Working shows no gain in this model**, because it does not see the blocks. The cost tool gives 7.84 to 7.04 ms a step on one core, and 8.05 to 7.37 with the page moved 4 px. Whether 33 ms holds, and whether Working's p95 comes back, only the knob can tell.
 
-**Memory.** Against 14dc043: image +1,888 B (2,754,432), static internal RAM +24 B, static PSRAM +224 B, IRAM unchanged. Comet's cache block grows by 24,360 B for the letters and its state by 48 B, so Comet holds 79,404 B, within `BOT_STYLE_HEAP_MAX`. No further allocation, task or timer. `two_core` still needs an estimated 2,064 of 4,096 B. On the `lvgl` task the compiled frames from `frame_cb` to a letter's bitmap add up to about 2224 B, before the timer handler above them; `stack_walk.py` still gives no figure for that task.
+**Memory.** Against 14dc043: image +1,952 B (2,754,496), static internal RAM +24 B, static PSRAM +224 B, IRAM unchanged. Comet's cache block grows by 24,360 B for the letters and its state by 48 B, so Comet holds 79,404 B, within `BOT_STYLE_HEAP_MAX`. No further allocation, task or timer. `two_core` still needs an estimated 2,064 of 4,096 B. On the `lvgl` task the compiled frames from `frame_cb` to a letter's bitmap add up to about 2224 B, before the timer handler above them; `stack_walk.py` still gives no figure for that task.
 
 **Checks**
 
-- `test_late_status` in `test_bot_face poses`: 288 returns, a status 20 to 260 ms late, five mood changes and a new label alone, four labels (one cut with dots, one with a letter the font lacks), four burn-in shifts, some without the cache's memory. 6,336 frames equal a full redraw. LVGL draws 0 px with the 186 painted texts, 72 of them under 150 px. 14dc043 draws up to 35,280 and fails.
+- `test_late_status` in `test_bot_face poses`: 288 returns, a status 20 to 260 ms late, five mood changes and a new label alone, four labels (one cut with dots, one with a letter the font lacks), four burn-in shifts, some without the cache's memory. 6,468 frames equal a full redraw, six more returns included in which a label the font lacks is followed by one it has. That one is painted again. No text's letters are prepared twice in a return (275 times before the fix). LVGL draws 0 px with the 186 painted texts, 72 of them under 150 px. 14dc043 draws up to 35,280 and fails.
 - Six returns in which the refresh with the letters never comes and a swipe takes Comet away: the whole page shows, and the address sanitizer finds nothing. Without the check for the freed letters it reports a read after free.
 - `test_scenes`: after the bands LVGL may draw 2,500 px on Comet (was 30,000), and the worst frame may take 34 ms by the model (was 37). **One limit went up:** 31,000 px painted at once before the orbit shows, for every change (was 24,000 when text comes, 30,000 when it leaves), because the text is painted now. The limits on drawn and painted together are unchanged.
 - Each of six faults put in on purpose fails: a line left out, the old text not wiped, stale letters, no redraw when LVGL has to draw, pieces under the text handed to LVGL, and a kept line painted over.
@@ -3476,7 +3477,7 @@ At the higher price two p95 rise: Working to Error 28.9 to 29.6, Working to Idle
 **Retest on the knob**, once approved: the [matched retest above](#the-widest-ring) with 14dc043 as the old build and this branch's as the new one. Name the logs `late-old-*` and `late-new-*`. These steps differ:
 
 1. Step 1: build and flash 14dc043 instead of fcdb66c.
-2. Steps 5 and 8: run 140 exits each to Waiting and Working instead of 70. At 14dc043 four frames over 30 ms at 100 to 119 px came in 140 Waiting exits, so fewer exits may show none.
+2. Steps 5 and 8: run 140 exits each to Waiting and Working instead of 70. At 14dc043 four frames over 30 ms at 100 to 119 px came in 140 Waiting exits, so fewer exits may show none. Step 6, for both moods: replace incomplete exits until it says **140** complete exits or you have added 5. Classic and Sol stay at 30 complete exits each (step 9). That makes 340 exits a build, 62 to 68 minutes at 11 to 12 s, and about 125 to 136 for both builds. Replacements add at most 4 a build.
 3. Before step 7: end every live session that waits for input. If one cannot be ended, use the held `bot.working` scene on both builds, as on 2027-01-01, and say so.
 4. Keep the same session title for all Waiting exits of both builds. It sets how much text is drawn.
 5. Steps 11 and 12: leave them out.
