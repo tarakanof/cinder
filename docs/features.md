@@ -3432,7 +3432,7 @@ The first row that fits is the result:
 **What changed.**
 
 - **Comet paints a new status itself during a reveal**, in the same job as its face, on both cores and while the panel takes other pixels. LVGL draws none of it. The letters come from LVGL's own fonts and layout and are mixed with LVGL's function, so every pixel is the one LVGL draws.
-- **The letters are prepared while the eyes close, when no text shows before.** The pose names the coming mood before it shows it. In the host's returns from no text they were ready every time (132 of 132). **When one status replaces another, or only the label changes, they are prepared in the frame that shows them** (210 of 210): the lines still hold the old text until then.
+- **The letters are prepared while the eyes close, when no text shows before.** The pose names the coming mood before it shows it. In the host's returns from no text all 132 attempts came before the frame that shows the text. 99 gave letters, the other 33 were labels with a letter the font lacks, which LVGL draws. **When one status replaces another, or only the label changes, they are prepared in the frame that shows them** (all 210 attempts, 53 of which failed and left the text to LVGL): the lines still hold the old text until then.
 - **A text the letters cannot hold is tried once**, not in every frame while the eyes close, until the message changes. LVGL draws it, as before.
 - **Only a line that changed is painted.** With a new label the status word stays.
 - **LVGL still draws** notes and moments, which fade, a text with a letter its font lacks, any text when the cache got no memory, and everything outside a reveal.
@@ -3550,11 +3550,41 @@ The areas, pixels sent, transfers, curve, feather, lids, orbit, gaze, rates, blo
 2. Keep 140 complete exits each to Waiting and Working, 30 each to Classic and Sol, with the same rules for incomplete exits.
 3. Run `python3 firmware/tools/reveal_stats.py --frames span-old-* span-new-*`.
 4. Run `python3 firmware/test/host/iris_time.py --late` on `span-old-waiting span-old-working`, then on `span-new-waiting span-new-working`, then on the Classic and Sol logs of each build.
-5. Film five Working exits at 240 fps. Look at the orbit while the circle opens: no trace behind the tail, no gap or box around the head, no missing star beside it.
-6. Turn back to Weather while the comet moves and return at once, ten times: no piece of an old comet may stay.
-7. Send back all logs, these outputs, both `fw_build` numbers and the video.
+5. Compare the drawing. `reveal_stats.py --frames` has a mean for each frame number only, and no radius. Run this in the folder of the logs, with `repo` set to this checkout:
 
-Expect on the new build: Working's mean `draw` in frames 12 to 17 lower by about 1 ms, `face_late` lower, the p95 at or below 28.27 ms, `wipe_px`, `wipe_sends` and `face_px` at the same maxima within a few percent (`face_px` counts areas, not painted pixels), and Waiting, Classic and Sol without a gap over 33.0 ms. A gap over 33.0 ms is a miss, wherever it is. If the level does not fall, the painting waits for something this change does not touch.
+    ```sh
+    PYTHONPATH="$repo/firmware/test/host" python3 - span-old-working span-new-working span-old-waiting span-new-waiting <<'EOF'
+    import sys
+    from pathlib import Path
+    from statistics import mean, median
+    from iris_time import exits
+
+    SETS = (("frames 12-17", 0, 12, 17), ("190-214 px", 1, 190, 214), ("215-237 px", 1, 215, 237), ("230-237 px", 1, 230, 237))
+    for log in sys.argv[1:]:
+        seen = exits(Path(log).read_text())
+        bad = sum(bool(e.fault) for e in seen)
+        lost = sum(not e.fault and not e.found for e in seen)
+        print(f"{log}: {len(seen)} exits, {bad} incomplete, {lost} not rebuilt, {len(seen) - bad - lost} used")
+        for name, key, low, high in SETS:
+            hit = [(e.number, f) for e in seen for f in e.found if low <= f[key] <= high]
+            if not hit:
+                print(f"  {name:12} no frames")
+                continue
+            draw = [f[3] for _, f in hit]
+            print(f"  {name:12} {len(hit):4} frames of {len({n for n, _ in hit}):3} exits, radius {mean(f[1] for _, f in hit):5.1f}, "
+                  f"draw mean {mean(draw):5.2f} median {median(draw):5.2f}, prep + draw mean {mean(f[2] + f[3] for _, f in hit):5.2f}")
+    EOF
+    ```
+
+    - **Weight:** every frame counts once, so an exit with two frames in a band counts twice. Do not average the means of `--frames`, whose counts differ.
+    - **Left out:** incomplete exits and those not rebuilt, from every row. Report both numbers. Their gaps still count in step 4.
+    - **Judge by the bands**, new less old in the same band. Frames 12 to 17 are not matched by radius: a faster build draws more frames, so the same number has a smaller radius. Compare the mean radius too, since a band can also shift inside. 230-237 px is part of 215-237 px and has few frames.
+    - **Check of the script** on the archive's `late-new-working`: 140 exits, 0 incomplete, 0 not rebuilt. Frames 12 to 17: 840 frames, mean `draw` 22.43 ms. 190-214 px: 136, `prep + draw` 26.16. 215-237 px: 138, 26.98. 230-237 px: 26, median `draw` 25.04. `late-old-waiting` has 141 exits, 1 incomplete, 140 used.
+6. Film five Working exits at 240 fps. Look at the orbit while the circle opens: no trace behind the tail, no gap or box around the head, no missing star beside it.
+7. Turn back to Weather while the comet moves and return at once, ten times: no piece of an old comet may stay.
+8. Send back all logs, these outputs, both `fw_build` numbers and the video.
+
+Expect on the new build: Working's mean `draw` lower by about 1 ms in the bands of step 5, `face_late` lower, the p95 at or below 28.27 ms, `wipe_px`, `wipe_sends` and `face_px` at the same maxima within a few percent (`face_px` counts areas, not painted pixels), and Waiting, Classic and Sol without a gap over 33.0 ms. A gap over 33.0 ms is a miss, wherever it is. If the level does not fall, the painting waits for something this change does not touch.
 
 #### The knob run at 809aa89: weather changing while it opens
 
