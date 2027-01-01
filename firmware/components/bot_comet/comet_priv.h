@@ -11,7 +11,7 @@
 #define CM_TRAIL_LEAD 8
 #define CM_STAR_R 194.0f
 #define CM_STAR_STEP 0.22f
-#define CM_STAR_N 5
+#define CM_STAR_N COMET_TAIL_N
 #define CM_HALO_R 40.0f
 #define CM_TWINKLE_R 2.0f
 #define CM_HALO_SHOWN 200

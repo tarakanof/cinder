@@ -1528,7 +1528,7 @@ static void exits(int visits)
             bot_set_mood(&s_bot, BOT_WAITING, s_t);
             for (int i = 0; i < 4; i++) step(s_t += 0.016);
         }
-        scene_return(&sc, 0, 0.2, PAINT_MS, slot, &n);
+        scene_return(&sc, getenv("LATE_S") ? atof(getenv("LATE_S")) : 0, 0.2, PAINT_MS, slot, &n);
         for (int i = 0; i < n; i++) {
             all += slot[i].ms;
             if (slot[i].ms > worst) worst = slot[i].ms, at = i;
@@ -1625,6 +1625,89 @@ static void test_pose_covered(void)
     CHECK(hits > 2 && most <= 38000, "%d pose changes in the first rows, LVGL then draws %d px", hits, most);
 }
 
+/* A status that comes after the last band, as in the slow exits of 2027-01-01 (119 and 100 px): Comet paints its letters with the face, LVGL draws none. */
+static void test_late_status(void)
+{
+    static const struct { bot_mood_t from, to; } MOOD[] = {{BOT_IDLE, BOT_WAITING}, {BOT_IDLE, BOT_WORKING}, {BOT_IDLE, BOT_ERROR}, {BOT_WORKING, BOT_WAITING}, {BOT_WAITING, BOT_WORKING}, {BOT_WORKING, BOT_WORKING}};
+    static const char *const PLACE[] = {"cinder", "Display transitions", "AV To Wa", "\xE6\xBC\xA2"};
+    static const int OFF[][2] = {{0, 0}, {4, 4}, {-4, 2}, {2, -4}};
+    enum { PLACES = sizeof PLACE / sizeof *PLACE };
+    int seen = s_ahead, came = 0, by_lvgl = 0, most = 0, least = W * H, small = 0;
+    for (int k = 0; k < 288 && failures < 20; k++) {
+        const int place = k / 6 % PLACES, before = failures;
+        const bool poor = k % 11 == 10, direct = place != PLACES - 1 && !poor;
+        scene_t sc = {"late status", MOOD[k % 6].from, MOOD[k % 6].to, false, true};
+        scene_places();
+        if (poor) {
+            to_style(BOT_STYLE_CLASSIC);
+            s_fail_from = 20000;
+            to_style(BOT_STYLE_COMET);
+            s_fail_from = -1;
+        }
+        scene_reset(&sc);
+        lv_obj_set_style_translate_x(s_page, OFF[k / 3 % 4][0], 0);
+        lv_obj_set_style_translate_y(s_page, OFF[k / 3 % 4][1], 0);
+        for (int i = 0; i < 2; i++) step(s_t += 1 / 60.0);
+        s_t += 0.0137 * k;
+        double t0 = s_t += 1 / 60.0, late = 0.02 + 0.015 * (k * 7 % 17);
+        bool changed = false;
+        char was[2][BOT_MSG_MAX];
+        page_go(&s_nav, -1, t0);
+        for (int i = 0; i == 0 || page_fx_wipe_start(); i++) {
+            s_t = t0 + i / 60.0;
+            if (!changed && s_t >= t0 + late) {
+                bot_set_mood(&s_bot, sc.to, s_t), changed = true;
+                snprintf(s_host.text, sizeof s_host.text, "%s", PLACE[place]);
+            }
+            bool shown = line_shown(0);
+            for (int j = 0; j < 2; j++) snprintf(was[j], sizeof was[j], "%s", lv_label_get_text(line(j)));
+            step(s_t);
+            bool fresh = line_shown(0) && (!shown || strcmp(was[0], lv_label_get_text(line(0))) || strcmp(was[1], lv_label_get_text(line(1))));
+            ahead("a late status");
+            if (!fresh || i <= BANDS + 1) continue;
+            came += direct, by_lvgl += !direct, small += direct && iris_radius(s_t - t0) < 150;
+            if (direct && s_new_px > most) most = s_new_px;
+            if (!direct && s_new_px < least) least = s_new_px;
+        }
+        step(s_t += 1 / 60.0);
+        int at, n = panel_diff(&at);
+        CHECK(!n, "%d px of the panel are not the page's after a late status, first %d,%d", n, at % W, at / W);
+        CHECK(failures == before, "return %d from mood %d to %d, %.0f ms after the page, place %d%s", k, sc.from, sc.to, late * 1000, place, poor ? ", no memory for letters" : "");
+        if (poor) to_style(BOT_STYLE_CLASSIC), to_style(BOT_STYLE_COMET);
+    }
+    for (int k = 0; k < 6; k++) {
+        const scene_t sc = {"swiped away", BOT_IDLE, BOT_WAITING, false, true};
+        scene_places();
+        scene_reset(&sc);
+        double t0 = s_t += 1 / 60.0;
+        page_go(&s_nav, -1, t0);
+        bool gone = false;
+        for (int i = 0; i == 0 || page_fx_wipe_start(); i++) {
+            s_t = t0 + i / 60.0;
+            if (i == k) bot_set_mood(&s_bot, BOT_WAITING, s_t);
+            bool shown = gone || line_shown(0);
+            s_no_refresh = !gone;
+            step(s_t);
+            s_no_refresh = false;
+            if (gone || shown || !line_shown(0)) {
+                if (!gone) lv_refr_now(s_disp);
+                continue;
+            }
+            bot_face_swipe(1, s_t);
+            gone = true;
+        }
+        CHECK(gone, "a swipe between a status and its refresh");
+        for (int i = 0; i < 120; i++) step(s_t += 1 / 60.0);
+        CHECK(!glass_diff(), "a swipe with letters still to paint ends on the whole page");
+        to_style(BOT_STYLE_COMET);
+    }
+    printf("late status: %d frames equal a full redraw; %d texts painted, %d of them under 150 px, at most %d px through LVGL with them; %d by LVGL, at least %d px\n", s_ahead - seen, came, small, most, by_lvgl, least);
+    CHECK(came > 60 && small > 20 && most <= 2500, "%d late texts painted, %d under 150 px, LVGL draws %d px with them", came, small, most);
+    CHECK(by_lvgl > 20 && least > 5000, "%d late texts left to LVGL, which draws %d px", by_lvgl, least);
+    scene_places();
+    drift_home();
+}
+
 typedef enum { OVER_JOIN, OVER_NAME, OVER_MUSIC, OVERS } over_t;
 
 /* Something comes over the face, which then paints nothing itself, while a pose change still holds back what the old page covers. The headphones also take the text, so LVGL draws that pose change as one box. iris_fx keeps 20 areas for later and joins the rest into the last one. */
@@ -1688,7 +1771,7 @@ static void test_pose_overlays(void)
 
 static void test_scenes(void)
 {
-    static const struct { int drawn, busy, late; double ms; } MOST[] = {[BOT_STYLE_CLASSIC] = {500, 70000, 0, 40}, [BOT_STYLE_SOL] = {40000, 47000, 0, 34}, [BOT_STYLE_COMET] = {30000, 56000, 0, 37}};
+    static const struct { int drawn, busy, late; double ms; } MOST[] = {[BOT_STYLE_CLASSIC] = {500, 70000, 0, 40}, [BOT_STYLE_SOL] = {40000, 47000, 0, 34}, [BOT_STYLE_COMET] = {2500, 56000, 0, 34}};
     bot_style_t style = bot_face_style();
     scene_places();
     for (int c = 0; c < SCENES_N; c++) {
@@ -1714,7 +1797,7 @@ static void test_scenes(void)
         CHECK(style == BOT_STYLE_CLASSIC || !labels, "%s draws %d labels nobody sees (%s)", bot_style_name(style), labels, sc->name);
         CHECK(!whole, "%d labels drawn and shown in one frame (%s)", whole, sc->name);
         CHECK(most <= (leaves ? 2500 : MOST[style].drawn), "%s, %s: LVGL draws %d px in a frame", bot_style_name(style), sc->name, most);
-        CHECK(style != BOT_STYLE_COMET || (hidden <= (leaves ? 30000 : 24000) && (sc->to != BOT_WORKING || busy <= (sc->pose ? 51000 : 47000))), "Comet, %s: %d px in the frame of a new status, %d painted at once before the orbit shows", sc->name, busy, hidden);
+        CHECK(style != BOT_STYLE_COMET || (hidden <= 31000 && (sc->to != BOT_WORKING || busy <= (sc->pose ? 51000 : 47000))), "Comet, %s: %d px in the frame of a new status, %d painted at once before the orbit shows", sc->name, busy, hidden);
         CHECK(busy <= MOST[style].busy, "%s, %s: %d px drawn or painted in one early frame", bot_style_name(style), sc->name, busy);
         CHECK(worst <= MOST[style].ms && late <= MOST[style].late, "%s, %s: %.1f ms at worst, %d returns over 40 ms", bot_style_name(style), sc->name, worst, late);
     }
@@ -2227,7 +2310,7 @@ static void test_leaks(void)
     CHECK(after == timers, "no timer added (%d, %d)", timers, after);
     static const struct { bot_style_t style; size_t state; } HELD[] = {{BOT_STYLE_SOL, sizeof(bot_sol_t)}, {BOT_STYLE_COMET, sizeof(comet_t)}};
     for (int i = 0; i < 2; i++) {
-        size_t want = HELD[i].state + (i ? comet_cache_bytes() : bot_sol_cache_bytes());
+        size_t want = HELD[i].state + (i ? comet_cache_bytes() + BOT_FACE_LETTERS : bot_sol_cache_bytes());
         s_asked = 0;
         s_warned[0] = 0;
         bot_face_swipe(1, s_t);
@@ -2255,7 +2338,7 @@ static void test_leaks(void)
     run_for(0.3, "Sol without the cache");
     bot_face_swipe(1, s_t);
     CHECK(bot_face_style() == BOT_STYLE_COMET && s_live == live + 1, "Comet runs without its cache");
-    snprintf(size, sizeof size, "no block of %zu B", comet_cache_bytes());
+    snprintf(size, sizeof size, "no block of %zu B", comet_cache_bytes() + BOT_FACE_LETTERS);
     CHECK(strstr(s_warned, "Comet") && strstr(s_warned, size), "Comet's missing cache in the log: %s", s_warned);
     run_for(0.3, "Comet without the cache");
     s_fail_from = -1;
@@ -2365,6 +2448,7 @@ int main(int argc, char **argv)
         to_style(BOT_STYLE_COMET);
         test_poses();
         test_pose_covered();
+        test_late_status();
         test_pose_overlays();
     } else if (!strcmp(what, "overlays")) {
         to_style(BOT_STYLE_COMET);

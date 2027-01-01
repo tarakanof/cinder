@@ -28,7 +28,7 @@ void bp_ring_scan(bp_ring_t *ring, const uint16_t *px, int x, int y, int w, int 
     }
 }
 
-static void mask_row(const bp_mask_t *m, uint16_t *out, int y, int x1, int x2)
+void bp_mask_row(const bp_mask_t *m, uint16_t *out, int y, int x1, int x2)
 {
     if (!m->a || y < m->y || y >= m->y + m->h) return;
     const uint8_t *a = m->a + (y - m->y) * m->w - m->x;
@@ -67,10 +67,10 @@ void bp_row(const bp_layers_t *l, uint16_t *out, int y, int x1, int x2)
             if (a <= b) memcpy(out + a, px + a, (size_t)(b - a + 1) * sizeof *out);
         }
     }
-    mask_row(&l->hint, out, y, x1, x2);
-    mask_row(&l->glint, out, y, x1, x2);
+    bp_mask_row(&l->hint, out, y, x1, x2);
+    bp_mask_row(&l->glint, out, y, x1, x2);
     for (int i = 0; i < 2; i++) disc_row(&l->disc[i], out, y, x1, x2);
-    for (int i = 0; i < 2; i++) mask_row(&l->eye[i], out, y, x1, x2);
+    for (int i = 0; i < 2; i++) bp_mask_row(&l->eye[i], out, y, x1, x2);
     if (!l->label.px || y < l->label.y || y >= l->label.y + l->label.h) return;
     const int at = (y - l->label.y) * l->label.w - l->label.x;
     x1 = high(x1, l->label.x);

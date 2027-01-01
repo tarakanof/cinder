@@ -63,6 +63,22 @@ int comet_paint(int i, int n)
     return a.w * a.h;
 }
 
+/* The last step's areas as an iris paints them into the page, in blocks of `rows` rows with the page `off` rows lower. Returns the calls. */
+int comet_blocks(int rows, int off)
+{
+    const comet_dst_t dst = {s_new, IRIS_W, {-3, -off, IRIS_W, IRIS_H}};
+    int calls = 0;
+    for (int y = -off; y < IRIS_H - off; y += rows)
+        for (int i = 0; i < s_comet_dirty.n; i++) {
+            comet_rect_t r = s_comet_dirty.r[i];
+            int end = r.y + r.h < y + rows ? r.y + r.h : y + rows;
+            if (r.y < y) r.y = y;
+            r.h = end - r.y;
+            if (r.h > 0) comet_draw(&s_comet, &dst, &r), calls++;
+        }
+    return calls;
+}
+
 void sol_start(void) { bot_sol_init(&s_sol, s_cache, sizeof s_cache); }
 
 int sol_step(int us, int mood, int text)
@@ -176,5 +192,5 @@ int main(void)
 {
     comet_start();
     sol_start();
-    return raster_outline(0) + raster_eye() + raster_row(0, 0) + iris_start(0) + iris_ring(0, 9) + iris_paint(0, 0, 0) + iris_paint(0, 0, 1) + comet_step(0, 0, 0) + comet_paint(0, 0) + sol_step(0, 0, 0) + sol_paint(0, 0) + target_px()[0];
+    return comet_blocks(24, 0) + raster_outline(0) + raster_eye() + raster_row(0, 0) + iris_start(0) + iris_ring(0, 9) + iris_paint(0, 0, 0) + iris_paint(0, 0, 1) + comet_step(0, 0, 0) + comet_paint(0, 0) + sol_step(0, 0, 0) + sol_paint(0, 0) + target_px()[0];
 }

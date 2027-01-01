@@ -339,6 +339,11 @@ void comet_update(comet_t *c, const comet_pose_t *p, double t, comet_dirty_t *ou
 
     comet_scene_t was = c->scene;
     c->scene = s;
+    for (int k = 0; s.comet && k <= CM_STAR_N; k++) {
+        float a = s.q * CM_TAU / 65536 - CM_STAR_STEP * (float)k;
+        c->head[k][0] = sinf(a);
+        c->head[k][1] = -cosf(a);
+    }
     step_stars(c, orbit || p->mood == BOT_SLEEPY, s.text, out);
     if (c->fresh) {
         c->fresh = false;

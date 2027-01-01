@@ -49,6 +49,7 @@ typedef struct {
 
 void bp_ring_scan(bp_ring_t *ring, const uint16_t *px, int x, int y, int w, int h);
 /* out[x]: screen pixel x, y. */
+void bp_mask_row(const bp_mask_t *m, uint16_t *out, int y, int x1, int x2);
 void bp_row(const bp_layers_t *l, uint16_t *out, int y, int x1, int x2);
 /* Adds r, joined with a box already there when one transfer costs less than two. */
 void bp_box(bp_boxes_t *b, iris_rect_t r);

@@ -21,6 +21,7 @@ extern "C" {
 #define COMET_SKY_N 861
 #define COMET_TRAIL_N 188
 #define COMET_HALO_N 212
+#define COMET_TAIL_N 5
 
 /* Text boxes nothing but the sky is ever drawn in while pose.text or pose.alert is set. */
 #define COMET_TEXT_TOP ((comet_rect_t){83, 237, 300, 72})
@@ -64,6 +65,7 @@ typedef struct {
     float follow, base_x, base_y, orbit_x, orbit_y;
     int64_t star_slot;
     comet_scene_t scene;
+    float head[COMET_TAIL_N + 1][2];
     uint8_t star[COMET_STARS];
     float star_x[COMET_STARS], star_y[COMET_STARS];
     uint32_t sky[COMET_SKY_N];

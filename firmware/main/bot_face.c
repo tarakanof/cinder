@@ -4,9 +4,12 @@
 #include <stdatomic.h>
 #include <string.h>
 
+#include "bot_paint.h"
 #include "bot_sol.h"
 #include "comet.h"
 #include "config_store.h"
+#include "draw/lv_draw_label_private.h"
+#include "draw/lv_draw_private.h"
 #include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -38,7 +41,7 @@
 #define LINE_PAD 2
 #define SHARE_PX 4000
 #define SHARE_ROWS 12
-#define PAINT_ROWS 16
+#define PAINT_ROWS 24
 #define HIDDEN_PX 5000
 #define JOIN_PX 4000
 #define BULLET "\xE2\x80\xA2 "
@@ -55,6 +58,9 @@ static const char *TAG = "face";
 static EXT_RAM_BSS_ATTR struct {
     lv_obj_t *page, *classic, *root, *face, *line[2], *name;
     void *state, *cache;
+    uint8_t *letters;
+    bp_mask_t mask[2];
+    bool lettered;
     bot_style_t style;
     bot_style_save_t save;
     double name_until, push_at, last_t;
@@ -148,6 +154,8 @@ static void detach(void)
     heap_caps_free(F.state);
     heap_caps_free(F.cache);
     F.state = F.cache = NULL;
+    F.letters = NULL;
+    F.lettered = false;
 }
 
 static void *state_alloc(size_t n)
@@ -163,10 +171,11 @@ static bool attach(bot_style_t style, double t)
 {
     F.state = state_alloc(style == BOT_STYLE_SOL ? sizeof(bot_sol_t) : sizeof(comet_t));
     if (!F.state) return false;
-    size_t bytes = style == BOT_STYLE_SOL ? bot_sol_cache_bytes() : comet_cache_bytes();
-    F.cache = heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM);
+    size_t bytes = style == BOT_STYLE_SOL ? bot_sol_cache_bytes() : comet_cache_bytes(), letters = style == BOT_STYLE_COMET ? BOT_FACE_LETTERS : 0;
+    F.cache = heap_caps_malloc(bytes + letters, MALLOC_CAP_SPIRAM);
+    if (F.cache && letters) F.letters = (uint8_t *)F.cache + bytes;
     if (!F.cache) {
-        ESP_LOGW(TAG, "%s draws slower without its cache: no block of %u B, PSRAM %u B free, largest %u B", bot_style_name(style), (unsigned)bytes,
+        ESP_LOGW(TAG, "%s draws slower without its cache: no block of %u B, PSRAM %u B free, largest %u B", bot_style_name(style), (unsigned)(bytes + letters),
                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
         bytes = 0;
     }
@@ -378,6 +387,7 @@ static bool text_show(const bot_msg_t *m, bot_mood_t face, int opa)
             if (m->kind == BOT_MSG_STATUS) status_lay(m);
             else note_lay(m);
             F.msg = *m;
+            F.lettered = false;
             changed = true;
         }
     }
@@ -442,6 +452,8 @@ typedef struct {
     comet_rect_t dots;
     comet_dirty_t d;
     int open;
+    bool bare, letters, kept;
+    comet_rect_t top;
 } paint_t;
 
 static bool cross(const comet_rect_t *a, const comet_rect_t *b)
@@ -451,14 +463,16 @@ static bool cross(const comet_rect_t *a, const comet_rect_t *b)
 
 static EXT_RAM_BSS_ATTR struct {
     comet_dst_t dst;
-    int n;
+    int n, y1, y2;
     comet_rect_t r[2 * COMET_MAX_RECTS];
+    bp_mask_t letters[2];
 } s_job;
 static atomic_int s_job_us;
 
 static void job_rows(int from, int end)
 {
     int64_t t0 = timing_now();
+    const int top = from > s_job.y1 ? from : s_job.y1, last = end <= s_job.y2 ? end - 1 : s_job.y2;
     from += s_job.dst.at.y, end += s_job.dst.at.y;
     for (int i = 0; i < s_job.n; i++) {
         comet_rect_t r = s_job.r[i];
@@ -467,6 +481,8 @@ static void job_rows(int from, int end)
         r.h = (int16_t)(y1 - r.y);
         if (r.h > 0) comet_draw(comet(), &s_job.dst, &r);
     }
+    for (int y = top; F.letters && y <= last; y++)
+        for (int i = 0; i < 2; i++) bp_mask_row(&s_job.letters[i], s_job.dst.px + y * SCREEN_W, y, 0, SCREEN_W - 1);
     atomic_fetch_add(&s_job_us, (int)(timing_now() - t0));
 }
 
@@ -488,6 +504,8 @@ static bool paint_start(paint_t *p, bool music)
 }
 
 static bool on_text(const comet_rect_t *r) { return cross(r, &COMET_TEXT_TOP) || cross(r, &COMET_TEXT_BOTTOM); }
+
+static bool under_text(const paint_t *p, const comet_rect_t *r) { return p->bare && on_text(r) && !(p->kept && cross(r, &p->top)); }
 
 static bool shows(const paint_t *p, const comet_rect_t *r)
 {
@@ -528,6 +546,129 @@ static void lines_wipe(paint_t *p)
     lv_display_enable_invalidation(disp, true);
 }
 
+static struct {
+    lv_area_t box;
+    bp_mask_t *to;
+    bool ok;
+} s_letters;
+
+static void letter_keep(lv_draw_task_t *t, lv_draw_glyph_dsc_t *g, lv_draw_fill_dsc_t *fill, const lv_area_t *area)
+{
+    (void)t, (void)area;
+    if (fill || !g || g->format < LV_FONT_GLYPH_FORMAT_A1 || g->format > LV_FONT_GLYPH_FORMAT_A8) {
+        s_letters.ok = false;
+        return;
+    }
+    const lv_draw_buf_t *b = s_letters.ok ? lv_font_get_glyph_bitmap(g->g, g->_draw_buf) : NULL;
+    if (!b) {
+        s_letters.ok = false;
+        return;
+    }
+    const lv_area_t *at = g->letter_coords, *box = &s_letters.box;
+    for (int y = at->y1; y <= at->y2 && y <= box->y2; y++) {
+        const uint8_t *a = b->data + (y - at->y1) * (int)b->header.stride;
+        uint8_t *to = (uint8_t *)s_letters.to->a + (y - box->y1) * s_letters.to->w - box->x1;
+        for (int x = at->x1; x <= at->x2; x++, a++) {
+            if (!*a) continue;
+            if (y < box->y1 || x < box->x1 || x > box->x2 || to[x]) {
+                s_letters.ok = false;
+                return;
+            }
+            to[x] = *a;
+        }
+    }
+}
+
+static bool letters_make(void)
+{
+    lv_area_t face;
+    size_t used = 0;
+    lv_obj_get_coords(F.face, &face);
+    F.lettered = false;
+    for (int i = 0; i < 2; i++) {
+        lv_area_t *box = &s_letters.box;
+        lv_obj_get_coords(F.line[i], box);
+        const int w = lv_area_get_width(box), h = lv_area_get_height(box);
+        F.mask[i] = (bp_mask_t){0};
+        if (!lv_label_get_text(F.line[i])[0] || w <= 0 || h <= 0) continue;
+        if (used + (size_t)(w * h) > BOT_FACE_LETTERS) return false;
+        lv_draw_label_dsc_t d;
+        lv_draw_label_dsc_init(&d);
+        d.text = lv_label_get_text(F.line[i]);
+        lv_obj_init_draw_label_dsc(F.line[i], LV_PART_MAIN, &d);
+        lv_draw_task_t t = {.draw_dsc = &d, .clip_area = *box};
+        F.mask[i] = (bp_mask_t){box->x1 - face.x1, box->y1 - face.y1, w, h, F.letters + used, 0};
+        memset(F.letters + used, 0, (size_t)(w * h));
+        used += (size_t)(w * h);
+        s_letters.to = &F.mask[i];
+        s_letters.ok = true;
+        lv_draw_label_iterate_characters(&t, &d, box, letter_keep);
+        if (!s_letters.ok) return false;
+    }
+    return F.lettered = true;
+}
+
+static void line_box(paint_t *p, int i, comet_rect_t *r, int *n)
+{
+    lv_area_t a;
+    lv_obj_get_coords(F.line[i], &a);
+    if (lv_area_get_width(&a) > 0 && lv_area_get_height(&a) > 0)
+        r[(*n)++] = (comet_rect_t){(int16_t)(a.x1 - p->at.x1), (int16_t)(a.y1 - p->at.y1), (int16_t)lv_area_get_width(&a), (int16_t)lv_area_get_height(&a)};
+}
+
+static void letters_show(paint_t *p, const bot_msg_t *m, bot_mood_t face, int64_t *px)
+{
+    lv_display_t *disp = lv_obj_get_display(F.face);
+    comet_rect_t r[4];
+    int n = 0;
+    p->bare = F.text && !F.opa;
+    p->letters = p->kept = false;
+    if (!F.text || m->kind != BOT_MSG_STATUS || !F.letters || p->d.n + 4 > COMET_MAX_RECTS || (F.opa && !memcmp(m, &F.msg, sizeof *m))) return;
+    lv_obj_update_layout(F.root);
+    const bool kept = F.opa == 255 && F.msg.kind == BOT_MSG_STATUS && !strcmp(F.msg.top, m->top);
+    for (int i = kept; i < 2 && F.opa; i++) line_box(p, i, r, &n);
+    lv_display_enable_invalidation(disp, false);
+    text_show(m, face, 255);
+    lv_obj_update_layout(F.root);
+    p->letters = F.lettered || letters_make();
+    lv_display_enable_invalidation(disp, true);
+    if (!p->letters) {
+        for (int i = 0; i < n; i++) redraw(r[i].x, r[i].y, r[i].w, r[i].h, px);
+        for (int i = 0; i < 2; i++) lv_obj_invalidate(F.line[i]);
+        return;
+    }
+    p->bare = true;
+    if (kept) {
+        int one = 0;
+        line_box(p, 0, &p->top, &one);
+        p->kept = one;
+    }
+    for (int i = kept; i < 2; i++) line_box(p, i, r, &n);
+    for (int i = 0; i < n; i++) gather(&p->d, r[i], 0);
+}
+
+static void letters_place(const paint_t *p)
+{
+    for (int i = 0; i < 2; i++) {
+        s_job.letters[i] = p->letters && !(p->kept && !i) ? F.mask[i] : (bp_mask_t){0};
+        s_job.letters[i].x += p->at.x1;
+        s_job.letters[i].y += p->at.y1;
+        s_job.letters[i].color = lv_color_to_u16(lv_obj_get_style_text_color(F.line[i], 0));
+    }
+}
+
+static void letters_ahead(const bot_face_in_t *in, const bot_msg_t *m)
+{
+    static EXT_RAM_BSS_ATTR bot_msg_t next;
+    if (F.style != BOT_STYLE_COMET || !F.letters || F.opa || F.text || m->kind != BOT_MSG_NONE || in->pose->mood == in->pose->face) return;
+    bot_msg_pick(&(bot_msg_in_t){.face = in->pose->mood, .offline = in->offline, .age = in->age, .host = in->host, .show_host = in->show_host}, &next);
+    if (next.kind != BOT_MSG_STATUS) return;
+    text_show(&next, in->pose->mood, 0);
+    if (F.lettered) return;
+    lv_obj_update_layout(F.root);
+    letters_make();
+}
+
 static void trim(comet_dirty_t *d, int y1, int y2)
 {
     int n = 0;
@@ -546,17 +687,16 @@ static void hidden_wait(paint_t *p, bool busy)
 {
     comet_dirty_t *h = &F.hidden, *d = &p->d;
     int fresh = d->n, held, room = busy ? 0 : HIDDEN_PX;
-    bool bare = F.text && !F.opa;
     d->n = 0;
     for (int i = 0; i < fresh; i++) {
         const comet_rect_t r = d->r[i];
-        gather(!shows(p, &r) && !(bare && on_text(&r)) && h->n < COMET_MAX_RECTS ? h : d, r, 0);
+        gather(!shows(p, &r) && !under_text(p, &r) && h->n < COMET_MAX_RECTS ? h : d, r, 0);
     }
     held = h->n;
     h->n = 0;
     for (int i = 0; i < held; i++) {
         const comet_rect_t r = h->r[i];
-        if (d->n == COMET_MAX_RECTS || (!shows(p, &r) && !(bare && on_text(&r)) && room <= 0)) {
+        if (d->n == COMET_MAX_RECTS || (!shows(p, &r) && !under_text(p, &r) && room <= 0)) {
             h->r[h->n++] = r;
             continue;
         }
@@ -588,7 +728,7 @@ static void paint(paint_t *p, int64_t *px)
     bool under = false;
     for (int i = 0; i < p->d.n; i++) {
         const comet_rect_t *r = &p->d.r[i];
-        if (F.text && F.opa && on_text(r)) {
+        if (F.text && on_text(r) && !under_text(p, r)) {
             redraw(r->x, r->y, r->w, r->h, px);
             continue;
         }
@@ -629,12 +769,16 @@ static __attribute__((noinline)) int comet_step(const bot_face_in_t *in, const b
     comet_update(comet(), &c, in->t, d);
     int n = d->n;
     if (paints) {
+        const bool busy = F.text != (F.opa > 0) || (m->kind != BOT_MSG_NONE && memcmp(m, &F.msg, sizeof *m));
         if (F.opa && !F.text) lines_wipe(&direct);
+        letters_show(&direct, m, p->face, px);
         trim(d, direct.rows.y1 - direct.at.y1, direct.rows.y2 + 1 - direct.at.y1);
         bool rests = in->t < c.orbit_from;
         s_job.dst = (comet_dst_t){direct.px, SCREEN_W, {(int16_t)-direct.at.x1, (int16_t)-direct.at.y1, SCREEN_W, SCREEN_H}};
         s_job.n = 0;
-        if (rests) hidden_wait(&direct, F.text != (F.opa > 0) || (m->kind != BOT_MSG_NONE && memcmp(m, &F.msg, sizeof *m)));
+        s_job.y1 = direct.rows.y1, s_job.y2 = direct.rows.y2;
+        letters_place(&direct);
+        if (rests) hidden_wait(&direct, busy);
         paint(&direct, px);
         if (F.hidden.n && (!rests || hidden_shows(&direct))) {
             direct.d = F.hidden;
@@ -672,6 +816,7 @@ bool bot_face_frame(const bot_face_in_t *in)
         if (!F.text) opa = 0;
     }
     bool wrote = text_show(&m, in->pose->face, opa);
+    if (in->revealing) letters_ahead(in, &m);
     F.fresh = false;
     F.last_t = in->t;
     timing_add(SPAN_FACE_STEP, timing_now() - t0);

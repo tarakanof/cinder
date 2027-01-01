@@ -30,6 +30,9 @@ void bot_face_leave(void);
    Comet, and hands a rested choice to the config store; now: at once. */
 void bot_face_tick(double t, bool now);
 
+/* Bytes behind Comet's cache: a status's two lines, one byte a pixel. */
+#define BOT_FACE_LETTERS (300 * 54 + 240 * 34)
+
 typedef struct {
     double t;
     const bot_pose_t *pose;

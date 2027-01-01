@@ -395,12 +395,10 @@ static void draw_comet(const comet_t *c, const view_t *v)
 {
     if (!c->scene.comet) return;
     int alpha = c->scene.comet + 1;
-    float q = c->scene.q * CM_TAU / 65536, hx = sinf(q), hy = -cosf(q);
+    const float hx = c->head[0][0], hy = c->head[0][1];
     draw_trail(c, v, alpha);
-    for (int k = 1; k <= CM_STAR_N; k++) {
-        float a = q - CM_STAR_STEP * (float)k;
-        draw_star(v, CM_STAR_R * sinf(a), -CM_STAR_R * cosf(a), (float)(8 - k), hx, hy, INK(0xDDD2FF), alpha);
-    }
+    for (int k = 1; k <= CM_STAR_N; k++)
+        draw_star(v, CM_STAR_R * c->head[k][0], CM_STAR_R * c->head[k][1], (float)(8 - k), hx, hy, INK(0xDDD2FF), alpha);
     float x = CM_ORBIT_R * hx, y = CM_ORBIT_R * hy;
     draw_halo(c, v, x, y, alpha);
     draw_star(v, x, y, 21, hx, hy, INK(0xFFE490), alpha);
