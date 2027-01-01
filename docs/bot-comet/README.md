@@ -105,7 +105,7 @@ Host run (Apple silicon, `-O2`), four simulated seconds per row. **Dirty** is th
 | sleepy | 60 | 0% | 0.0 / 0 | 0 / 0 | 0 / 0 |
 | alert | 60 | 12% | 0.1 / 1 | 7 / 64 | 2 / 21 |
 
-- **Memory:** `comet_t` is 7,672 bytes including its lookup tables. The cache holds the sky's dithered colours by radius (27,552 bytes) and, for a quarter of the orbit's ring, each pixel's angle and distance (19,772 bytes). No other buffer.
+- **Memory:** `comet_t` is 7,720 bytes including its lookup tables. The cache holds the sky's dithered colours by radius (27,552 bytes) and, for a quarter of the orbit's ring, each pixel's angle and distance (19,772 bytes). No other buffer.
 - **How it stays cheap.** Each sky pixel looks its colour up in the cache by its squared distance from the middle. The trail and halo use integers and inks already multiplied by their alpha. Eyes fill solid spans, and only edge pixels need a root. Without the cache the sky and the ring are computed per pixel, with the same result.
 - **Dirty area:** the trail is a thin arc inside rectangles, so about six pixels are sent for each one that changes. Each area costs the knob about 2 ms beside its pixels, so `put_comet` picks the split of its 24-row bands with the least pixels plus 16,384 per area. No joined area exceeds one 472 × 60 draw buffer.
 - **Against the renderer before the 2026-12-30 speed-up** (a9806b2): over 84 poses, 21 pixels a frame differ on average and 148 at most. 97% are off by one level of a channel, the largest by four. Another set of 84 poses in the PR review gave 32 on average, 726 at most and five levels. [How to compare](../workflow.md#look-against-another-version).
