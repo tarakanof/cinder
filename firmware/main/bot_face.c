@@ -55,12 +55,14 @@ _Static_assert(sizeof(comet_dirty_t) < 512, "the dirty list goes on the LVGL tas
 
 static const char *TAG = "face";
 
+typedef enum { LETTERS_NONE, LETTERS_READY, LETTERS_FAILED } letters_t;
+
 static EXT_RAM_BSS_ATTR struct {
     lv_obj_t *page, *classic, *root, *face, *line[2], *name;
     void *state, *cache;
     uint8_t *letters;
     bp_mask_t mask[2];
-    bool lettered;
+    letters_t lettered;
     bot_style_t style;
     bot_style_save_t save;
     double name_until, push_at, last_t;
@@ -155,7 +157,7 @@ static void detach(void)
     heap_caps_free(F.cache);
     F.state = F.cache = NULL;
     F.letters = NULL;
-    F.lettered = false;
+    F.lettered = LETTERS_NONE;
 }
 
 static void *state_alloc(size_t n)
@@ -387,7 +389,7 @@ static bool text_show(const bot_msg_t *m, bot_mood_t face, int opa)
             if (m->kind == BOT_MSG_STATUS) status_lay(m);
             else note_lay(m);
             F.msg = *m;
-            F.lettered = false;
+            F.lettered = LETTERS_NONE;
             changed = true;
         }
     }
@@ -579,19 +581,19 @@ static void letter_keep(lv_draw_task_t *t, lv_draw_glyph_dsc_t *g, lv_draw_fill_
     }
 }
 
-static bool letters_make(void)
+static letters_t letters_make(void)
 {
     lv_area_t face;
     size_t used = 0;
     lv_obj_get_coords(F.face, &face);
-    F.lettered = false;
+    F.lettered = LETTERS_FAILED;
     for (int i = 0; i < 2; i++) {
         lv_area_t *box = &s_letters.box;
         lv_obj_get_coords(F.line[i], box);
         const int w = lv_area_get_width(box), h = lv_area_get_height(box);
         F.mask[i] = (bp_mask_t){0};
         if (!lv_label_get_text(F.line[i])[0] || w <= 0 || h <= 0) continue;
-        if (used + (size_t)(w * h) > BOT_FACE_LETTERS) return false;
+        if (used + (size_t)(w * h) > BOT_FACE_LETTERS) return F.lettered;
         lv_draw_label_dsc_t d;
         lv_draw_label_dsc_init(&d);
         d.text = lv_label_get_text(F.line[i]);
@@ -603,9 +605,9 @@ static bool letters_make(void)
         s_letters.to = &F.mask[i];
         s_letters.ok = true;
         lv_draw_label_iterate_characters(&t, &d, box, letter_keep);
-        if (!s_letters.ok) return false;
+        if (!s_letters.ok) return F.lettered;
     }
-    return F.lettered = true;
+    return F.lettered = LETTERS_READY;
 }
 
 static void line_box(paint_t *p, int i, comet_rect_t *r, int *n)
@@ -630,7 +632,7 @@ static void letters_show(paint_t *p, const bot_msg_t *m, bot_mood_t face, int64_
     lv_display_enable_invalidation(disp, false);
     text_show(m, face, 255);
     lv_obj_update_layout(F.root);
-    p->letters = F.lettered || letters_make();
+    p->letters = (F.lettered == LETTERS_NONE ? letters_make() : F.lettered) == LETTERS_READY;
     lv_display_enable_invalidation(disp, true);
     if (!p->letters) {
         for (int i = 0; i < n; i++) redraw(r[i].x, r[i].y, r[i].w, r[i].h, px);
@@ -664,7 +666,7 @@ static void letters_ahead(const bot_face_in_t *in, const bot_msg_t *m)
     bot_msg_pick(&(bot_msg_in_t){.face = in->pose->mood, .offline = in->offline, .age = in->age, .host = in->host, .show_host = in->show_host}, &next);
     if (next.kind != BOT_MSG_STATUS) return;
     text_show(&next, in->pose->mood, 0);
-    if (F.lettered) return;
+    if (F.lettered != LETTERS_NONE) return;
     lv_obj_update_layout(F.root);
     letters_make();
 }

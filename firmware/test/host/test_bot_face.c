@@ -35,7 +35,8 @@
 #define H IRIS_H
 #define LIMIT 4096
 
-static int failures;
+static int failures, s_builds, s_rebuilds;
+static char s_built[2 * BOT_MSG_MAX + 2];
 #define CHECK(cond, ...) do { if (!(cond)) { failures++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
 static uint16_t s_fb[W * H], s_inc[W * H], s_keep[W * H];
@@ -1625,6 +1626,22 @@ static void test_pose_covered(void)
     CHECK(hits > 2 && most <= 38000, "%d pose changes in the first rows, LVGL then draws %d px", hits, most);
 }
 
+#undef lv_draw_label_iterate_characters
+void lv_draw_label_iterate_characters(lv_draw_task_t *t, const lv_draw_label_dsc_t *d, const lv_area_t *at, lv_draw_glyph_cb_t cb);
+
+/* run.sh gives bot_face.c this in place of LVGL's function, which LVGL itself still calls: one call a line of the letters Comet keeps. */
+void face_letters(lv_draw_task_t *t, const lv_draw_label_dsc_t *d, const lv_area_t *at, lv_draw_glyph_cb_t cb)
+{
+    if (d->text == lv_label_get_text(line(0))) {
+        char now[sizeof s_built];
+        snprintf(now, sizeof now, "%s\n%s", d->text, lv_label_get_text(line(1)));
+        s_builds++;
+        s_rebuilds += !strcmp(now, s_built);
+        strcpy(s_built, now);
+    }
+    lv_draw_label_iterate_characters(t, d, at, cb);
+}
+
 /* A status that comes after the last band, as in the slow exits of 2027-01-01 (119 and 100 px): Comet paints its letters with the face, LVGL draws none. */
 static void test_late_status(void)
 {
@@ -1632,7 +1649,8 @@ static void test_late_status(void)
     static const char *const PLACE[] = {"cinder", "Display transitions", "AV To Wa", "\xE6\xBC\xA2"};
     static const int OFF[][2] = {{0, 0}, {4, 4}, {-4, 2}, {2, -4}};
     enum { PLACES = sizeof PLACE / sizeof *PLACE };
-    int seen = s_ahead, came = 0, by_lvgl = 0, most = 0, least = W * H, small = 0;
+    int seen = s_ahead, came = 0, by_lvgl = 0, most = 0, least = W * H, small = 0, early[2] = {0}, within[2] = {0};
+    s_rebuilds = 0;
     for (int k = 0; k < 288 && failures < 20; k++) {
         const int place = k / 6 % PLACES, before = failures;
         const bool poor = k % 11 == 10, direct = place != PLACES - 1 && !poor;
@@ -1652,6 +1670,7 @@ static void test_late_status(void)
         double t0 = s_t += 1 / 60.0, late = 0.02 + 0.015 * (k * 7 % 17);
         bool changed = false;
         char was[2][BOT_MSG_MAX];
+        s_built[0] = 0;
         page_go(&s_nav, -1, t0);
         for (int i = 0; i == 0 || page_fx_wipe_start(); i++) {
             s_t = t0 + i / 60.0;
@@ -1661,8 +1680,10 @@ static void test_late_status(void)
             }
             bool shown = line_shown(0);
             for (int j = 0; j < 2; j++) snprintf(was[j], sizeof was[j], "%s", lv_label_get_text(line(j)));
+            const int built = s_builds;
             step(s_t);
             bool fresh = line_shown(0) && (!shown || strcmp(was[0], lv_label_get_text(line(0))) || strcmp(was[1], lv_label_get_text(line(1))));
+            (fresh ? within : early)[sc.from != BOT_IDLE] += s_builds - built;
             ahead("a late status");
             if (!fresh || i <= BANDS + 1) continue;
             came += direct, by_lvgl += !direct, small += direct && iris_radius(s_t - t0) < 150;
@@ -1682,6 +1703,7 @@ static void test_late_status(void)
         double t0 = s_t += 1 / 60.0;
         page_go(&s_nav, -1, t0);
         bool gone = false;
+        s_built[0] = 0;
         for (int i = 0; i == 0 || page_fx_wipe_start(); i++) {
             s_t = t0 + i / 60.0;
             if (i == k) bot_set_mood(&s_bot, BOT_WAITING, s_t);
@@ -1701,8 +1723,33 @@ static void test_late_status(void)
         CHECK(!glass_diff(), "a swipe with letters still to paint ends on the whole page");
         to_style(BOT_STYLE_COMET);
     }
+    for (int k = 0; k < 6; k++) {
+        const scene_t sc = {"a label after one the font lacks", BOT_WORKING, BOT_WORKING, false, true};
+        int refused = 0, painted = 0;
+        scene_places();
+        scene_reset(&sc);
+        double t0 = s_t += 1 / 60.0;
+        page_go(&s_nav, -1, t0);
+        s_built[0] = 0;
+        for (int i = 0; i == 0 || page_fx_wipe_start(); i++) {
+            s_t = t0 + i / 60.0;
+            if (i == BANDS + 2 + k) snprintf(s_host.text, sizeof s_host.text, "%s", PLACE[PLACES - 1]);
+            if (i == BANDS + 6 + k) snprintf(s_host.text, sizeof s_host.text, "%s", PLACE[0]);
+            char old[BOT_MSG_MAX];
+            snprintf(old, sizeof old, "%s", lv_label_get_text(line(1)));
+            step(s_t);
+            ahead("a label after one the font lacks");
+            if (i <= BANDS + 1 || !strcmp(old, lv_label_get_text(line(1)))) continue;
+            if (strstr(lv_label_get_text(line(1)), PLACE[PLACES - 1])) refused += s_new_px > 2500;
+            else painted += s_new_px <= 2500;
+        }
+        CHECK(refused == 1 && painted == 1, "a label the font lacks, then one it has: %d by LVGL, %d painted", refused, painted);
+        for (int i = 0; i < 20; i++) step(s_t += 1 / 60.0);
+    }
     printf("late status: %d frames equal a full redraw; %d texts painted, %d of them under 150 px, at most %d px through LVGL with them; %d by LVGL, at least %d px\n", s_ahead - seen, came, small, most, by_lvgl, least);
     CHECK(came > 60 && small > 20 && most <= 2500, "%d late texts painted, %d under 150 px, LVGL draws %d px with them", came, small, most);
+    printf("late status: letters built before / in the frame that shows them: %d / %d after no text, %d / %d after another text; %d built again for the same text\n", early[0], within[0], early[1], within[1], s_rebuilds);
+    CHECK(early[0] > 100 && !s_rebuilds, "letters built %d times before a status, %d times again for the same text", early[0], s_rebuilds);
     CHECK(by_lvgl > 20 && least > 5000, "%d late texts left to LVGL, which draws %d px", by_lvgl, least);
     scene_places();
     drift_home();

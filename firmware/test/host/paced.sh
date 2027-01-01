@@ -33,7 +33,7 @@ grep -q page_fx_painted "$F/main/page_fx.h" || OLDER="-Dpage_fx_painted=iris_fx_
 PAINT="$F/main/bot_paint.c"
 [ -f "$PAINT" ] || { PAINT=; OLDER="$OLDER -DRASTER_SLOW -DSPAN_SWEEP=-1 -Dbot_view_sweep(a,b)=((void)(b))"; }
 grep -q bot_view_later_t "$F/main/bot_view.h" || OLDER="$OLDER -DOUTLINE_STALE -DSPAN_FACE_LATE=-1"
-"$CC" -std=c11 -D_DEFAULT_SOURCE -O2 -ffp-contract=off $LVDEF $OLDER -DHOST_HEAP_FAIL -DHOST_HEAP_ALLOCED -DHOST_HEAP_FREED $INC $F/main/{bot_face,bot_view,moment_view,music_view,join_view,iris_fx,two_core,page_fx}.c $PAINT \
+"$CC" -std=c11 -D_DEFAULT_SOURCE -O2 -ffp-contract=off $LVDEF $OLDER -DHOST_HEAP_FAIL -DHOST_HEAP_ALLOCED -DHOST_HEAP_FREED -Dlv_draw_label_iterate_characters=face_letters $INC $F/main/{bot_face,bot_view,moment_view,music_view,join_view,iris_fx,two_core,page_fx}.c $PAINT \
     $F/components/bot_style/bot_style.c $BS/bot_sol.c $BS/bot_sol_draw.c $BC/comet.c $BC/comet_paint.c $G/iris.c $G/touch_swipe.c $U/usage_draw.c $F/components/link_state/join_label.c $F/components/ember_host/ember_host.c \
     $W/wx_{moment,moment_paint,moment_print,moment_poly,moment_room,temp,shift,rain,paint,faces,cast,wind,days,sun,air,clock}.c $W/weather_face.c \
     $C/{bot_behavior,bot_shape,bot_raster,ring_glint,arc_text,tool_marks,label_wipe,rim_job,rim_beat,rim_slots,offline_glyph,music_moment}.c "$D/test_bot_face.c" "$T"/lv/*.o -lm -lpthread -o "$T/bot_face"
