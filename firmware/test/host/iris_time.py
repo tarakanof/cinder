@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Where the time of an iris frame goes on the knob, from saved `timing.py --reset` logs.
 
-    firmware/test/host/iris_time.py [--late | --poses | --bands] LOG [LOG ...]
+    firmware/test/host/iris_time.py [--late | --poses | --bands | --swaps] LOG [LOG ...]
 
 Rebuilds the clock of each reveal, so every numbered frame gets its radius, cuts the ring with the real iris.c
 and fits a model of the two cores and the wire to draw_NN. It then prices the same frames for a pipeline in which
@@ -20,6 +20,12 @@ frames within 8 px of radius. The last line is the result over all logs given.
 --bands fits nothing either. For each log it gives the frames of the complete exits by radius: how many, in how many exits, their
 mean radius, prep, draw (mean, median, p95, largest) and prep + draw. Every frame counts once. Compare two builds in the same band,
 not by frame number: a faster build draws more frames. An exit that is incomplete or not rebuilt is left out and counted.
+
+--swaps fits nothing either and is for Classic. It finds the frame in which the new outline shows, from rim_wait and the rebuilt
+clock and never from how slow the frame is, and gives its prep, draw, idle and gap, apart for exits that drew a new label
+(host_label) and those that did not: a label costs time, so compare only like with like. Idle is the gap less prep and draw: the
+wait for the 16 ms frame timer after a short frame, plus about 0.15 ms before the refresh. Beside them stand the other frames of
+the same exits within 8 px of the median radius of the swaps. Exits without exactly one outline, or with no frame at that time, are counted.
 
 An exit is complete when its reply has a start, an end and every row its log usually has, one switch, one reveal, one
 last_gap, and numbered gaps that agree with wipe_gap in number and maximum. Any other reply is incomplete. It is named with
@@ -109,6 +115,8 @@ class Exit(NamedTuple):
     waits: int
     wait: float
     pose: tuple | None
+    swap: tuple | None
+    labels: int
 
     @property
     def unlisted(self):
@@ -168,11 +176,12 @@ def exits(text):
         found = [] if fault else frames(rows)
         worst = max((v[2] / 1000 for k, v in rows.items() if v[0] and (k.startswith("gap_") or k in ("last_gap", "wipe_gap"))), default=0)
         waits, _, wait = rows.get("rim_wait", (0, 0, 0))
-        wait, pose = wait / 1000, None
-        if found and waits == 1 and wait > LATE_POSE_MS:
+        wait, swap = wait / 1000, None
+        if found and waits == 1:
             near = min(found, key=lambda f: abs(f[5] - wait - SWAP_AFTER_MS))
-            pose = near if abs(near[5] - wait - SWAP_AFTER_MS) <= SWAP_OFF_MS else None
-        out.append(Exit(number, fault, found, worst, waits, wait, pose))
+            swap = near if abs(near[5] - wait - SWAP_AFTER_MS) <= SWAP_OFF_MS else None
+        pose = swap if wait > LATE_POSE_MS else None
+        out.append(Exit(number, fault, found, worst, waits, wait, pose, swap, rows.get("host_label", (0, 0, 0))[0]))
     return out
 
 
@@ -365,6 +374,27 @@ def bands(seen):
     return lines
 
 
+def swaps(seen):
+    whole = [e for e in seen if not e.fault]
+    shown = [e for e in whole if e.swap]
+    lines = [f"{len(shown)} outlines found in {len(whole)} complete exits, {len(seen) - len(whole)} incomplete left out",
+             "                     n radius |  prep   p95   max |  draw   p95   max |  idle | prep + draw |   gap   p95   max  over 30  over 33"]
+
+    def row(name, hit):
+        if not hit:
+            return f"  {name:16} {0:4}"
+        def three(values):
+            values = sorted(values)
+            return f"{mean(values):5.1f} {values[len(values) * 95 // 100]:5.1f} {values[-1]:5.1f}"
+        gaps = [f[4] for f in hit]
+        return (f"  {name:16} {len(hit):4} {mean(f[1] for f in hit):6.0f} | {three(f[2] for f in hit)} | {three(f[3] for f in hit)} | {mean(f[4] - f[2] - f[3] for f in hit):5.1f} |"
+                f" {mean(f[2] + f[3] for f in hit):11.1f} | {three(gaps)} {sum(g > LISTED_MS for g in gaps):8} {sum(g > LIMIT_MS for g in gaps):8}")
+
+    middle = median(e.swap[1] for e in shown) if shown else 0
+    near = [f for e in shown for f in e.found if f is not e.swap and abs(f[1] - middle) <= NEAR_PX]
+    return lines + [row("with a label", [e.swap for e in shown if e.labels]), row("without", [e.swap for e in shown if not e.labels]), row("other frames", near)]
+
+
 def verdict(seen):
     slow, broken, listed = sum(e.worst > LIMIT_MS for e in seen), sum(bool(e.fault) for e in seen), sum(bool(e.pose) for e in seen)
     if slow:
@@ -459,15 +489,16 @@ if __name__ == "__main__":
     only.add_argument("--late", action="store_true", help="only count and list late poses and slow or heavy frames, with the result")
     only.add_argument("--poses", action="store_true", help="only count complete exits and late poses, without any time")
     only.add_argument("--bands", action="store_true", help="only give prep and draw by radius")
+    only.add_argument("--swaps", action="store_true", help="only give the cost of the frame that shows Classic's new outline")
     args = parser.parse_args()
     every = []
     for log in args.log:
-        if not (args.late or args.poses or args.bands):
+        if not (args.late or args.poses or args.bands or args.swaps):
             report(log)
             continue
         seen = exits(log.read_text())
         every += seen
-        print(f"{log}: " + "\n".join(late(seen) if args.late else bands(seen) if args.bands else poses(seen)))
+        print(f"{log}: " + "\n".join(late(seen) if args.late else bands(seen) if args.bands else swaps(seen) if args.swaps else poses(seen)))
     if args.late:
         print(f"Result: {verdict(every)}")
     elif args.poses:

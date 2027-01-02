@@ -164,6 +164,38 @@ class Result(unittest.TestCase):
             self.assertEqual(verdict(seen), "inconclusive for the late pose: no gap over 33.0 ms, but 4 listed late poses of 5")
 
 
+class Swaps(unittest.TestCase):
+    """The swap's frame is found by the clock, and exits with a new label stand apart."""
+
+    def rows(self, text):
+        lines = iris_time.swaps(exits(text))
+        return lines[0], {line[2:18].strip(): line[18:].replace("|", " ").split() for line in lines[2:]}
+
+    def test_label_and_no_label(self):
+        label = {"host_label": "host_label 1 2200 2200\n"}
+        none = {"host_label": "host_label 0 0 0\n"}
+        head, rows = self.rows("".join(exit_block(190, slow=9, extra=6, put=label) + exit_block(190, slow=9, extra=3, put=none) for _ in range(4)))
+        self.assertEqual(head, "8 outlines found in 8 complete exits, 0 incomplete left out")
+        self.assertEqual((rows["with a label"][0], rows["without"][0]), ("4", "4"))
+        self.assertEqual((rows["with a label"][5], rows["without"][5]), ("16.0", "13.0"))
+        self.assertEqual(rows["with a label"][8:11], ["2.0", "20.0", "22.0"])
+        self.assertEqual(rows["other frames"][0], "0")
+
+    def test_other_frames_at_the_radius(self):
+        _, rows = self.rows(exit_block(190, slow=9, extra=6) * 9 + exit_block(206))
+        self.assertEqual(rows["without"][0], "10")
+        self.assertEqual(rows["other frames"][:1] + rows["other frames"][5:6], ["1", "10.0"])
+
+    def test_a_slower_frame_elsewhere_is_not_the_swap(self):
+        _, rows = self.rows(exit_block(190, slow=15, extra=18))
+        self.assertEqual(rows["without"][5], "10.0")
+
+    def test_exits_without_one_swap_are_counted(self):
+        head, rows = self.rows(exit_block(190) + exit_block(190, waits=2) + exit_block(600) + exit_block(190, reveals=0))
+        self.assertEqual(head, "1 outlines found in 3 complete exits, 1 incomplete left out")
+        self.assertEqual(rows["with a label"], ["0"])
+
+
 class Poses(unittest.TestCase):
     def test_speed_does_not_show(self):
         def shown(extra):
