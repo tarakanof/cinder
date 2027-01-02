@@ -3717,6 +3717,101 @@ Most px LVGL draws in a frame of the fade: 52,160 at c65c102, 192 now (the page 
 - Comet's and Classic's 30 exits only show that nothing broke.
 - `iris_new` and `iris_new_px` fall on Sol, because LVGL draws less. `face_late` now counts on Sol: both cores' painting time, inside `draw_NN`. `face_draw` in a reveal holds only what LVGL still asks for. None of these says anything about speed alone.
 
+##### Classic's new outline in a reveal
+
+**Status: changed after 473ad45. The change has not run on the knob, so 33 ms is not shown.** Figures marked *log* are measured: all eight Classic logs of 2027-01-01 and 2027-01-02, 30 exits each from `face.temp.overcast` to `bot.working` at 80 MHz, builds fcdb66c to 473ad45, archives `2027-01-01-widest-iris-ae912214.zip`, `2027-01-02-comet-497993ec.zip`, `2027-01-02-orbit-31191428.zip` and `2027-01-02-sol-ff884392.zip` beside the display performance research note. All others are counted or modelled on the host.
+
+**The miss** (*log*, `fade-new-classic`): block 11, frame 8, 108 px, 13.223 ms preparation, 15.022 drawing, gap 35.400.
+
+**The other 7.155 ms are the frame timer, not work.** A gap runs from one finished refresh to the next, `prep` and `draw` start with the frame. Frame 8 began 16.080 ms after frame 7 (`frame_08`), and frame 7 was done after 5.002 + 3.923 ms. The rest, 7.155, is the wait for the 16 ms timer after a short frame plus the 0.15 ms before each refresh. `frame_NN` less the `prep` and `draw` of the frame before gives the idle time of all 4,242 numbered gaps of the eight logs to 0.7 ms. So frame 8 holds 28.2 ms of work, and a short frame before a long one shows up in the long one's gap.
+
+**What repeats** (*log*, `iris_time.py --swaps`). It is the frame in which the new mood's outline shows, found by `rim_wait` and the clock and not by its length. 231 of the 240 exits have it where the clock expects it, and in 212 of these it is the slowest frame of the reveal.
+
+| Mean, ms | Frames | `prep` | `draw` | `prep` + `draw` | gap | Largest gap | Over 30 / 33 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| New outline and a new label | 75 | 11.43 | 10.77 | 22.20 | 27.91 | 35.40 | 16 / 1 |
+| New outline, label as before | 156 | 8.66 | 11.17 | 19.84 | 26.54 | 30.5 | 2 / 0 |
+| Other frames at that radius | 61 | about 5 | about 6 | about 11.5 | | 23.7 | 0 / 0 |
+
+- **A new outline costs about 8 ms more than its neighbours, a new label 2.8 ms of preparation on top.** `host_label` is 2.2 of these.
+- **The Sol change did not cause it.** The same frame was 32.6 ms at c65c102 and 31.6 at fcdb66c. What changed between the runs is the label: 29 and 28 of 30 exits of the last two logs drew one, 2 to 7 of 30 in the six before, probably because those two runs cleared the scene after every exit, so the live label came between.
+- **The higher p95 (24.08 → 25.89) is not a change either.** One frame in 18 is such a frame, so p95 falls on the edge between them and all others. Without them it is 22.2 and 22.5 ms.
+
+**What does not repeat.** Block 11 drew 4.6 ms longer than others at its radius. Its painting took 13.35 ms on both cores (`face_late`) for 30,504 px, where the same work takes 9.7 in the median exit. Wi-Fi, another task or PSRAM traffic can do that, and the log names none. The change does not remove it. The scene acknowledgement that timed out after block 27 came 16 exits later and has no part in it.
+
+**What changed**, all inside the same frame:
+
+- **The areas of a new outline are searched once, not three times, when both have one shape.** `bp_ring_boxes` weighs separate areas for old and new against joint ones. A mood change between round outlines changes only the colour, and then joint areas always win. Same areas.
+- **The label is copied where it has ink.** Each row's first and last inked pixel is noted when its last letter is drawn. The copy, and the painter after it, leave out the rest. In the knob's label ("STUDIO" under a tool icon) about half of the box is empty.
+- **The label's spare alpha is made when something first hides a part of the label** (a chase, a moment's icon), not with every label.
+- **Masks and discs are painted four pixels at a time** where they are empty or full: the badge, the eyes, the glint, and Comet's letters.
+
+No area, pixel, transfer, animation step or frame is left out, added or put off, and the iris, its bands and the timer are untouched.
+
+**Modelled cycles**, one core, without PSRAM time, `cost/run.sh`:
+
+| | 473ad45 | Now |
+| --- | ---: | ---: |
+| Areas of a new outline of the same shape | 1.43 ms | 0.51 |
+| Letters to the shown label | 0.63 | 0.46 |
+| Outline, label, eyes and badge, 51,336 px | 6.34 | 4.80 |
+| Outline, label and eyes, 37,412 px | 3.46 | 2.95 |
+| Bounds of the finished letters, in the frame before the label is needed | 1.02 | 0.66 |
+
+The first two are preparation on core 0: 1.1 ms with a new label, 0.9 without. The painting is shared by both cores during the sending, so at best half of its 0.5 to 1.5 ms comes off `draw`.
+
+**How far to trust it.**
+
+- **The model does not put the worst frame under 33 ms.** 35.4 less 1.1 and 0.8 is 33.5. The frame without the jitter of block 11 would be about 29.
+- The label's copy took 2.2 ms on the knob and 0.63 in the model. The rest is taken to be PSRAM. The new copy reads and writes about 4 bytes a pixel of the box where the old one moved 9. That gain is likely and has no figure.
+- The modelled scene is drawn by hand: a round outline, a label of the knob's size, two eyes and a full badge, 37,000 to 51,000 px where the knob painted 30,000 to 35,000. Trust the ratio, not the sum.
+- A change to or from the error triangle, or a hop in that frame, still needs the full search.
+- About 1.5 ms of `mid_calc` and 2.8 of `mid_pose` in this frame go to LVGL's objects and the eyes. The second is the same in every frame. Neither is split further in the logs.
+
+**Looked at and left out**
+
+- *Copying the label a frame earlier, or waiting with the outline*: that moves the work or the mood.
+- *Starting a frame as soon as the one before is done*: the idle 7 ms would be gone from this gap, but every reveal's timing would change.
+- *Painting only the outline's own pixels in rows that hold empty ones*: a dim old edge can round to black where the new one does not, and it would save about 0.3 ms.
+
+**Memory.** Against 473ad45, both built here: image 224 B smaller (2,760,064), static PSRAM +928 B for the rows' ink, static internal RAM, IRAM and heap unchanged. `two_core` needs an estimated 2,272 of 4,096 B, as before. No allocation, task, timer or lock.
+
+**Checks**
+
+- `test_bot_paint.c` is new: 40,000 mask rows at every alignment against the plain loop, 6,000 images for the ink, 3,000 pairs of outlines against all three searches. Address and undefined-behaviour sanitizers clean.
+- `test_label_restored` in `test_eye_view.c`: the label changes while a chase has wiped it or its icon is away, 12 times, and comes back as the new one.
+- The comparisons with a full redraw (`test_swaps`, `test_late_swaps`, `test_landings`, `test_last_refresh`, `test_eyes_clear`) pass unchanged: reversals, missed refreshes, drift, all frame rates.
+- Each of six faults put in on purpose fails: no spare alpha, a stale one (only the new test sees it), none for the icon, the ink one pixel short, the ink of the label in preparation, and two outlines of one shape at different heights taken for one.
+- `cost/run.sh` has budgets for the five rows above. It needs LVGL in `managed_components` and says so when it skips them.
+- Host suite with clang and gcc-16, 19 motion tests, IDF build, secret scan. Thread sanitizer clean apart from LVGL's flushing flag. The address sanitizer is clean, and the undefined-behaviour sanitizer names only `wx_moment_poly.c:25`, as before.
+
+**Retest on the knob**, once approved. Classic is the question, so it gets 140 exits a build. About 40 to 45 minutes a build with Comet and Sol.
+
+1. Follow [Flash](workflow.md#maintainer-rules-live-device) steps 1 to 4 with 473ad45 built in its own checkout. Note `fw_build` and the face that is chosen.
+2. Do step 2 of [Sol's retest](#sols-status-beside-the-widest-ring): a new, empty folder, the variables and the functions. Keep that shell to the end.
+3. With no scene playing, run `python3 "$repo/firmware/tools/input.py" --port "$port" page -n -1` until the bot page shows, then `python3 "$repo/firmware/tools/input.py" --port "$port" swipe_left` until it shows Classic.
+4. Run `look swap-old-classic.png` and open the picture. It must show Classic's green ring with a tool icon and the place under the eyes. If not, stop and repeat step 3.
+5. Run `take 140 swap-old-classic`. Each exit holds `face.temp.overcast` for 6 s from its acknowledgement, then `bot.working` for 4 s, and reads the counters before it clears the scene. Touch nothing and take no snapshot in between. If it stops at a missing acknowledgement, check the connection and run the same line again: it goes on where it stopped.
+6. Run `python3 "$repo/firmware/test/host/iris_time.py" --poses swap-old-classic`. For each incomplete exit take one more, at most 5. Never delete or repeat an exit for its time.
+7. Swipe to Comet, run `look swap-old-comet.png` and `take 30 swap-old-comet`. Swipe to Sol, run `look swap-old-sol.png` and `take 30 swap-old-sol`.
+8. Run `clear_scene`. Flash this branch's build, note its `fw_build`, and repeat steps 3 to 7 with `new` for `old` in every name. The place and the icon in the pictures must be the same.
+9. Run `python3 "$repo/firmware/test/host/iris_time.py" --swaps swap-old-classic swap-new-classic`. Check of the command on the archive's `fade-new-classic`: 27 outlines found in 30 complete exits, with a label 25, `prep` 12.0, `draw` 10.7, gap 28.9.
+10. Run `python3 "$repo/firmware/test/host/iris_time.py" --late` once for each of the six logs.
+11. Run `python3 "$repo/firmware/tools/reveal_stats.py" --frames swap-old-{classic,comet,sol} swap-new-{classic,comet,sol}`.
+12. Run `clear_scene`. Turn to Weather and back within half a second, ten times, and push during three returns. Take a snapshot after each: ring, badge, label and icon must be whole.
+13. Film five returns to Classic at 240 fps, from Weather to a second after the circle is open. Look for a broken ring, a label with a missing edge and a hole at the badge.
+14. Read the free stack of the `lvgl` task from the stats log, run `clear_scene`, go back to the face from step 1 and confirm a live checkin.
+15. Send back all logs, the outputs of steps 6 and 9 to 11, the pictures, both `fw_build` numbers, the free stack and the video.
+
+**Reading the result.**
+
+- **Compare like with like:** the row *with a label* of the old build with the same row of the new one. Under 100 of them in either build decides nothing: the label was not new, so take the picture of step 4 and the order of step 5 again.
+- **The change works** if in that row the mean `prep` falls by 1 ms or more and `prep` + `draw` by 1.5 or more. With 100 frames a build and the spread in the logs (2.1 ms) the difference is known to about 0.6 ms (95%).
+- **Any gap over 33.0 ms is a miss**, on any face, in a complete exit or not. Report it with `prep`, `draw`, idle and `over`. If its `prep` + `draw` is above the row's p95, it is jitter on top of the level. None in 140 would still fit a rate of up to 2.1% (95%, one-sided), and the old rate was 1 in 75 of such frames, so **no miss alone proves nothing**.
+- Do not judge by p95 of all intervals, for the reason above. Judge by the row's own p95.
+- Sol and Comet must stay where they were: Sol at 230-245 and 246-262 px within 1 ms in `--bands`, no miss on either.
+- `host_label` and `mid_tick` should fall. `label_ahead` may fall a little. `iris_new_px`, `wipe_px` and `wipe_sends` must not change beyond a few percent.
+
 #### The knob run at 809aa89: weather changing while it opens
 
 **Status: changed, and confirmed on the knob at 4d87610** (170 visits, 28,320 px and 30.82 ms at most in an iris frame, [what came after it](#the-arrival-of-the-weather-page)). Build `0d82483b`, 0.9.115, 80 MHz, raw logs `2026-12-31-iris-0d82483b.zip` beside the display performance research note.
