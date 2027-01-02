@@ -3618,9 +3618,12 @@ The curve, feather, lids, eyes, corona, areas a step, text, its fade and every r
 
 | Sol | c65c102, mean / p95 / max | Now, at 0.15 | Now, at 0.31 |
 | --- | ---: | ---: | ---: |
-| Idle to Working, as in the logs | 20.8 / 31.5 / 35.7 | 18.4 / 24.4 / 26.2 | 20.0 / 26.9 / 30.0 |
-| Working to Idle | 21.0 / 30.3 / 35.5 | 18.3 / 24.6 / 26.5 | 20.3 / 29.2 / 32.1 |
-| Constant Working | 17.9 / 21.8 / 25.5 | 17.1 / 19.9 / 23.2 | 17.9 / 21.8 / 23.0 |
+| Idle to Working, as in the logs | 20.8 / 31.5 / 35.7 | 18.3 / 24.4 / 26.2 | 20.7 / 27.7 / 32.8 |
+| Idle to Waiting | 20.5 / 30.0 / 35.8 | 18.6 / 24.7 / 27.5 | 20.7 / 28.4 / **33.6** |
+| Working to Idle | 21.0 / 30.3 / 35.5 | 18.3 / 24.6 / 26.6 | 20.4 / 29.2 / 32.2 |
+| Constant Working | 17.9 / 21.8 / 25.5 | 17.1 / 19.9 / 23.2 | 17.9 / 21.8 / 23.2 |
+
+At the higher price there is no margin: Idle to Working stays 0.2 ms under 33 and Idle to Waiting goes over it, before any jitter. Up to 66e5f03 this table gave Idle to Working 20.0 / 26.9 / 30.0 at 0.31 and left Idle to Waiting out. The command prints the figures above with clang and gcc-16.
 
 Most px LVGL draws in a frame of the fade: 52,160 at c65c102, 192 now (the page dots).
 
@@ -3640,30 +3643,72 @@ Most px LVGL draws in a frame of the fade: 52,160 at c65c102, 192 now (the page 
 
 **Checks**
 
-- `test_sol_status` (`test_bot_face status`): 672 returns at 60 to 26 fps, seven mood changes, four labels, four burn-in shifts, some without Sol's cache, some with a reversal, a push, going offline, missed refreshes or a swipe in the middle of the fade. 11,456 frames equal a full redraw, 449 of them fade from 230 px on. c65c102 fails it. While it was written it found a list built at opacity 1, for which LVGL reports the wrong font.
-- `test_scenes` now also takes Sol between Idle and a status, which it never did. Limits for Sol: LVGL 40,000 → 500 px after the bands, the worst modelled frame 34 → 28 ms. **One went up:** 47,000 → 56,000 px drawn and painted in an early frame, for these new scenes (49,640 now, up to 71,764 before). `test_beats` allows Sol 26,000 painted px, where it painted none.
-- Each of eight faults put in on purpose fails: no old or new text area, no letters, a letter missing, letters outside the area, another opacity, the list built at the text's own opacity, and nothing redrawn for a text left to LVGL.
+- `test_sol_status` (`test_bot_face status`): 672 returns at 60 to 26 fps, seven mood changes, four labels, four burn-in shifts, some without Sol's cache, some with a reversal, a push, going offline, missed refreshes or a swipe in the middle of the fade, 28 each to Comet and to Classic. 11,456 frames equal a full redraw, 449 of them fade from 230 px on. c65c102 fails it. While it was written it found a list built at opacity 1, for which LVGL reports the wrong font.
+- `test_scenes` now also takes Sol between Idle and a status, which it never did. Limits for Sol: LVGL 40,000 → 500 px after the bands, the worst modelled frame 34 → 28 ms. **One is higher for three new scenes:** from Idle to a status 51,000 px may be drawn and painted in an early frame (49,640 now, up to 71,764 before). Every other Sol scene keeps 47,000 (45,808 now). `test_beats` allows Sol 26,000 painted px, where it painted none.
+- Each of nine faults put in on purpose fails: no old or new text area, no letters, a letter missing, letters outside the area, another opacity, the list built at the text's own opacity, nothing redrawn for a text left to LVGL, and no check that the job's face is still shown. The last one crashes on a swipe to Classic, which has no state to paint from. Up to 66e5f03 the test only swiped to Comet and passed without the check.
 - `cost/run.sh` has a budget for Sol in blocks: 0.73 ms a step while it arrives, at most 0.8.
 - The address sanitizer is clean. The undefined-behaviour sanitizer names one place, `wx_moment_poly.c:25`, a misaligned store in the moments' painting, which c65c102 has too. It is not changed here.
 
-**Retest on the knob**, once approved. Sol is the question, so it gets 140 exits. An exit takes 11 to 12 s: about 40 minutes a build.
+**Retest on the knob**, once approved. Sol is the question, so it gets 140 exits. An exit waits 10 s, plus the acknowledgements: 40 to 45 minutes a build with Comet and Classic.
 
-1. Follow [Flash](workflow.md#maintainer-rules-live-device) steps 1 to 4 with c65c102 built in its own checkout. Set `port` to the knob's port and `repo` to this branch's checkout. Note `fw_build` and the face that is chosen.
-2. Do steps 2 and 5 of the [retest of the exits](#exit-timing-of-the-weather-page), which set the variables and define `leave`. Use the held `bot.working` scene on both builds.
-3. Run `python3 firmware/tools/input.py --port "$port" page -n -1` until the bot page shows, then `python3 firmware/tools/input.py --port "$port" swipe_left` until it shows Sol.
-4. Take `python3 firmware/tools/snapshot.py --port "$port" --out fade-old-sol.png`. It must show "Working" with the place under it. Keep the same place on both builds.
-5. Run `leave temp 6 fade-old-sol` 140 times. Take no snapshot in between.
-6. Run `python3 "$repo/firmware/test/host/iris_time.py" --poses fade-old-sol`. For each incomplete exit run step 5 once more, at most 5 times. Never delete or repeat an exit for its time.
-7. Swipe to Comet, run `leave temp 6 fade-old-comet` 30 times, then swipe to Classic and run `leave temp 6 fade-old-classic` 30 times.
-8. Flash this branch's build, note its `fw_build`, and repeat steps 3 to 7 into `fade-new-sol`, `fade-new-comet` and `fade-new-classic`.
-9. Compare the gaps: `python3 "$repo/firmware/tools/reveal_stats.py" --frames fade-old-* fade-new-*`.
+1. Follow [Flash](workflow.md#maintainer-rules-live-device) steps 1 to 4 with c65c102 built in its own checkout. Note `fw_build` and the face that is chosen.
+2. In a new, empty folder for the logs, open a shell with `EMBER_SERVER_URL` and `EMBER_TOKEN` set (never print them). Set `id` to the knob's id as in step 2 of [this retest](#the-knob-run-at-809aa89-weather-changing-while-it-opens), `port` to the knob's port and `repo` to the full path of this branch's checkout. Then paste this. Do not use `leave` from the older retests: it ends on the live bot, not on Working.
+
+    ```sh
+    ember() { curl -sf --max-time 5 -H "Authorization: Bearer $EMBER_TOKEN" -H "Content-Type: application/json" "$@" "$EMBER_SERVER_URL/v1/devices/$id/demo"; }
+    scene() {
+        local run try
+        run=$(ember -X POST -d "{\"scene\":\"$1\",\"hold\":true}" | jq -er .id) || { echo "$1: refused" >&2; return 1; }
+        for try in $(seq 60); do
+            ember | jq -e --arg run "$run" '.id == $run and .state == "playing"' >/dev/null && return 0
+            sleep 0.2
+        done
+        echo "$1: the knob did not acknowledge it" >&2
+        return 1
+    }
+    clear_scene() { ember -X DELETE && ember | jq -e '.state == "idle"' >/dev/null || { echo "a scene may still be held" >&2; return 1; }; }
+    timing() { python3 "$repo/firmware/tools/timing.py" --port "$port" --reset; }
+    hold_exit() {
+        local failed=0
+        scene face.temp.overcast || { clear_scene; return 1; }
+        sleep 6
+        timing >/dev/null || { clear_scene; return 1; }
+        scene bot.working || failed=1
+        sleep 4
+        timing >> "$1" || { echo "since reset: no answer" >> "$1"; failed=1; }
+        clear_scene || failed=1
+        return $failed
+    }
+    take() {
+        touch "$2"
+        while [ "$(grep -c '^since ' "$2")" -lt "$1" ]; do hold_exit "$2" || { echo "stopped at $(grep -c '^since ' "$2") of $1" >&2; return 1; }; done
+    }
+    look() {
+        scene bot.working && sleep 4 && python3 "$repo/firmware/tools/snapshot.py" --port "$port" --out "$1"
+        clear_scene
+        sleep 3
+    }
+    ```
+
+    - `scene` returns once the knob reports that it plays this very scene, not the one before.
+    - `hold_exit` is one exit: 6 s of Weather from its acknowledgement, counters cleared, then the held `bot.working` scene takes over. The counters are read 4 s after its acknowledgement and **before** the scene is cleared, so the way back to the live page is in no log.
+    - Weather's scene is Idle and `bot.working` always shows the same place, so each exit is Idle to Working whatever the live status is.
+    - `take 140 LOG` runs until the log has 140 exits, and stops at the first failure. Without Weather's acknowledgement or a clean start of the counters nothing is logged. From then on the exit is logged and counts, as incomplete if its rows are missing. Check the connection and run the same line again: it goes on where it stopped.
+    - After Ctrl-C run `clear_scene`. A held scene also ends by itself after 60 s.
+3. With no scene playing, run `python3 "$repo/firmware/tools/input.py" --port "$port" page -n -1` until the bot page shows, then `python3 "$repo/firmware/tools/input.py" --port "$port" swipe_left` until it shows Sol. An input during a scene only ends the scene.
+4. Run `look fade-old-sol.png` and open the picture. It must show Sol with "Working" and the place under it. If not, stop and repeat step 3. Then leave the knob alone until step 7.
+5. Run `take 140 fade-old-sol`. Take no snapshot in between.
+6. Run `python3 "$repo/firmware/test/host/iris_time.py" --poses fade-old-sol`. For each incomplete exit take one more, at most 5: with two incomplete ones run `take 142 fade-old-sol`. Never delete or repeat an exit for its time.
+7. Swipe to Comet as in step 3, run `look fade-old-comet.png` and `take 30 fade-old-comet`. Swipe to Classic, run `look fade-old-classic.png` and `take 30 fade-old-classic`. Check each picture before its exits.
+8. Run `clear_scene`. Flash this branch's build, note its `fw_build`, and repeat steps 3 to 7 in the same shell with `new` for `old` in every name: `fade-new-sol`, `fade-new-comet` and `fade-new-classic`. The place in the pictures must be the same.
+9. Compare the gaps: `python3 "$repo/firmware/tools/reveal_stats.py" --frames fade-old-{sol,comet,classic} fade-new-{sol,comet,classic}`.
 10. Count the misses, one call each: `python3 "$repo/firmware/test/host/iris_time.py" --late fade-old-sol`, then the same with `fade-new-sol`, then with `fade-new-comet fade-new-classic`.
 11. Compare the drawing at the same radius: `python3 "$repo/firmware/test/host/iris_time.py" --bands fade-old-sol fade-new-sol`. Check of the command on the archive's `span-new-sol`: 30 exits used, 230-245 px: 28 frames, mean draw 24.02, median 26.18, `prep + draw` 27.35.
-12. Turn back to Weather while the text fades in and return at once, ten times. Then swipe to another face during three returns. Take a snapshot after each: no old letter or eye may stay.
+12. With `clear_scene` run and the live status on Working, turn back to Weather by hand while the text fades in and return at once, ten times. Then swipe to another face during three returns. Take a snapshot after each: no old letter or eye may stay.
 13. Film five returns to Sol at 240 fps. Look for a missing, doubled or boxed letter while the text appears, a jump in its brightness when the circle is fully open, and tearing at the ring.
 14. Read the free stack of the `lvgl` task from the stats log on Sol.
-15. Go back to the face from step 1, stop the scene and confirm a live checkin.
-16. Send back all logs, the outputs of steps 9 to 11, both `fw_build` numbers, the free stack and the video.
+15. Run `clear_scene`, go back to the face from step 1 and confirm a live checkin.
+16. Send back all logs, the outputs of steps 6 and 9 to 11, the pictures, both `fw_build` numbers, the free stack and the video.
 
 **Reading the result.**
 
