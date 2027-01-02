@@ -127,7 +127,7 @@ def main(elf, objdump, out):
                "min": "(int32_t)x < (int32_t)y ? x : y", "max": "(int32_t)x > (int32_t)y ? x : y", "minu": "x < y ? x : y", "maxu": "x > y ? x : y",
                "salt": "(int32_t)x < (int32_t)y", "saltu": "x < y", "src": "(((uint64_t)x << 32 | y) >> sar)", "sext": "(int32_t)(x << (31 - y)) >> (31 - y)",
                "quou": "x / y", "remu": "x % y", "quos": "(int32_t)x / (int32_t)y", "rems": "(int32_t)x % (int32_t)y"}
-        TWO = {"mov": "x", "neg": "-x", "abs": "(int32_t)x < 0 ? -x : x", "sll": "(uint64_t)x << (32 - sar)", "srl": "(uint64_t)x >> sar", "sra": "(int64_t)(int32_t)x >> sar", "nsau": "x ? __builtin_clz(x) : 32"}
+        TWO = {"mov": "x", "movsp": "x", "neg": "-x", "abs": "(int32_t)x < 0 ? -x : x", "sll": "(uint64_t)x << (32 - sar)", "srl": "(uint64_t)x >> sar", "sra": "(int64_t)(int32_t)x >> sar", "nsau": "x ? __builtin_clz(x) : 32"}
         FT = {"add.s": "x + y", "sub.s": "x - y", "mul.s": "x * y"}
         FC = {"olt.s": "x < y", "ole.s": "x <= y", "oeq.s": "x == y", "un.s": "x != x || y != y", "ult.s": "!(x >= y)", "ule.s": "!(x > y)", "ueq.s": "!(x < y || x > y)"}
         CM = {"moveqz": "!x", "movnez": "x", "movltz": "(int32_t)x < 0", "movgez": "(int32_t)x >= 0", "movt": "x", "movf": "!x"}

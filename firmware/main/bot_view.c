@@ -94,13 +94,14 @@ static int s_label_mood = -1;
 static int s_scratch_mood = -1, s_ahead_mood = -1, s_letters_mood = -1, s_letters_at;
 #define LETTERS_A_FRAME 4
 static lv_area_t s_scratch_icon, s_scratch_box;
+static EXT_RAM_BSS_ATTR bp_ink_t s_scratch_ink[LABEL_H], s_label_ink[LABEL_H];
 static bool s_opt_label = true, s_opt_glint = true;
 #define LABEL_WIPE_R 150.0
 static uint8_t *s_label_alpha0;
 static uint16_t *s_label_bin;
 static lw_angles_t s_angles;
 static int s_label_w, s_label_h;
-static bool s_label_binned;
+static bool s_label_binned, s_label_kept;
 typedef struct {
     int16_t x0, y0, x1, y1;
 } bin_box_t;
@@ -435,9 +436,17 @@ static void label_place(void)
     lv_obj_set_pos(s_label, LABEL_X + s_label_cx + s_label_sx, LABEL_Y + s_label_cy + s_label_sy + s_rim_dy);
 }
 
+static void label_keep(void)
+{
+    if (s_label_kept) return;
+    memcpy(s_label_alpha0, s_label_buf + s_label_w * s_label_h, (size_t)(s_label_w * s_label_h));
+    s_label_kept = true;
+}
+
 static void label_bins(void)
 {
     if (s_label_binned) return;
+    label_keep();
     s_label_binned = true;
     for (int b = 0; b < LW_BINS; b++) s_bin_box[b] = (bin_box_t){INT16_MAX, INT16_MAX, -1, -1};
     for (int y = 0; y < s_label_h; y++)
@@ -467,7 +476,8 @@ static void label_wiped(uint8_t *alpha)
 
 static void icon_apply(void)
 {
-    if (s_icon_box.x2 < s_icon_box.x1 || s_icon_box.y2 < s_icon_box.y1) return;
+    if (s_icon_box.x2 < s_icon_box.x1 || s_icon_box.y2 < s_icon_box.y1 || (!s_icon_off && !s_label_kept)) return;
+    label_keep();
     uint8_t *alpha = (uint8_t *)(s_label_buf + s_label_w * s_label_h);
     for (int y = s_icon_box.y1; y <= s_icon_box.y2; y++)
         for (int x = s_icon_box.x1; x <= s_icon_box.x2; x++) {
@@ -486,15 +496,8 @@ static void label_unwipe(void)
 
 static void label_bounds(const uint32_t *src)
 {
-    int x0 = LABEL_W, y0 = LABEL_H, x1 = -1, y1 = -1;
-    for (int y = 0; y < LABEL_H; y++)
-        for (int x = 0; x < LABEL_W; x++)
-            if (src[y * LABEL_W + x] >> 24) {
-                if (x < x0) x0 = x;
-                if (x > x1) x1 = x;
-                if (y < y0) y0 = y;
-                if (y > y1) y1 = y;
-            }
+    const iris_rect_t ink = bp_ink_scan(s_scratch_ink, src, LABEL_W, LABEL_H);
+    int x0 = ink.x1, y0 = ink.y1, x1 = ink.x2, y1 = ink.y2;
     if (x1 < 0) x0 = y0 = 0, x1 = y1 = 1;
     x0 &= ~1, y0 &= ~1;
     int w = (x1 - x0 + 2) & ~1, h = (y1 - y0 + 2) & ~1;
@@ -507,12 +510,7 @@ static void label_crop(const uint32_t *src)
 {
     const int x0 = s_scratch_box.x1, y0 = s_scratch_box.y1, w = lv_area_get_width(&s_scratch_box), h = lv_area_get_height(&s_scratch_box);
     uint8_t *alpha = (uint8_t *)(s_label_buf + w * h);
-    for (int y = 0; y < h; y++)
-        for (int x = 0; x < w; x++) {
-            uint32_t c = src[(y0 + y) * LABEL_W + x0 + x];
-            s_label_buf[y * w + x] = (uint16_t)(((c >> 8) & 0xF800) | ((c >> 5) & 0x07E0) | ((c >> 3) & 0x001F));
-            alpha[y * w + x] = (uint8_t)(c >> 24);
-        }
+    bp_ink_copy(s_label_buf, alpha, s_label_ink, src, LABEL_W, s_scratch_ink, &(iris_rect_t){x0, y0, x0 + w - 1, y0 + h - 1});
     s_label_cx = x0;
     s_label_cy = y0;
     s_label_w = w;
@@ -526,8 +524,7 @@ static void label_crop(const uint32_t *src)
         if (b.y2 > h - 1) b.y2 = h - 1;
         s_icon_box = b;
     }
-    memcpy(s_label_alpha0, alpha, (size_t)(w * h));
-    s_label_binned = false;
+    s_label_binned = s_label_kept = false;
     label_wiped(alpha);
     icon_apply();
     lv_canvas_set_buffer(s_label, s_label_buf, w, h, LV_COLOR_FORMAT_RGB565A8);
@@ -1215,6 +1212,7 @@ static void layers_begin(void)
     l->label.x = a.x1, l->label.y = a.y1, l->label.w = s_label_w, l->label.h = s_label_h;
     l->label.px = s_label_buf;
     l->label.a = (const uint8_t *)(s_label_buf + s_label_w * s_label_h);
+    l->label.ink = s_label_ink;
 }
 
 static void layers_end(void)

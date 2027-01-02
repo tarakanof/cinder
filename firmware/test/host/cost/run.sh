@@ -31,6 +31,28 @@ python3 "$D/s3_to_c.py" "$OUT/target.elf" "$X-objdump" "$OUT/gen.h"
 "$CC" -std=gnu11 -O1 -w -I"$OUT" -I"$CO/bot/include" -I"$CO/bot_comet/include" -I"$CO/bot_sol/include" -I"$CO/cinder_cfg/include" "$D/cost.c" "$OUT/target.o" \
     "$CO/bot_comet/comet.c" "$CO/bot_comet/comet_paint.c" "$CO/bot_sol/bot_sol.c" "$CO/bot_sol/bot_sol_draw.c" "$CO/bot/bot_raster.c" "$CO/cinder_cfg/iris.c" -lm -o "$OUT/cost"
 "$OUT/cost" ${1:+compare}
+LV="$D/../../../managed_components/lvgl__lvgl"
+if [ -f "$FW/main/bot_paint.c" ] && [ -d "$LV" ]; then
+    DEF=(-DLV_CONF_SKIP)
+    grep -q bp_ink_t "$FW/main/bot_paint.h" || DEF+=(-DBP_NO_INK)
+    SRC=("$FW/main/bot_paint.c" "$CO/bot/bot_raster.c" "$LV"/src/misc/{lv_color,lv_color_op,lv_area,lv_math}.c "$LV/src/draw/sw/lv_draw_sw_mask.c")
+    INC=(-I"$D/../view_stubs" -I"$LV" -I"$LV/src" -I"$FW/main" -I"$CO/bot/include" -I"$CO/cinder_cfg/include")
+    KEEP=()
+    for FN in classic_px classic_start classic_boxes classic_bounds classic_label classic_paint; do KEEP+=("-Wl,-u,$FN"); done
+    if ! "$X-gcc" -O2 -std=gnu17 -w -mlongcalls -fno-builtin-memcpy -fno-builtin-memset -mdisable-hardware-atomics -ffunction-sections -fdata-sections \
+        -fno-jump-tables -fno-tree-switch-conversion "${DEF[@]}" "${INC[@]}" "$D/classic_target.c" "${SRC[@]}" -nostartfiles -Wl,--gc-sections "${KEEP[@]}" \
+        -Wl,-Ttext=0x42000000 -Wl,-e,main -lm -lc -lgcc -o "$OUT/classic.elf" 2>"$OUT/classic.log"; then
+        cat "$OUT/classic.log" >&2
+        exit 1
+    fi
+    mkdir "$OUT/classic"
+    python3 "$D/s3_to_c.py" "$OUT/classic.elf" "$X-objdump" "$OUT/classic/gen.h"
+    "$CC" -std=gnu11 -O1 -w "${DEF[@]}" "${INC[@]}" -Dmain=target_main -c "$D/classic_target.c" -o "$OUT/classic.o"
+    "$CC" -std=gnu11 -O1 -w "${DEF[@]}" -I"$OUT/classic" "${INC[@]}" "$D/classic.c" "$OUT/classic.o" "${SRC[@]}" -lm -o "$OUT/classic/run"
+    "$OUT/classic/run" ${1:+compare}
+else
+    echo "cost/run.sh: SKIPPED Classic's outline swap, no painter or no LVGL in managed_components" >&2
+fi
 W="$CO/weather"
 [ -f "$W/wx_layers.c" ] || exit 0
 WX=("$W"/{wx_layers,wx_paint,weather_face,wx_temp,wx_shift,wx_rain,wx_faces,wx_cast,wx_wind,wx_days,wx_sun,wx_clock,wx_air}.c)

@@ -28,14 +28,33 @@ void bp_ring_scan(bp_ring_t *ring, const uint16_t *px, int x, int y, int w, int 
     }
 }
 
+typedef uint32_t __attribute__((may_alias)) word_t;
+
+static void lay(uint16_t *out, const uint8_t *a, int n, uint16_t color)
+{
+    const uint8_t *end = a + n;
+    while (a < end) {
+        int step = 4 - (int)((uintptr_t)a & 3);
+        if (step == 4 && end - a >= 4) {
+            const uint32_t four = *(const word_t *)a;
+            if (!four || four == UINT32_MAX) {
+                if (four) out[0] = out[1] = out[2] = out[3] = color;
+                a += 4, out += 4;
+                continue;
+            }
+        }
+        for (; step > 0 && a < end; step--, a++, out++)
+            if (*a) *out = *a == 255 ? color : lv_color_16_16_mix(color, *out, *a);
+    }
+}
+
 void bp_mask_row(const bp_mask_t *m, uint16_t *out, int y, int x1, int x2)
 {
     if (!m->a || y < m->y || y >= m->y + m->h) return;
-    const uint8_t *a = m->a + (y - m->y) * m->w - m->x;
     x1 = high(x1, m->x);
     x2 = low(x2, m->x + m->w - 1);
-    for (int x = x1; x <= x2; x++)
-        if (a[x]) out[x] = a[x] == 255 ? m->color : lv_color_16_16_mix(m->color, out[x], a[x]);
+    if (x1 > x2) return;
+    lay(out + x1, m->a + (y - m->y) * m->w + x1 - m->x, x2 - x1 + 1, m->color);
 }
 
 void bp_glyph(const bp_glyph_t *g, uint16_t color, uint8_t opa, uint16_t *out, int stride, const iris_rect_t *clip)
@@ -60,12 +79,12 @@ static void disc_row(const bp_disc_t *d, uint16_t *out, int y, int x1, int x2)
     x1 = high(x1, d->x);
     x2 = low(x2, d->x + d->d - 1);
     if (x1 > x2) return;
-    lv_opa_t a[x2 - x1 + 1];
+    lv_opa_t a[x2 - x1 + 1] __attribute__((aligned(4)));
     void *list[] = {(void *)d->mask, NULL};
     int half = d->d / 2, row = y - d->y < half ? y : 2 * d->y + d->d - 1 - y;
     memset(a, 255, sizeof a);
     if (lv_draw_sw_mask_apply(list, a, x1, row, x2 - x1 + 1) == LV_DRAW_SW_MASK_RES_TRANSP) return;
-    for (int x = x1; x <= x2; x++) out[x] = a[x - x1] == 255 ? d->color : lv_color_16_16_mix(d->color, out[x], a[x - x1]);
+    lay(out + x1, a, x2 - x1 + 1, d->color);
 }
 
 void bp_row(const bp_layers_t *l, uint16_t *out, int y, int x1, int x2)
@@ -89,11 +108,47 @@ void bp_row(const bp_layers_t *l, uint16_t *out, int y, int x1, int x2)
     for (int i = 0; i < 2; i++) bp_mask_row(&l->eye[i], out, y, x1, x2);
     if (!l->label.px || y < l->label.y || y >= l->label.y + l->label.h) return;
     const int at = (y - l->label.y) * l->label.w - l->label.x;
-    x1 = high(x1, l->label.x);
-    x2 = low(x2, l->label.x + l->label.w - 1);
+    const bp_ink_t *ink = &l->label.ink[y - l->label.y];
+    x1 = high(x1, l->label.x + ink->x1);
+    x2 = low(x2, l->label.x + ink->x2);
     for (int x = x1; x <= x2; x++) {
         uint8_t a = l->label.a[at + x];
         if (a) out[x] = a == 255 ? l->label.px[at + x] : lv_color_16_16_mix(l->label.px[at + x], out[x], a);
+    }
+}
+
+iris_rect_t bp_ink_scan(bp_ink_t *ink, const uint32_t *src, int w, int h)
+{
+    iris_rect_t box = {w, h, -1, -1};
+    for (int y = 0; y < h; y++, src += w) {
+        int a = 0, b = w - 1;
+        while (a + 4 <= w && !((src[a] | src[a + 1] | src[a + 2] | src[a + 3]) >> 24)) a += 4;
+        while (a < w && !(src[a] >> 24)) a++;
+        while (b - 3 > a && !((src[b] | src[b - 1] | src[b - 2] | src[b - 3]) >> 24)) b -= 4;
+        while (b > a && !(src[b] >> 24)) b--;
+        ink[y] = a < w ? (bp_ink_t){(int16_t)a, (int16_t)b} : (bp_ink_t){INT16_MAX, -1};
+        if (a == w) continue;
+        box = (iris_rect_t){low(box.x1, a), low(box.y1, y), high(box.x2, b), y};
+    }
+    return box;
+}
+
+void bp_ink_copy(uint16_t *px, uint8_t *a, bp_ink_t *to, const uint32_t *src, int stride, const bp_ink_t *ink, const iris_rect_t *r)
+{
+    const int w = r->x2 - r->x1 + 1;
+    for (int y = r->y1; y <= r->y2; y++, px += w, a += w, to++) {
+        const uint32_t *from = src + y * stride + r->x1;
+        memset(a, 0, (size_t)w);
+        *to = (bp_ink_t){INT16_MAX, -1};
+        const int x1 = high(ink[y].x1, r->x1) - r->x1, x2 = low(ink[y].x2, r->x2) - r->x1;
+        if (x1 > x2) continue;
+        *to = (bp_ink_t){(int16_t)x1, (int16_t)x2};
+        for (int x = x1; x <= x2; x++) {
+            const uint32_t c = from[x];
+            if (!(c >> 24)) continue;
+            px[x] = (uint16_t)(((c >> 8) & 0xF800) | ((c >> 5) & 0x07E0) | ((c >> 3) & 0x001F));
+            a[x] = (uint8_t)(c >> 24);
+        }
     }
 }
 
@@ -171,20 +226,29 @@ static void take(const iris_rect_t *c, const uint8_t from[CELLS + 1], bp_boxes_t
     }
 }
 
+static bool same_shape(const bp_ring_t *a, const bp_ring_t *b)
+{
+    return a->y == b->y && a->n == b->n && !memcmp(a->edge, b->edge, (size_t)a->n * sizeof *a->edge);
+}
+
 void bp_ring_boxes(const bp_ring_t *was, const bp_ring_t *is, bp_boxes_t *out)
 {
+    const bool same = same_shape(was, is);
     static EXT_RAM_BSS_ATTR iris_rect_t c[3][CELLS];
     static EXT_RAM_BSS_ATTR bool on[3][CELLS];
     static EXT_RAM_BSS_ATTR uint8_t from[3][CELLS + 1];
     out->n = 0;
     for (int side = 0; side < 2; side++) {
         for (int k = 0; k < CELLS; k++) {
+            on[2][k] = cell(is, k, side, &c[2][k]);
+            if (same) continue;
             on[0][k] = cell(was, k, side, &c[0][k]);
-            on[1][k] = cell(is, k, side, &c[1][k]);
+            on[1][k] = on[2][k];
+            c[1][k] = c[2][k];
             on[2][k] = on[0][k] || on[1][k];
             c[2][k] = !on[0][k] ? c[1][k] : !on[1][k] ? c[0][k] : hull(&c[0][k], &c[1][k]);
         }
-        int apart = cut(c[0], on[0], from[0]) + cut(c[1], on[1], from[1]);
+        int apart = same ? INT_MAX : cut(c[0], on[0], from[0]) + cut(c[1], on[1], from[1]);
         if (cut(c[2], on[2], from[2]) <= apart) {
             take(c[2], from[2], out);
         } else {

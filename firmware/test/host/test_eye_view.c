@@ -873,6 +873,64 @@ static void test_orbit(lv_display_t *d)
     orbit_frame(d, &p, t0 + 3);
 }
 
+/* A chase wipes the label and a moment's icon steps aside while another label takes its place: what comes back is the new one. */
+static void test_label_restored(lv_display_t *d)
+{
+    static const char *const NAME[] = {"ember", "learn-language", "m4"};
+    bot_pose_t p = {.mood = BOT_WORKING, .face = BOT_WORKING, .eyes = BOT_EYES_DASH, .gaze_y = 0.6, .scale_x = 1, .scale_y = 1}, low = p;
+    ember_host_info_t h[3], none = {.color = -1};
+    const double t = 700.02;
+    lv_area_t a;
+    int x0, y0, wiped = 0;
+    low.gaze_y = -0.95;
+    low.orbit = 0.9;
+    page_shift(0, 0);
+    for (int i = 0; i < 3; i++) {
+        ember_host_lead_info("", "studio", 1, NAME[i], 3, 0, &h[i]);
+        h[i].color = HOST_RGB;
+        h[i].tool = (uint8_t)(i == 1 ? EMBER_TOOL_CODEX : EMBER_TOOL_CLAUDE);
+    }
+    CHECK(shown_label(d, &h[0], BOT_WORKING, BOT_EYES_DASH), "restored: the first label");
+    for (int k = 0; k < 6; k++) {
+        const ember_host_info_t *next = &h[(k + 1) % 3];
+        const bool aside = k & 1;
+        bot_view_set_host(&none);
+        orbit_frame(d, &p, t);
+        bot_view_set_host(next);
+        orbit_frame(d, &p, t);
+        CHECK(!redraw_diff(d, &x0, &y0), "restored %d: the new label alone", k);
+        memcpy(s_base, s_fb, sizeof s_base);
+        bot_view_set_host(&h[k % 3]);
+        orbit_frame(d, &p, t);
+        for (int pass = 0; pass < 2; pass++) {
+            if (aside) {
+                CHECK(bot_view_icon_off(true, &a), "restored %d: an icon to step aside", k);
+                bot_view_icon_redraw(&a);
+            } else {
+                bot_view_chase(true, true);
+            }
+            for (int i = 0; i < 8; i++) {
+                low.gaze_x = -0.6 + i * 0.15;
+                orbit_frame(d, aside ? &p : &low, t);
+                if (i == 4) bot_view_set_host(next);
+            }
+            CHECK(!redraw_diff(d, &x0, &y0), "restored %d: no ghost while it is away", k);
+            wiped += memcmp(s_base, s_fb, sizeof s_base) != 0;
+            if (aside) {
+                CHECK(bot_view_icon_off(false, &a), "restored %d: its icon returns", k);
+                bot_view_icon_redraw(&a);
+            } else {
+                bot_view_chase(false, false);
+            }
+            orbit_frame(d, &p, t);
+            CHECK(!redraw_diff(d, &x0, &y0), "restored %d: no ghost", k);
+            CHECK(!memcmp(s_base, s_fb, sizeof s_base), "restored %d, pass %d: the label that came back is not the new one", k, pass);
+        }
+    }
+    CHECK(wiped == 12, "a part of the label was away %d times", wiped);
+    printf("label restored: %d times whole after a wipe or a moment, the text changed meanwhile\n", wiped);
+}
+
 static int near_px(uint32_t rgb, int x0, int y0, int x1, int y1)
 {
     int r0 = (rgb >> 16) & 0xFF, g0 = (rgb >> 8) & 0xFF, b0 = rgb & 0xFF, n = 0;
@@ -1020,6 +1078,7 @@ int main(int argc, char **argv)
     test_hint(d, argc > 1 ? argv[1] : NULL);
     test_tint(d, argc > 1 ? argv[1] : NULL);
     test_orbit(d);
+    test_label_restored(d);
     test_room_shots(d, argc > 1 ? argv[1] : NULL);
     test_join_label(d);
     printf(failures ? "%d FAILED\n" : "eye view: all tests passed\n", failures);
