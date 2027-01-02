@@ -1765,7 +1765,7 @@ static void test_sol_status(void)
     static const double FPS[] = {60, 50, 40, 26};
     typedef enum { END_WHOLE, END_BACK, END_OFFLINE, END_PUSH, END_SKIP, END_SWIPE, ENDS } end_t;
     enum { PLACES = sizeof PLACE / sizeof *PLACE, MOODS_N = sizeof MOOD / sizeof *MOOD };
-    int seen = s_ahead, faded = 0, wide = 0, most = 0, painted = 0, by_lvgl = 0, least = W * H, cut[ENDS] = {0};
+    int seen = s_ahead, faded = 0, wide = 0, most = 0, painted = 0, by_lvgl = 0, least = W * H, cut[ENDS] = {0}, swiped[BOT_STYLES] = {0};
     for (int k = 0; k < 672 && failures < 20; k++) {
         const int place = k / MOODS_N % PLACES, before = failures;
         const end_t end = k % 2 ? (end_t)(k / 2 % ENDS) : END_WHOLE;
@@ -1805,7 +1805,7 @@ static void test_sol_status(void)
                 continue;
             }
             if (now && end == END_SWIPE) {
-                bot_face_swipe(k % 4 == 3 ? 1 : 2, s_t), gone = true, cut[end]++;
+                bot_face_swipe(k / ENDS / 2 % 2 ? 1 : 2, s_t), gone = true, cut[end]++, swiped[bot_face_style()]++;
                 continue;
             }
             if (now && end == END_BACK) {
@@ -1842,6 +1842,8 @@ static void test_sol_status(void)
     CHECK(faded > 200 && wide > 100 && most <= 500 && painted <= 40000, "%d frames of a fade, %d beside the widest ring: LVGL draws %d px, Sol %d", faded, wide, most, painted);
     CHECK(by_lvgl > 20 && least > 5000, "%d frames of a text the font lacks left to LVGL, which draws %d px", by_lvgl, least);
     for (int i = END_BACK; i < ENDS; i++) CHECK(cut[i] > 10, "%d returns cut short in way %d", cut[i], i);
+    printf("Sol's status: swiped away in the fade to Classic %d times, to Comet %d\n", swiped[BOT_STYLE_CLASSIC], swiped[BOT_STYLE_COMET]);
+    CHECK(swiped[BOT_STYLE_CLASSIC] > 10 && swiped[BOT_STYLE_COMET] > 10, "Sol swiped away to Classic %d times, to Comet %d", swiped[BOT_STYLE_CLASSIC], swiped[BOT_STYLE_COMET]);
     scene_places();
     drift_home();
 }
@@ -1909,7 +1911,7 @@ static void test_pose_overlays(void)
 
 static void test_scenes(void)
 {
-    static const struct { int drawn, busy, late; double ms; } MOST[] = {[BOT_STYLE_CLASSIC] = {500, 70000, 0, 40}, [BOT_STYLE_SOL] = {500, 56000, 0, 28}, [BOT_STYLE_COMET] = {2500, 56000, 0, 34}};
+    static const struct { int drawn, busy, late; double ms; } MOST[] = {[BOT_STYLE_CLASSIC] = {500, 70000, 0, 40}, [BOT_STYLE_SOL] = {500, 47000, 0, 28}, [BOT_STYLE_COMET] = {2500, 56000, 0, 34}};
     bot_style_t style = bot_face_style();
     scene_places();
     for (int c = 0; c < SCENES_N; c++) {
@@ -1936,7 +1938,7 @@ static void test_scenes(void)
         CHECK(!whole, "%d labels drawn and shown in one frame (%s)", whole, sc->name);
         CHECK(most <= (leaves ? 2500 : MOST[style].drawn), "%s, %s: LVGL draws %d px in a frame", bot_style_name(style), sc->name, most);
         CHECK(style != BOT_STYLE_COMET || (hidden <= 31000 && (sc->to != BOT_WORKING || busy <= (sc->pose ? 51000 : 47000))), "Comet, %s: %d px in the frame of a new status, %d painted at once before the orbit shows", sc->name, busy, hidden);
-        CHECK(busy <= MOST[style].busy, "%s, %s: %d px drawn or painted in one early frame", bot_style_name(style), sc->name, busy);
+        CHECK(busy <= (style == BOT_STYLE_SOL && sc->from == BOT_IDLE ? 51000 : MOST[style].busy), "%s, %s: %d px drawn or painted in one early frame", bot_style_name(style), sc->name, busy);
         CHECK(worst <= MOST[style].ms && late <= MOST[style].late, "%s, %s: %.1f ms at worst, %d returns over 40 ms", bot_style_name(style), sc->name, worst, late);
     }
     drift_home();
