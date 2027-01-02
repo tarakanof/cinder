@@ -3490,7 +3490,7 @@ Expect on the new build: no heavy frame between 90 and 170 px on Waiting, `iris_
 
 ##### Painting only the comet's own pixels
 
-**Status: changed after e804ff9. The change has not run on the knob, so 33 ms is not shown.** Figures marked *log* are measured at e804ff9 (build `497993ec`, 80 MHz, 140 exits, archive `2027-01-02-comet-497993ec.zip` beside the display performance research note). All others are counted or modelled on the host.
+**Status: measured at c65c102** ([results](https://github.com/tarakanof/cinder/pull/344#issuecomment-8298013861)): Working Comet's mean draw at 215 to 237 px fell from 24.20 to 21.62 ms, no Comet exit went over 33 ms on either build, and one Sol exit did, which is [the next section](#sols-status-beside-the-widest-ring). Everything below is from before that run. Figures marked *log* are measured at e804ff9 (build `497993ec`, 80 MHz, 140 exits, archive `2027-01-02-comet-497993ec.zip` beside the display performance research note). All others are counted or modelled on the host.
 
 **The two misses** (*log*, `late-new-working`). Neither has a late pose.
 
@@ -3585,6 +3585,92 @@ The areas, pixels sent, transfers, curve, feather, lids, orbit, gaze, rates, blo
 8. Send back all logs, these outputs, both `fw_build` numbers and the video.
 
 Expect on the new build: Working's mean `draw` lower by about 1 ms in the bands of step 5, `face_late` lower, the p95 at or below 28.27 ms, `wipe_px`, `wipe_sends` and `face_px` at the same maxima within a few percent (`face_px` counts areas, not painted pixels), and Waiting, Classic and Sol without a gap over 33.0 ms. A gap over 33.0 ms is a miss, wherever it is. If the level does not fall, the painting waits for something this change does not touch.
+
+##### Sol's status beside the widest ring
+
+**Status: changed after c65c102. The change has not run on the knob, so 33 ms is not shown.** Figures marked *log* are measured: 30 exits each from `face.temp.overcast` to Sol on the held `bot.working` scene, at 14dc043, e804ff9 (twice) and c65c102, 80 MHz, archives `2027-01-02-comet-497993ec.zip` and `2027-01-02-orbit-31191428.zip` beside the display performance research note. All others are counted or modelled on the host.
+
+**The miss** (*log*, `span-new-sol`): block 8, frame 14, 247 px, 3.9 ms preparation, 31.0 drawing, gap 36.16. Over the four logs 5 of 120 exits went over 33 ms.
+
+**What repeats** (*log*). At 230 to 245 px, where the ring is the same, drawing has two levels and little between them:
+
+| Median draw, ms (frames) | 14dc043 | e804ff9 | e804ff9 again | c65c102 |
+| --- | ---: | ---: | ---: | ---: |
+| The status does not fade yet | 17.2 (5) | 17.8 (7) | 17.4 (5) | 16.1 (5) |
+| It fades | 26.7 (18) | 26.6 (17) | 26.9 (18) | 26.3 (23) |
+
+- **About 9 to 10 ms come from the fade.** The slow level starts about 150 ms after `rim_wait` (median; 94 to 195). The log names no text, so this link is an inference from the host: on a return from a face without text to Working, Sol's 0.3 s handoff starts when the face changes behind its lids, and its last 0.12 s fade both lines in, each frame at another opacity. That falls on 230 to 275 px. There LVGL drew three areas a frame, the eyes and the two lines, 47,636 px, before the first stripe of the ring went out. Without the fade it drew 20,436.
+- **It is in all four logs**, so the comet's change at c65c102 did not cause it.
+
+**What does not repeat.** Block 8 drew 31.0 ms where others fade at 26.3, and its three frames before, without a fade, were 8 to 12 ms above others at their radius. Block 18 has two such frames. The log does not name the cause. This change does not remove it. It lowers the level it adds to: 3.2 ms less would have kept block 8 under 33.
+
+**What changed.**
+
+- **Sol paints its own areas and its two lines during a reveal**, as Comet does: in blocks of 24 rows, on both cores, while the panel takes other pixels. LVGL draws neither.
+- **The letters are read from the font in flash**, one list entry each, and mixed as LVGL mixes them at that opacity. Comet's way, a mask of the text, would take 24 KB more and put Sol over `BOT_STYLE_HEAP_MAX`.
+- **A line's area is that of its ink**, not LVGL's label with its margin: 27,200 px for both lines became about 13,000.
+- **LVGL still draws** everything outside a reveal, under a moment, a name or the headphones, and a text with a letter its font lacks.
+- **A job for a face that was swiped away is dropped**, for Comet too.
+
+The curve, feather, lids, eyes, corona, areas a step, text, its fade and every rate are as before. Nothing waits for a later frame. Classic's and Comet's modelled scenes are identical to c65c102's.
+
+**Modelled**, `SCENES=21 firmware/test/host/paced.sh`, gaps in ms, c65c102 with this branch's scenes. Painting is priced at 0.15 and at 0.31 ms per 1,000 px, LVGL's drawing at 0.245:
+
+| Sol | c65c102, mean / p95 / max | Now, at 0.15 | Now, at 0.31 |
+| --- | ---: | ---: | ---: |
+| Idle to Working, as in the logs | 20.8 / 31.5 / 35.7 | 18.4 / 24.4 / 26.2 | 20.0 / 26.9 / 30.0 |
+| Working to Idle | 21.0 / 30.3 / 35.5 | 18.3 / 24.6 / 26.5 | 20.3 / 29.2 / 32.1 |
+| Constant Working | 17.9 / 21.8 / 25.5 | 17.1 / 19.9 / 23.2 | 17.9 / 21.8 / 23.0 |
+
+Most px LVGL draws in a frame of the fade: 52,160 at c65c102, 192 now (the page dots).
+
+**How far to trust it.**
+
+- The pixel counts are exact, the prices are not. The model leaves out jitter and how painting and mixing compete for PSRAM, and has no price of its own for letters: by the compiled loop about 13 cycles a pixel and 50 with ink, so roughly 1 ms on one core for both lines.
+- At the higher price constant Working gains nothing.
+- **Jitter stays.** None over 33 ms in 140 exits would still fit a rate of up to 2.1% (95%, one-sided). At the old 5 in 120 such a run would be unlikely (0.3%).
+- 60 Hz is not reached beside the widest ring.
+
+**Looked at and left out**
+
+- *Starting the fade later, or fading in fewer steps*: that hides the cost or changes the motion.
+- *Separate areas for the two eyes*: about 7,000 px less a step for one more transfer, a smaller gain that also changes Sol's steady drawing.
+
+**Memory.** Against c65c102, both built here: image +2,704 B (2,759,424), static internal RAM +16 B, static PSRAM +1,168 B, IRAM and heap unchanged. `two_core` needs an estimated 2,272 of 4,096 B (2,112). No allocation, task, timer or lock. `stack_walk.py` still gives no figure for the `lvgl` task: watch its free stack on the knob.
+
+**Checks**
+
+- `test_sol_status` (`test_bot_face status`): 672 returns at 60 to 26 fps, seven mood changes, four labels, four burn-in shifts, some without Sol's cache, some with a reversal, a push, going offline, missed refreshes or a swipe in the middle of the fade. 11,456 frames equal a full redraw, 449 of them fade from 230 px on. c65c102 fails it. While it was written it found a list built at opacity 1, for which LVGL reports the wrong font.
+- `test_scenes` now also takes Sol between Idle and a status, which it never did. Limits for Sol: LVGL 40,000 → 500 px after the bands, the worst modelled frame 34 → 28 ms. **One went up:** 47,000 → 56,000 px drawn and painted in an early frame, for these new scenes (49,640 now, up to 71,764 before). `test_beats` allows Sol 26,000 painted px, where it painted none.
+- Each of eight faults put in on purpose fails: no old or new text area, no letters, a letter missing, letters outside the area, another opacity, the list built at the text's own opacity, and nothing redrawn for a text left to LVGL.
+- `cost/run.sh` has a budget for Sol in blocks: 0.73 ms a step while it arrives, at most 0.8.
+- The address sanitizer is clean. The undefined-behaviour sanitizer names one place, `wx_moment_poly.c:25`, a misaligned store in the moments' painting, which c65c102 has too. It is not changed here.
+
+**Retest on the knob**, once approved. Sol is the question, so it gets 140 exits. An exit takes 11 to 12 s: about 40 minutes a build.
+
+1. Follow [Flash](workflow.md#maintainer-rules-live-device) steps 1 to 4 with c65c102 built in its own checkout. Set `port` to the knob's port and `repo` to this branch's checkout. Note `fw_build` and the face that is chosen.
+2. Do steps 2 and 5 of the [retest of the exits](#exit-timing-of-the-weather-page), which set the variables and define `leave`. Use the held `bot.working` scene on both builds.
+3. Run `python3 firmware/tools/input.py --port "$port" page -n -1` until the bot page shows, then `python3 firmware/tools/input.py --port "$port" swipe_left` until it shows Sol.
+4. Take `python3 firmware/tools/snapshot.py --port "$port" --out fade-old-sol.png`. It must show "Working" with the place under it. Keep the same place on both builds.
+5. Run `leave temp 6 fade-old-sol` 140 times. Take no snapshot in between.
+6. Run `python3 "$repo/firmware/test/host/iris_time.py" --poses fade-old-sol`. For each incomplete exit run step 5 once more, at most 5 times. Never delete or repeat an exit for its time.
+7. Swipe to Comet, run `leave temp 6 fade-old-comet` 30 times, then swipe to Classic and run `leave temp 6 fade-old-classic` 30 times.
+8. Flash this branch's build, note its `fw_build`, and repeat steps 3 to 7 into `fade-new-sol`, `fade-new-comet` and `fade-new-classic`.
+9. Compare the gaps: `python3 "$repo/firmware/tools/reveal_stats.py" --frames fade-old-* fade-new-*`.
+10. Count the misses, one call each: `python3 "$repo/firmware/test/host/iris_time.py" --late fade-old-sol`, then the same with `fade-new-sol`, then with `fade-new-comet fade-new-classic`.
+11. Compare the drawing at the same radius: `python3 "$repo/firmware/test/host/iris_time.py" --bands fade-old-sol fade-new-sol`. Check of the command on the archive's `span-new-sol`: 30 exits used, 230-245 px: 28 frames, mean draw 24.02, median 26.18, `prep + draw` 27.35.
+12. Turn back to Weather while the text fades in and return at once, ten times. Then swipe to another face during three returns. Take a snapshot after each: no old letter or eye may stay.
+13. Film five returns to Sol at 240 fps. Look for a missing, doubled or boxed letter while the text appears, a jump in its brightness when the circle is fully open, and tearing at the ring.
+14. Read the free stack of the `lvgl` task from the stats log on Sol.
+15. Go back to the face from step 1, stop the scene and confirm a live checkin.
+16. Send back all logs, the outputs of steps 9 to 11, both `fw_build` numbers, the free stack and the video.
+
+**Reading the result.**
+
+- **The level decides whether the change works:** mean `draw` and `prep + draw` of Sol at 230-245 and 246-262 px, new less old. The cause is right if they fall by 3 ms or more and the slow level near 26 ms is gone. If they fall less, LVGL's drawing was not the main cost.
+- **Any gap over 33.0 ms is a miss**, wherever it is. Report it with its block, radius, `prep`, `draw` and `over`. None in 140 makes the old rate unlikely, and no more.
+- Comet's and Classic's 30 exits only show that nothing broke.
+- `iris_new` and `iris_new_px` fall on Sol, because LVGL draws less. `face_late` now counts on Sol: both cores' painting time, inside `draw_NN`. `face_draw` in a reveal holds only what LVGL still asks for. None of these says anything about speed alone.
 
 #### The knob run at 809aa89: weather changing while it opens
 

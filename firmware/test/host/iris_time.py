@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Where the time of an iris frame goes on the knob, from saved `timing.py --reset` logs.
 
-    firmware/test/host/iris_time.py [--late | --poses] LOG [LOG ...]
+    firmware/test/host/iris_time.py [--late | --poses | --bands] LOG [LOG ...]
 
 Rebuilds the clock of each reveal, so every numbered frame gets its radius, cuts the ring with the real iris.c
 and fits a model of the two cores and the wire to draw_NN. It then prices the same frames for a pipeline in which
@@ -16,6 +16,10 @@ over 30 ms, the frame that shows a late pose, and each frame that draws at least
 frames within 8 px of radius. The last line is the result over all logs given.
 
 --poses counts the complete exits and the listed late poses as --late does, and shows no time: use it to decide on more exits.
+
+--bands fits nothing either. For each log it gives the frames of the complete exits by radius: how many, in how many exits, their
+mean radius, prep, draw (mean, median, p95, largest) and prep + draw. Every frame counts once. Compare two builds in the same band,
+not by frame number: a faster build draws more frames. An exit that is incomplete or not rebuilt is left out and counted.
 
 An exit is complete when its reply has a start, an end and every row its log usually has, one switch, one reveal, one
 last_gap, and numbered gaps that agree with wipe_gap in number and maximum. Any other reply is incomplete. It is named with
@@ -38,6 +42,7 @@ FIRMWARE = HERE.parents[1]
 WIRE_NS, SWAP_NS, SWAP_MIXING_NS = 50, 13, 13
 BUFFER_PX = 472 * 60
 LATE_POSE_MS, LIMIT_MS, LISTED_MS, HEAVY_MS, POSES = 230, 33, 30, 6, 5
+BANDS = ((0, 59), (60, 119), (120, 189), (190, 214), (215, 229), (230, 245), (246, 262), (263, 275))
 NEAR_PX, NEAR_MIN, SWAP_AFTER_MS, SWAP_OFF_MS = 8, 5, 23, 4
 CUTS = r"""
 #include <math.h>
@@ -347,6 +352,19 @@ def late(seen):
     return lines
 
 
+def bands(seen):
+    bad, lost = sum(bool(e.fault) for e in seen), sum(not e.fault and not e.found for e in seen)
+    lines = [f"{len(seen) - bad - lost} exits used, {bad} incomplete and {lost} not rebuilt left out", "  radius    frames exits  mean |  prep |  draw median   p95   max | prep + draw"]
+    for low, high in BANDS:
+        hit = [(e.number, f) for e in seen if not e.fault for f in e.found if low <= f[1] <= high]
+        if not hit:
+            continue
+        draw = sorted(f[3] for _, f in hit)
+        lines.append(f"  {low:3}-{high:3} {len(hit):8} {len({n for n, _ in hit}):5} {mean(f[1] for _, f in hit):5.1f} | {mean(f[2] for _, f in hit):5.2f} |"
+                     f" {mean(draw):5.2f} {median(draw):6.2f} {draw[len(draw) * 95 // 100]:5.2f} {draw[-1]:5.2f} | {mean(f[2] + f[3] for _, f in hit):11.2f}")
+    return lines
+
+
 def verdict(seen):
     slow, broken, listed = sum(e.worst > LIMIT_MS for e in seen), sum(bool(e.fault) for e in seen), sum(bool(e.pose) for e in seen)
     if slow:
@@ -440,15 +458,16 @@ if __name__ == "__main__":
     only = parser.add_mutually_exclusive_group()
     only.add_argument("--late", action="store_true", help="only count and list late poses and slow or heavy frames, with the result")
     only.add_argument("--poses", action="store_true", help="only count complete exits and late poses, without any time")
+    only.add_argument("--bands", action="store_true", help="only give prep and draw by radius")
     args = parser.parse_args()
     every = []
     for log in args.log:
-        if not args.late and not args.poses:
+        if not (args.late or args.poses or args.bands):
             report(log)
             continue
         seen = exits(log.read_text())
         every += seen
-        print(f"{log}: " + "\n".join(late(seen) if args.late else poses(seen)))
+        print(f"{log}: " + "\n".join(late(seen) if args.late else bands(seen) if args.bands else poses(seen)))
     if args.late:
         print(f"Result: {verdict(every)}")
     elif args.poses:

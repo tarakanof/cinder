@@ -62,6 +62,8 @@ Each corona contour is 240 radii, as in the prototype, in 1/64 px. A step comput
 
 **The corona loop.** A ring pixel's angle and radius come from the cache. A pixel whole between two contours also colours the next ones, up to 8, as far as no contour can reach: `calm` holds that rate for each knot, from the steepest contour within two knots. The pixels are the same as when each is looked at (`test_skip`). Only pixels a contour crosses are blended.
 
+In a page reveal the firmware calls `bot_sol_draw` straight on the new page, in blocks of 24 rows on both cores, and adds the two lines itself ([why](../features.md#sols-status-beside-the-widest-ring)).
+
 Eyes, cheeks and mouth share one box, covering only the parts that changed. Positions snap to half a pixel. Sleep entry and exit change the palette, which costs one full redraw. So do the first step and a gap over 0.25 s. Nothing else redraws the panel.
 
 Sound follows `level` with a 35 ms attack and a 140 ms decay time constant. In sleep and alerts it fades with 50 ms and stays at 0. The mouth opens above 0.06.
