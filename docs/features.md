@@ -3754,17 +3754,25 @@ No area, pixel, transfer, animation step or frame is left out, added or put off,
 | --- | ---: | ---: |
 | Areas of a new outline of the same shape | 1.43 ms | 0.51 |
 | Letters to the shown label | 0.63 | 0.46 |
-| Outline, label, eyes and badge, 51,336 px | 6.34 | 4.80 |
-| Outline, label and eyes, 37,412 px | 3.46 | 2.95 |
+| **Working:** outline, label and eyes, no badge, 37,412 px | 3.46 | 2.95 |
+| Waiting and Done: the same with the badge, 51,336 px | 6.34 | 4.80 |
 | Bounds of the finished letters, in the frame before the label is needed | 1.02 | 0.66 |
 
-The first two are preparation on core 0: 1.1 ms with a new label, 0.9 without. The painting is shared by both cores during the sending, so at best half of its 0.5 to 1.5 ms comes off `draw`.
+**Only Waiting and Done show a badge.** The miss and the retest go from Idle to Working, so the row without it applies. (Corrected after the review of d4a288c: the estimate took the badge row, 1.9 ms and 33.5.)
+
+| Modelled saving with a new label, at best | Working | Waiting, Done |
+| --- | ---: | ---: |
+| `prep`: areas 0.920 + letters 0.174 | 1.094 ms | 1.094 |
+| `draw`: half of the painting's 0.509 or 1.547, shared by both cores during the sending | 0.255 | 0.774 |
+| `prep` + `draw` | **1.349** | 1.868 |
+
+Without a new label `prep` saves 0.920. The savings come from the unrounded model output (six decimals), not from the rounded table above. The decimals only keep rounding out of the sum: the model is not exact to 0.01 ms.
 
 **How far to trust it.**
 
-- **The model does not put the worst frame under 33 ms.** 35.4 less 1.1 and 0.8 is 33.5. The frame without the jitter of block 11 would be about 29.
+- **The model does not put the worst frame under 33 ms.** 35.400 less 1.349 is 34.05, about 34.1 and still a miss. Without the 4.6 ms of jitter of block 11 it would be about 29.5.
 - The label's copy took 2.2 ms on the knob and 0.63 in the model. The rest is taken to be PSRAM. The new copy reads and writes about 4 bytes a pixel of the box where the old one moved 9. That gain is likely and has no figure.
-- The modelled scene is drawn by hand: a round outline, a label of the knob's size, two eyes and a full badge, 37,000 to 51,000 px where the knob painted 30,000 to 35,000. Trust the ratio, not the sum.
+- The modelled scene is drawn by hand: a round outline, a label of the knob's size, and two eyes, 37,412 px where the knob painted 30,000 to 35,000 (51,336 with the full badge of Waiting and Done). Trust the ratio, not the sum.
 - A change to or from the error triangle, or a hop in that frame, still needs the full search.
 - About 1.5 ms of `mid_calc` and 2.8 of `mid_pose` in this frame go to LVGL's objects and the eyes. The second is the same in every frame. Neither is split further in the logs.
 
@@ -3790,26 +3798,48 @@ The first two are preparation on core 0: 1.1 ms with a new label, 0.9 without. T
 1. Follow [Flash](workflow.md#maintainer-rules-live-device) steps 1 to 4 with 473ad45 built in its own checkout. Note `fw_build` and the face that is chosen.
 2. Do step 2 of [Sol's retest](#sols-status-beside-the-widest-ring): a new, empty folder, the variables and the functions. Keep that shell to the end.
 3. With no scene playing, run `python3 "$repo/firmware/tools/input.py" --port "$port" page -n -1` until the bot page shows, then `python3 "$repo/firmware/tools/input.py" --port "$port" swipe_left` until it shows Classic.
-4. Run `look swap-old-classic.png` and open the picture. It must show Classic's green ring with a tool icon and the place under the eyes. If not, stop and repeat step 3.
+4. Run `look swap-old-classic.png` and open the picture. It must show Classic's green ring with a tool icon and the place under the eyes, and no badge: Working has none. If not, stop and repeat step 3.
 5. Run `take 140 swap-old-classic`. Each exit holds `face.temp.overcast` for 6 s from its acknowledgement, then `bot.working` for 4 s, and reads the counters before it clears the scene. Touch nothing and take no snapshot in between. If it stops at a missing acknowledgement, check the connection and run the same line again: it goes on where it stopped.
 6. Run `python3 "$repo/firmware/test/host/iris_time.py" --poses swap-old-classic`. For each incomplete exit take one more, at most 5. Never delete or repeat an exit for its time.
 7. Swipe to Comet, run `look swap-old-comet.png` and `take 30 swap-old-comet`. Swipe to Sol, run `look swap-old-sol.png` and `take 30 swap-old-sol`.
 8. Run `clear_scene`. Flash this branch's build, note its `fw_build`, and repeat steps 3 to 7 with `new` for `old` in every name. The place and the icon in the pictures must be the same.
-9. Run `python3 "$repo/firmware/test/host/iris_time.py" --swaps swap-old-classic swap-new-classic`. Check of the command on the archive's `fade-new-classic`: 27 outlines found in 30 complete exits, with a label 25, `prep` 12.0, `draw` 10.7, gap 28.9.
+9. Run `python3 "$repo/firmware/test/host/iris_time.py" --swaps swap-old-classic swap-new-classic`. Check of the command on the archive's `fade-new-classic`: 27 outlines found in 30 complete exits, with a label 25, `prep` 12.0, `draw` 10.7, gap 28.9. Then run this in the same folder. It prints the unrounded saving of the row with a label and its 95% interval:
+
+   ```bash
+   PYTHONPATH="$repo/firmware/test/host" python3 - swap-old-classic swap-new-classic <<'EOF'
+   import sys
+   from pathlib import Path
+   from statistics import mean, stdev
+   from iris_time import exits
+   old, new = ([e.swap for e in exits(Path(p).read_text()) if not e.fault and e.swap and e.labels] for p in sys.argv[1:])
+   print("frames with a label:", len(old), len(new))
+   for name, cost in (("prep", lambda f: f[2]), ("draw", lambda f: f[3]), ("prep + draw", lambda f: f[2] + f[3])):
+       a, b = [cost(f) for f in old], [cost(f) for f in new]
+       half = 1.96 * (stdev(a) ** 2 / len(a) + stdev(b) ** 2 / len(b)) ** 0.5
+       print(f"{name}: old less new {mean(a) - mean(b):.3f} ms, 95% +-{half:.3f}")
+   EOF
+   ```
+
+   Check on the archive's `fade-old-classic fade-new-classic`: 29 and 25 frames, `prep + draw` −0.960 ms, 95% ±1.126, so no change is shown between two builds that differ in Sol's drawing. Minus means the new build is slower.
 10. Run `python3 "$repo/firmware/test/host/iris_time.py" --late` once for each of the six logs.
 11. Run `python3 "$repo/firmware/tools/reveal_stats.py" --frames swap-old-{classic,comet,sol} swap-new-{classic,comet,sol}`.
-12. Run `clear_scene`. Turn to Weather and back within half a second, ten times, and push during three returns. Take a snapshot after each: ring, badge, label and icon must be whole.
-13. Film five returns to Classic at 240 fps, from Weather to a second after the circle is open. Look for a broken ring, a label with a missing edge and a hole at the badge.
-14. Read the free stack of the `lvgl` task from the stats log, run `clear_scene`, go back to the face from step 1 and confirm a live checkin.
-15. Send back all logs, the outputs of steps 6 and 9 to 11, the pictures, both `fw_build` numbers, the free stack and the video.
+12. Run `python3 "$repo/firmware/test/host/iris_time.py" --bands swap-old-sol swap-new-sol`. Keep the whole output of both logs. Check of the command on the archive's `fade-new-sol`: 140 exits used, 230-245 px: 136 frames, mean `draw` 17.37. 246-262 px: 205 frames, 16.64.
+13. Run `clear_scene`. Turn to Weather and back within half a second, ten times, and push during three returns. Take a snapshot after each: ring, label and icon must be whole. This is the live mood: a badge belongs there only on Waiting or Done, and must then be whole too.
+14. Film five returns to Classic at 240 fps, from Weather to a second after the circle is open. Look for a broken ring, a label with a missing edge and, if the live mood is Waiting or Done, a hole at the badge. Working shows no badge.
+15. Read the free stack of the `lvgl` task from the stats log, run `clear_scene`, go back to the face from step 1 and confirm a live checkin.
+16. Send back all logs, the outputs of steps 6 and 9 to 12, the pictures, both `fw_build` numbers, the free stack and the video.
 
 **Reading the result.**
 
 - **Compare like with like:** the row *with a label* of the old build with the same row of the new one. Under 100 of them in either build decides nothing: the label was not new, so take the picture of step 4 and the order of step 5 again.
-- **The change works** if in that row the mean `prep` falls by 1 ms or more and `prep` + `draw` by 1.5 or more. With 100 frames a build and the spread in the logs (2.1 ms) the difference is known to about 0.6 ms (95%).
-- **Any gap over 33.0 ms is a miss**, on any face, in a complete exit or not. Report it with `prep`, `draw`, idle and `over`. If its `prep` + `draw` is above the row's p95, it is jitter on top of the level. None in 140 would still fit a rate of up to 2.1% (95%, one-sided), and the old rate was 1 in 75 of such frames, so **no miss alone proves nothing**.
+- **The change works**, fixed before the run, if in that row the mean `prep` + `draw` falls by **0.70 ms or more**, by the unrounded figure of step 9. That is about half of the modelled 1.349.
+    - *Why 0.70:* the 54 such frames of `fade-old-classic` and `fade-new-classic` spread by 2.1 ms around their own means, 2.4 in the wider log. With 100 frames a build the difference is then known to about 0.6 to 0.65 ms (95%). Resampled from these logs, a saving of 1.349 passes in 97 to 98% of runs and no saving at all in 1 to 2%. A limit of 1.5 would fail a change that saves all of the 1.349 about two times in three.
+    - *Below 0.70* the saving is not shown, which does not prove there is none. Report the difference and its interval either way. If the interval is wider than 0.70 on either side, the run was noisier than planned and decides nothing.
+    - `prep` and `draw` on their own explain the result and have no limit. About 1.09 is expected in `prep` and 0.25 in `draw`, which is too little to see. The label's PSRAM saving would come on top.
+    - The interval covers the spread between exits, not a drift between the two flashes.
+- **The saving does not excuse a miss. Any gap over 33.0 ms is a miss**, on any face, in a complete exit or not. Report it with `prep`, `draw`, idle and `over`. If its `prep` + `draw` is above the row's p95, it is jitter on top of the level. None in 140 would still fit a rate of up to 2.1% (95%, one-sided), and the old rate was 1 in 75 of such frames, so **no miss alone proves nothing**.
 - Do not judge by p95 of all intervals, for the reason above. Judge by the row's own p95.
-- Sol and Comet must stay where they were: Sol at 230-245 and 246-262 px within 1 ms in `--bands`, no miss on either.
+- Sol and Comet must stay where they were: in step 12 Sol's mean `draw` at 230-245 and at 246-262 px, new less old, within 1.0 ms either way in each band, and no miss on either face.
 - `host_label` and `mid_tick` should fall. `label_ahead` may fall a little. `iris_new_px`, `wipe_px` and `wipe_sends` must not change beyond a few percent.
 
 #### The knob run at 809aa89: weather changing while it opens
