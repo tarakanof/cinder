@@ -694,10 +694,10 @@ static void test_beats(void)
         if (k < 4)
             printf("return to %s at %d fps: at most %d px drawn and %d painted a frame (%d before the outer parts show), %d px sent in %d transfers\n", bot_style_name(style),
                    fps, most_drawn, most_painted, most_unseen, most_sent, most_sends);
-        CHECK(style != BOT_STYLE_COMET || (!early && beside > 8), "%s at %d fps is painted while the panel takes other pixels: %d times before, %d frames during it", bot_style_name(style), fps, early, beside);
+        CHECK(style == BOT_STYLE_CLASSIC || (!early && beside > 8), "%s at %d fps is painted while the panel takes other pixels: %d times before, %d frames during it", bot_style_name(style), fps, early, beside);
         CHECK(most_unseen <= 16000, "%s at %d fps draws only the eyes before its outer parts show, not %d px", bot_style_name(style), fps, most_unseen);
         CHECK(most_drawn <= BAND_PX, "%s at %d fps draws %d px in a frame", bot_style_name(style), fps, most_drawn);
-        CHECK(most_painted <= (style == BOT_STYLE_COMET ? 40000 : style == BOT_STYLE_CLASSIC ? 10000 : 0), "%s at %d fps paints %d px in a frame", bot_style_name(style), fps, most_painted);
+        CHECK(most_painted <= (style == BOT_STYLE_COMET ? 40000 : style == BOT_STYLE_CLASSIC ? 10000 : 26000), "%s at %d fps paints %d px in a frame", bot_style_name(style), fps, most_painted);
         CHECK(most_sent <= (style == BOT_STYLE_COMET ? 148000 : 136000) && most_sends <= (style == BOT_STYLE_COMET ? 22 : 18), "%s at %d fps sends %d px in %d transfers", bot_style_name(style), fps, most_sent, most_sends);
         CHECK(most_wire <= (style == BOT_STYLE_COMET ? 192000 : 190000), "%s at %d fps spends as much as %d px on sending", bot_style_name(style), fps, most_wire);
         for (int i = 0; i < 20 + 3 * k; i++) step(s_t += 1 / 60.0);
@@ -962,7 +962,7 @@ static void scenes(int returns, double paint_ms)
     scene_places();
     for (int c = 0; c < SCENES_N; c++) {
         const scene_t *sc = &SCENES[c];
-        if (sc->pose && bot_face_style() != BOT_STYLE_COMET) continue;
+        if (sc->pose && bot_face_style() == BOT_STYLE_CLASSIC) continue;
         slot_t slot[BEATS], top = {0};
         int n = 0, bad = 0, labels = 0, drawn = 0, painted = 0, sent = 0;
         double sum = 0;
@@ -1755,6 +1755,97 @@ static void test_late_status(void)
     drift_home();
 }
 
+/* Sol's status fades beside the widest ring, as in the exits of 2027-01-02 (26 ms of drawing at 238 px with it, 17 without): Sol paints it with its face, LVGL draws none. */
+static void test_sol_status(void)
+{
+    static const struct { bot_mood_t from, to; } MOOD[] = {{BOT_IDLE, BOT_WORKING}, {BOT_IDLE, BOT_WAITING}, {BOT_IDLE, BOT_ERROR}, {BOT_WORKING, BOT_IDLE},
+                                                           {BOT_WAITING, BOT_WORKING}, {BOT_WORKING, BOT_WORKING}, {BOT_SLEEPY, BOT_WORKING}};
+    static const char *const PLACE[] = {"cinder", "Display transitions", "AV To Wa", "\xE6\xBC\xA2"};
+    static const int OFF[][2] = {{0, 0}, {4, 4}, {-4, 2}, {2, -4}};
+    static const double FPS[] = {60, 50, 40, 26};
+    typedef enum { END_WHOLE, END_BACK, END_OFFLINE, END_PUSH, END_SKIP, END_SWIPE, ENDS } end_t;
+    enum { PLACES = sizeof PLACE / sizeof *PLACE, MOODS_N = sizeof MOOD / sizeof *MOOD };
+    int seen = s_ahead, faded = 0, wide = 0, most = 0, painted = 0, by_lvgl = 0, least = W * H, cut[ENDS] = {0};
+    for (int k = 0; k < 672 && failures < 20; k++) {
+        const int place = k / MOODS_N % PLACES, before = failures;
+        const end_t end = k % 2 ? (end_t)(k / 2 % ENDS) : END_WHOLE;
+        const double fps = FPS[k / 3 % 4], late = k % 5 ? 0.015 * (k * 7 % 17) : 0;
+        const bool poor = k % 11 == 10;
+        scene_t sc = {"status", MOOD[k % MOODS_N].from, MOOD[k % MOODS_N].to, false, true};
+        scene_places();
+        if (poor) {
+            to_style(BOT_STYLE_CLASSIC);
+            s_fail_from = 20000;
+            to_style(BOT_STYLE_SOL);
+            s_fail_from = -1;
+        }
+        scene_reset(&sc);
+        lv_obj_set_style_translate_x(s_page, OFF[k / 3 % 4][0], 0);
+        lv_obj_set_style_translate_y(s_page, OFF[k / 3 % 4][1], 0);
+        for (int i = 0; i < 2; i++) step(s_t += 1 / 60.0);
+        s_t += 0.0137 * k;
+        double t0 = s_t += 1 / 60.0;
+        bool changed = false, gone = false;
+        page_go(&s_nav, -1, t0);
+        for (int i = 0; i == 0 || page_fx_wipe_start(); i++) {
+            s_t = t0 + i / fps;
+            if (!changed && s_t >= t0 + late) {
+                bot_set_mood(&s_bot, sc.to, s_t), changed = true;
+                snprintf(s_host.text, sizeof s_host.text, "%s", PLACE[place]);
+            }
+            const lv_opa_t was = line_shown(0) ? lv_obj_get_style_text_opa(line(0), 0) : 0;
+            const bool now = !gone && s_t - t0 > 0.3, skip = end == END_SKIP && i % 3 == 2;
+            if (now && end == END_OFFLINE) s_offline = gone = true, cut[end]++;
+            if (now && end == END_PUSH) bot_push(&s_bot, s_t), bot_face_push(s_t), gone = true, cut[end]++;
+            s_no_refresh = skip || (now && end == END_SWIPE);
+            step(s_t);
+            s_no_refresh = false;
+            if (skip) {
+                cut[end]++;
+                continue;
+            }
+            if (now && end == END_SWIPE) {
+                bot_face_swipe(k % 4 == 3 ? 1 : 2, s_t), gone = true, cut[end]++;
+                continue;
+            }
+            if (now && end == END_BACK) {
+                page_go(&s_nav, 1, s_t += 1 / fps);
+                step(s_t);
+                page_go(&s_nav, -1, s_t += 0.12);
+                t0 = s_t, i = -1, gone = true, cut[end]++;
+                continue;
+            }
+            ahead("Sol's status");
+            if (gone || bot_face_style() != BOT_STYLE_SOL || i <= BANDS + 4 || fps < 40) continue;
+            const lv_opa_t is = line_shown(0) ? lv_obj_get_style_text_opa(line(0), 0) : 0;
+            if (is == was) continue;
+            if (place == PLACES - 1 && is && is > was) {
+                by_lvgl++;
+                if (s_new_px < least) least = s_new_px;
+                continue;
+            }
+            if (place == PLACES - 1) continue;
+            faded++, wide += iris_radius(s_t - t0) >= 230;
+            if (s_new_px > most) most = s_new_px;
+            if (s_painted > painted) painted = s_painted;
+        }
+        step(s_t += 1 / fps);
+        int at, n = panel_diff(&at);
+        CHECK(!n, "%d px of the panel are not the page's after Sol's status, first %d,%d", n, at % W, at / W);
+        CHECK(failures == before, "return %d from mood %d to %d at %.0f fps, %.0f ms after the page, place %d, end %d%s", k, sc.from, sc.to, fps, late * 1000, place, end, poor ? ", no cache" : "");
+        s_offline = false;
+        if (poor || bot_face_style() != BOT_STYLE_SOL) to_style(BOT_STYLE_CLASSIC), to_style(BOT_STYLE_SOL);
+        bot_face_leave();
+    }
+    printf("Sol's status: %d frames equal a full redraw; %d frames of a fade, %d of them from 230 px on, at most %d px through LVGL with them and %d painted; %d by LVGL, at least %d px\n",
+           s_ahead - seen, faded, wide, most, painted, by_lvgl, least);
+    CHECK(faded > 200 && wide > 100 && most <= 500 && painted <= 40000, "%d frames of a fade, %d beside the widest ring: LVGL draws %d px, Sol %d", faded, wide, most, painted);
+    CHECK(by_lvgl > 20 && least > 5000, "%d frames of a text the font lacks left to LVGL, which draws %d px", by_lvgl, least);
+    for (int i = END_BACK; i < ENDS; i++) CHECK(cut[i] > 10, "%d returns cut short in way %d", cut[i], i);
+    scene_places();
+    drift_home();
+}
+
 typedef enum { OVER_JOIN, OVER_NAME, OVER_MUSIC, OVERS } over_t;
 
 /* Something comes over the face, which then paints nothing itself, while a pose change still holds back what the old page covers. The headphones also take the text, so LVGL draws that pose change as one box. iris_fx keeps 20 areas for later and joins the rest into the last one. */
@@ -1818,12 +1909,12 @@ static void test_pose_overlays(void)
 
 static void test_scenes(void)
 {
-    static const struct { int drawn, busy, late; double ms; } MOST[] = {[BOT_STYLE_CLASSIC] = {500, 70000, 0, 40}, [BOT_STYLE_SOL] = {40000, 47000, 0, 34}, [BOT_STYLE_COMET] = {2500, 56000, 0, 34}};
+    static const struct { int drawn, busy, late; double ms; } MOST[] = {[BOT_STYLE_CLASSIC] = {500, 70000, 0, 40}, [BOT_STYLE_SOL] = {500, 56000, 0, 28}, [BOT_STYLE_COMET] = {2500, 56000, 0, 34}};
     bot_style_t style = bot_face_style();
     scene_places();
     for (int c = 0; c < SCENES_N; c++) {
         const scene_t *sc = &SCENES[c];
-        if (sc->pose && style != BOT_STYLE_COMET) continue;
+        if (sc->pose && style == BOT_STYLE_CLASSIC) continue;
         const bool leaves = sc->to == BOT_IDLE;
         slot_t slot[BEATS];
         int most = 0, busy = 0, hidden = 0, labels = 0, whole = 0, late = 0, n;
@@ -2497,6 +2588,9 @@ int main(int argc, char **argv)
         test_pose_covered();
         test_late_status();
         test_pose_overlays();
+    } else if (!strcmp(what, "status")) {
+        to_style(BOT_STYLE_SOL);
+        test_sol_status();
     } else if (!strcmp(what, "overlays")) {
         to_style(BOT_STYLE_COMET);
         test_pose_overlays();

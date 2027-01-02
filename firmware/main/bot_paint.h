@@ -32,6 +32,13 @@ typedef struct {
     uint16_t color;
 } bp_mask_t;
 
+/* One letter of a 4-bit font, straight from flash: rows follow each other without padding, the first pixel in the high half. */
+typedef struct {
+    const uint8_t *a;
+    int16_t x, y;
+    uint8_t w, h;
+} bp_glyph_t;
+
 typedef struct {
     int x, y, d;
     uint16_t color;
@@ -50,6 +57,8 @@ typedef struct {
 void bp_ring_scan(bp_ring_t *ring, const uint16_t *px, int x, int y, int w, int h);
 /* out[x]: screen pixel x, y. */
 void bp_mask_row(const bp_mask_t *m, uint16_t *out, int y, int x1, int x2);
+/* The part of g inside clip, over out (stride pixels a row, out[0] is pixel 0, 0), as LVGL draws it at opa. */
+void bp_glyph(const bp_glyph_t *g, uint16_t color, uint8_t opa, uint16_t *out, int stride, const iris_rect_t *clip);
 void bp_row(const bp_layers_t *l, uint16_t *out, int y, int x1, int x2);
 /* Adds r, joined with a box already there when one transfer costs less than two. */
 void bp_box(bp_boxes_t *b, iris_rect_t r);

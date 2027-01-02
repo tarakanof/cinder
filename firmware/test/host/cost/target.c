@@ -91,6 +91,22 @@ int sol_step(int us, int mood, int text)
     return s_sol_dirty.n;
 }
 
+/* As comet_blocks, for Sol. */
+int sol_blocks(int rows, int off)
+{
+    const bot_sol_target_t dst = {s_new, IRIS_W, -3, -off, IRIS_W, IRIS_H};
+    int calls = 0;
+    for (int y = -off; y < IRIS_H - off; y += rows)
+        for (int i = 0; i < s_sol_dirty.n; i++) {
+            bot_sol_box_t r = s_sol_dirty.box[i];
+            int end = r.y + r.h < y + rows ? r.y + r.h : y + rows;
+            if (r.y < y) r.y = y;
+            r.h = end - r.y;
+            if (r.h > 0) bot_sol_draw(&s_sol, &dst, &r), calls++;
+        }
+    return calls;
+}
+
 int sol_paint(int i, int n)
 {
     bot_sol_box_t r = s_sol_dirty.box[i];
@@ -192,5 +208,5 @@ int main(void)
 {
     comet_start();
     sol_start();
-    return comet_blocks(24, 0) + raster_outline(0) + raster_eye() + raster_row(0, 0) + iris_start(0) + iris_ring(0, 9) + iris_paint(0, 0, 0) + iris_paint(0, 0, 1) + comet_step(0, 0, 0) + comet_paint(0, 0) + sol_step(0, 0, 0) + sol_paint(0, 0) + target_px()[0];
+    return comet_blocks(24, 0) + raster_outline(0) + raster_eye() + raster_row(0, 0) + iris_start(0) + iris_ring(0, 9) + iris_paint(0, 0, 0) + iris_paint(0, 0, 1) + comet_step(0, 0, 0) + comet_paint(0, 0) + sol_step(0, 0, 0) + sol_blocks(24, 0) + sol_paint(0, 0) + target_px()[0];
 }

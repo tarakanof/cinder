@@ -23,7 +23,7 @@ BS=$F/components/bot_sol; BC=$F/components/bot_comet
 [ -n "${TSAN_RAW:-}" ] || SUPP="suppressions=$D/tsan.supp print_suppressions=1"
 export TSAN_OPTIONS="abort_on_error=0 ${SUPP:-}"
 RC=0
-for RUN in "iris_view" "temp_view home" "temp_view" "bot_face beats" "bot_face swaps" "bot_face poses"; do
+for RUN in "iris_view" "temp_view home" "temp_view" "bot_face beats" "bot_face swaps" "bot_face poses" "bot_face status"; do
     $T/$RUN >"$T/log" 2>&1 || RC=1
     grep -E '^FAIL|^SUMMARY|^ *[0-9]+ race:|: ok$' "$T/log" | sort | uniq -c || true
 done

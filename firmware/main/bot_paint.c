@@ -38,6 +38,22 @@ void bp_mask_row(const bp_mask_t *m, uint16_t *out, int y, int x1, int x2)
         if (a[x]) out[x] = a[x] == 255 ? m->color : lv_color_16_16_mix(m->color, out[x], a[x]);
 }
 
+void bp_glyph(const bp_glyph_t *g, uint16_t color, uint8_t opa, uint16_t *out, int stride, const iris_rect_t *clip)
+{
+    const int x1 = high(clip->x1, g->x), x2 = low(clip->x2, g->x + g->w - 1), y1 = high(clip->y1, g->y), y2 = low(clip->y2, g->y + g->h - 1);
+    uint8_t mix[16];
+    if (x1 > x2 || y1 > y2 || opa <= LV_OPA_MIN) return;
+    for (int i = 0; i < 16; i++) mix[i] = opa >= LV_OPA_MAX ? (uint8_t)(i * 17) : LV_OPA_MIX2(i * 17, opa);
+    for (int y = y1; y <= y2; y++) {
+        uint16_t *row = out + y * stride;
+        int at = (y - g->y) * g->w + x1 - g->x;
+        for (int x = x1; x <= x2; x++, at++) {
+            const int a = at & 1 ? g->a[at >> 1] & 15 : g->a[at >> 1] >> 4;
+            if (a) row[x] = lv_color_16_16_mix(color, row[x], mix[a]);
+        }
+    }
+}
+
 static void disc_row(const bp_disc_t *d, uint16_t *out, int y, int x1, int x2)
 {
     if (d->d <= 0 || y < d->y || y >= d->y + d->d) return;

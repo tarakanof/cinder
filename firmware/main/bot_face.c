@@ -38,6 +38,7 @@
 #define SHUT_ENOUGH 0.9
 #define BACK_S 0.25
 #define DRIFT_PX 6
+#define GLYPHS (2 * BOT_MSG_MAX)
 #define LINE_PAD 2
 #define SHARE_PX 4000
 #define SHARE_ROWS 12
@@ -73,6 +74,11 @@ static EXT_RAM_BSS_ATTR struct {
     int opa;
     comet_dirty_t hidden;
 } F;
+
+static EXT_RAM_BSS_ATTR struct {
+    bp_glyph_t g[GLYPHS];
+    int end[2];
+} s_ink;
 
 static bot_sol_t *sol(void) { return F.state; }
 static comet_t *comet(void) { return F.state; }
@@ -413,28 +419,6 @@ static void redraw(int x, int y, int w, int h, int64_t *px)
 
 static double seen_at(const bot_face_in_t *in, int r) { return in->iris_at > 0 ? in->iris_at + iris_time(r - DRIFT_PX) : 0; }
 
-static __attribute__((noinline)) int sol_step(const bot_face_in_t *in, const bot_msg_t *m, int64_t *px)
-{
-    const bot_pose_t *p = in->pose;
-    bot_sol_input_t s = {
-        .t = in->t,
-        .mood = p->face,
-        .pose = m->kind == BOT_MSG_NONE ? BOT_SOL_FACE : m->kind == BOT_MSG_ALERT ? BOT_SOL_ALERT : BOT_SOL_STATUS,
-        .gaze_x = (float)p->gaze_x,
-        .gaze_y = (float)-p->gaze_y,
-        .lid_l = (float)p->lid_l,
-        .lid_r = (float)p->lid_r,
-        .arrival = (float)in->lid,
-        .push = bot_sol_push(in->t - F.push_at),
-        .turn = (float)in->turn,
-        .areas = in->revealing ? 1 : 0,
-        .hold_aura = in->t < seen_at(in, BOT_SOL_AURA_IN),
-    };
-    bot_sol_dirty_t d = bot_sol_step(sol(), &s);
-    for (int i = 0; i < d.n; i++) redraw(d.box[i].x, d.box[i].y, d.box[i].w, d.box[i].h, px);
-    return d.n;
-}
-
 static void handoff(const bot_face_in_t *in, bool want, bool at_once, double dt)
 {
     const bot_pose_t *p = in->pose;
@@ -464,15 +448,30 @@ static bool cross(const comet_rect_t *a, const comet_rect_t *b)
 }
 
 static EXT_RAM_BSS_ATTR struct {
+    bot_style_t style;
     comet_dst_t dst;
     int n, y1, y2;
     comet_rect_t r[2 * COMET_MAX_RECTS];
     bp_mask_t letters[2];
+    uint16_t ink[2];
+    uint8_t opa;
 } s_job;
 static atomic_int s_job_us;
 
+static void sol_rect(const comet_rect_t *r)
+{
+    const comet_rect_t *at = &s_job.dst.at;
+    const bot_sol_target_t dst = {s_job.dst.px, s_job.dst.stride, at->x, at->y, at->w, at->h};
+    const iris_rect_t clip = {r->x, r->y, r->x + r->w - 1, r->y + r->h - 1};
+    uint16_t *origin = s_job.dst.px - at->y * s_job.dst.stride - at->x;
+    bot_sol_draw(sol(), &dst, &(bot_sol_box_t){r->x, r->y, r->w, r->h});
+    for (int line = 0, i = 0; line < 2 && s_job.opa; line++)
+        for (; i < s_ink.end[line]; i++) bp_glyph(&s_ink.g[i], s_job.ink[line], s_job.opa, origin, s_job.dst.stride, &clip);
+}
+
 static void job_rows(int from, int end)
 {
+    if (s_job.style != F.style || !F.state) return;
     int64_t t0 = timing_now();
     const int top = from > s_job.y1 ? from : s_job.y1, last = end <= s_job.y2 ? end - 1 : s_job.y2;
     from += s_job.dst.at.y, end += s_job.dst.at.y;
@@ -481,7 +480,9 @@ static void job_rows(int from, int end)
         int y1 = r.y + r.h < end ? r.y + r.h : end;
         if (r.y < from) r.y = (int16_t)from;
         r.h = (int16_t)(y1 - r.y);
-        if (r.h > 0) comet_draw(comet(), &s_job.dst, &r);
+        if (r.h <= 0) continue;
+        if (s_job.style == BOT_STYLE_SOL) sol_rect(&r);
+        else comet_draw(comet(), &s_job.dst, &r);
     }
     for (int y = top; F.letters && y <= last; y++)
         for (int i = 0; i < 2; i++) bp_mask_row(&s_job.letters[i], s_job.dst.px + y * SCREEN_W, y, 0, SCREEN_W - 1);
@@ -549,7 +550,7 @@ static void lines_wipe(paint_t *p)
 }
 
 static struct {
-    lv_area_t box;
+    lv_area_t box, face;
     bp_mask_t *to;
     bool ok;
 } s_letters;
@@ -743,11 +744,146 @@ static void paint(paint_t *p, int64_t *px)
     if (under) redraw(p->dots.x, p->dots.y, p->dots.w, p->dots.h, px);
 }
 
+static void job_open(const paint_t *p)
+{
+    s_job.style = F.style;
+    s_job.dst = (comet_dst_t){p->px, SCREEN_W, {(int16_t)-p->at.x1, (int16_t)-p->at.y1, SCREEN_W, SCREEN_H, false}};
+    s_job.n = 0;
+    s_job.y1 = p->rows.y1, s_job.y2 = p->rows.y2;
+}
+
+static void job_hand(void)
+{
+    static const bot_view_rows_ops_t LATER = {PAINT_ROWS, job_begin, job_rows, job_end};
+    atomic_store(&s_job_us, 0);
+    if (s_job.n) iris_fx_later(&LATER);
+}
+
+static void ink_keep(lv_draw_task_t *t, lv_draw_glyph_dsc_t *g, lv_draw_fill_dsc_t *fill, const lv_area_t *area)
+{
+    (void)t, (void)area;
+    const lv_area_t *box = &s_letters.box;
+    const lv_font_t *font = g ? g->g->resolved_font : NULL;
+    int *n = &s_ink.end[1];
+    if (!s_letters.ok) return;
+    s_letters.ok = false;
+    if (fill || !font || g->format != LV_FONT_GLYPH_FORMAT_A4 || font->get_glyph_bitmap != lv_font_get_bitmap_fmt_txt || g->g->stride || *n == GLYPHS) return;
+    if (((const lv_font_fmt_txt_dsc_t *)font->dsc)->bitmap_format != LV_FONT_FMT_TXT_PLAIN) return;
+    const lv_area_t *at = g->letter_coords;
+    const int w = lv_area_get_width(at), h = (at->y2 < box->y2 ? at->y2 : box->y2) - at->y1 + 1;
+    if (at->x1 < box->x1 || at->x2 > box->x2 || at->y1 < box->y1 || w > UINT8_MAX || h > UINT8_MAX) return;
+    s_letters.ok = true;
+    if (w <= 0 || h <= 0) return;
+    g->g->req_raw_bitmap = 1;
+    const uint8_t *a = font->get_glyph_bitmap(g->g, NULL);
+    g->g->req_raw_bitmap = 0;
+    s_letters.ok = a != NULL;
+    if (a) s_ink.g[(*n)++] = (bp_glyph_t){a, (int16_t)(at->x1 - s_letters.face.x1), (int16_t)(at->y1 - s_letters.face.y1), (uint8_t)w, (uint8_t)h};
+}
+
+static letters_t ink_make(void)
+{
+    lv_obj_get_coords(F.face, &s_letters.face);
+    s_ink.end[1] = 0;
+    for (int i = 0; i < 2; i++) {
+        lv_draw_label_dsc_t d;
+        lv_obj_get_coords(F.line[i], &s_letters.box);
+        s_letters.ok = true;
+        if (lv_label_get_text(F.line[i])[0]) {
+            lv_draw_label_dsc_init(&d);
+            d.text = lv_label_get_text(F.line[i]);
+            /* LVGL leaves the descriptor of a label at LV_OPA_MIN or less unfilled, its font too. */
+            lv_obj_set_style_text_opa(F.line[i], LV_OPA_COVER, 0);
+            lv_obj_init_draw_label_dsc(F.line[i], LV_PART_MAIN, &d);
+            lv_obj_set_style_text_opa(F.line[i], (lv_opa_t)F.opa, 0);
+            lv_draw_task_t t = {.draw_dsc = &d, .clip_area = s_letters.box};
+            lv_draw_label_iterate_characters(&t, &d, &s_letters.box, ink_keep);
+        }
+        if (!s_letters.ok) return LETTERS_FAILED;
+        if (!i) s_ink.end[0] = s_ink.end[1];
+    }
+    return LETTERS_READY;
+}
+
+static void ink_boxes(paint_t *p, comet_rect_t *r, int *n)
+{
+    for (int line = 0, i = 0; line < 2; line++) {
+        if (F.lettered != LETTERS_READY) {
+            const int k = *n, over = lv_font_get_line_height(lv_obj_get_style_text_font(F.line[line], 0)) / 4;
+            line_box(p, line, r, n);
+            if (*n > k) r[k] = (comet_rect_t){(int16_t)(r[k].x - over), (int16_t)(r[k].y - over), (int16_t)(r[k].w + 2 * over), (int16_t)(r[k].h + 2 * over), false};
+            continue;
+        }
+        int x1 = FACE_PX, y1 = FACE_PX, x2 = 0, y2 = 0;
+        for (; i < s_ink.end[line]; i++) {
+            const bp_glyph_t *g = &s_ink.g[i];
+            x1 = LV_MIN(x1, g->x), y1 = LV_MIN(y1, g->y), x2 = LV_MAX(x2, g->x + g->w), y2 = LV_MAX(y2, g->y + g->h);
+        }
+        if (x1 < x2) r[(*n)++] = (comet_rect_t){(int16_t)x1, (int16_t)y1, (int16_t)(x2 - x1), (int16_t)(y2 - y1), false};
+    }
+}
+
+static int sol_paint(paint_t *p, const bot_sol_dirty_t *d, const bot_msg_t *m, bot_mood_t face, int opa, int64_t *px)
+{
+    lv_display_t *disp = lv_obj_get_display(F.face);
+    comet_rect_t r[4];
+    int n = 0;
+    const bool wrote = opa != F.opa || (opa && m->kind != BOT_MSG_NONE && memcmp(m, &F.msg, sizeof *m));
+    if (wrote && F.opa) ink_boxes(p, r, &n);
+    lv_display_enable_invalidation(disp, false);
+    text_show(m, face, opa);
+    lv_obj_update_layout(F.root);
+    if (opa && F.lettered == LETTERS_NONE) F.lettered = ink_make();
+    lv_display_enable_invalidation(disp, true);
+    if (wrote && opa) ink_boxes(p, r, &n);
+    if (opa && F.lettered != LETTERS_READY) {
+        for (int i = 0; i < d->n; i++) redraw(d->box[i].x, d->box[i].y, d->box[i].w, d->box[i].h, px);
+        for (int i = 0; i < n; i++) redraw(r[i].x, r[i].y, r[i].w, r[i].h, px);
+        for (int i = 0; i < 2 && wrote; i++) lv_obj_invalidate(F.line[i]);
+        return d->n + n;
+    }
+    p->d.n = 0;
+    for (int i = 0; i < d->n; i++) gather(&p->d, (comet_rect_t){(int16_t)d->box[i].x, (int16_t)d->box[i].y, (int16_t)d->box[i].w, (int16_t)d->box[i].h, false}, 0);
+    for (int i = 0; i < n; i++) gather(&p->d, r[i], 0);
+    trim(&p->d, p->rows.y1 - p->at.y1, p->rows.y2 + 1 - p->at.y1);
+    job_open(p);
+    s_job.opa = (uint8_t)opa;
+    for (int i = 0; i < 2; i++) s_job.ink[i] = lv_color_to_u16(lv_obj_get_style_text_color(F.line[i], 0));
+    paint(p, px);
+    job_hand();
+    return d->n + n;
+}
+
+static __attribute__((noinline)) int sol_step(const bot_face_in_t *in, const bot_msg_t *m, int *opa, int64_t *px)
+{
+    const bot_pose_t *p = in->pose;
+    bot_sol_input_t s = {
+        .t = in->t,
+        .mood = p->face,
+        .pose = m->kind == BOT_MSG_NONE ? BOT_SOL_FACE : m->kind == BOT_MSG_ALERT ? BOT_SOL_ALERT : BOT_SOL_STATUS,
+        .gaze_x = (float)p->gaze_x,
+        .gaze_y = (float)-p->gaze_y,
+        .lid_l = (float)p->lid_l,
+        .lid_r = (float)p->lid_r,
+        .arrival = (float)in->lid,
+        .push = bot_sol_push(in->t - F.push_at),
+        .turn = (float)in->turn,
+        .areas = in->revealing ? 1 : 0,
+        .hold_aura = in->t < seen_at(in, BOT_SOL_AURA_IN),
+    };
+    paint_t direct;
+    const bool paints = paint_start(&direct, in->music);
+    const bot_sol_dirty_t d = bot_sol_step(sol(), &s);
+    *opa = (int)lroundf(bot_sol_label_alpha(sol()) * (float)*opa);
+    if (paints) return sol_paint(&direct, &d, m, p->face, *opa, px);
+    for (int i = 0; i < d.n; i++) redraw(d.box[i].x, d.box[i].y, d.box[i].w, d.box[i].h, px);
+    return d.n;
+}
+
 static __attribute__((noinline)) int comet_step(const bot_face_in_t *in, const bot_msg_t *m, int64_t *px)
 {
     static const comet_eyes_t EYES[] = {[BOT_EYES_DASH] = COMET_EYES_OPEN, [BOT_EYES_ROUND] = COMET_EYES_OPEN,
                                         [BOT_EYES_HAPPY] = COMET_EYES_HAPPY, [BOT_EYES_ANGRY] = COMET_EYES_ANGRY};
-    static const bot_view_rows_ops_t LATER = {PAINT_ROWS, job_begin, job_rows, job_end};
     const bot_pose_t *p = in->pose;
     paint_t direct;
     bool paints = paint_start(&direct, in->music);
@@ -777,9 +913,7 @@ static __attribute__((noinline)) int comet_step(const bot_face_in_t *in, const b
         trim(d, direct.rows.y1 - direct.at.y1, direct.rows.y2 + 1 - direct.at.y1);
         bool rests = in->t < c.orbit_from;
         for (int i = 0; i < d->n && rests; i++) d->r[i].orbit = false;
-        s_job.dst = (comet_dst_t){direct.px, SCREEN_W, {(int16_t)-direct.at.x1, (int16_t)-direct.at.y1, SCREEN_W, SCREEN_H, false}};
-        s_job.n = 0;
-        s_job.y1 = direct.rows.y1, s_job.y2 = direct.rows.y2;
+        job_open(&direct);
         letters_place(&direct);
         if (rests) hidden_wait(&direct, busy);
         paint(&direct, px);
@@ -788,8 +922,7 @@ static __attribute__((noinline)) int comet_step(const bot_face_in_t *in, const b
             F.hidden.n = 0;
             paint(&direct, px);
         }
-        atomic_store(&s_job_us, 0);
-        if (s_job.n) iris_fx_later(&LATER);
+        job_hand();
     } else {
         for (int i = 0; i < n; i++) redraw(d->r[i].x, d->r[i].y, d->r[i].w, d->r[i].h, px);
         hidden_redraw(px);
@@ -811,8 +944,7 @@ bool bot_face_frame(const bot_face_in_t *in)
     const bot_msg_t *said = m.kind == BOT_MSG_NONE ? &F.msg : &m;
     int n, opa = said->kind == BOT_MSG_STATUS ? 255 : m.kind == BOT_MSG_NONE ? 0 : line_opa;
     if (F.style == BOT_STYLE_SOL) {
-        n = sol_step(in, &m, &px);
-        opa = (int)lroundf(bot_sol_label_alpha(sol()) * (float)opa);
+        n = sol_step(in, &m, &opa, &px);
     } else {
         handoff(in, m.kind != BOT_MSG_NONE, F.fresh || in->t - F.last_t > BACK_S, dt);
         n = comet_step(in, &m, &px);

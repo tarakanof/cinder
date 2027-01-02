@@ -128,22 +128,24 @@ static bool raster(const char *name, int shape, double most_ms, bool judge)
     return !s_wrong && (!judge || ms <= most_ms);
 }
 
-/* Comet in an iris, at 50 fps. */
-static bool blocks(int rows, int off, double most_ms, bool judge)
+/* A face in an iris, at 50 fps. */
+static bool blocks(bool sol, int rows, int off, double most_ms, bool judge)
 {
+    const int start = sol ? SYM_sol_start : SYM_comet_start, step = sol ? SYM_sol_step : SYM_comet_step, paint = sol ? SYM_sol_blocks : SYM_comet_blocks;
+    const char *name = sol ? "Sol" : "Comet";
     sum_t sum = {0};
     enum { STEPS = 60 };
     int t = 0, calls = 0;
-    call(NULL, SYM_comet_start, 0, 0, 0);
-    for (int i = 0; i < 40; i++) call(NULL, SYM_comet_step, t += 20000, 2, 2);
+    call(NULL, start, 0, 0, 0);
+    for (int i = 0; i < 40; i++) call(NULL, step, t += 20000, 2, 2);
     for (int i = 0; i < STEPS; i++) {
-        call(NULL, SYM_comet_step, t += 20000, 2, 2);
-        calls += (int)call(&sum, SYM_comet_blocks, rows, off, 0);
+        call(NULL, step, t += 20000, 2, 2);
+        calls += (int)call(&sum, paint, rows, off, 0);
     }
     double ms = sum.cyc / 240e3 / STEPS;
-    printf("| Comet in blocks of %d rows, page %d px lower | %.1f | %.2f |\n", rows, off, (double)calls / STEPS, ms);
+    printf("| %s in blocks of %d rows, page %d px lower | %.1f | %.2f |\n", name, rows, off, (double)calls / STEPS, ms);
     if (getenv("COST_FUNCTIONS")) top_functions(&sum);
-    if (judge && ms > most_ms) printf("cost: FAIL Comet in blocks of %d rows takes %.2f ms (at most %.2f)\n", rows, ms, most_ms);
+    if (judge && ms > most_ms) printf("cost: FAIL %s in blocks of %d rows takes %.2f ms (at most %.2f)\n", name, rows, ms, most_ms);
     return !judge || ms <= most_ms;
 }
 
@@ -168,8 +170,10 @@ int main(int argc, char **argv)
         ok &= ring(RINGS[i].from, RINGS[i].to, RINGS[i].same, 1, RINGS[i].wire_ms, argc < 2);
     }
     printf("| In an iris | calls a step | ms, one core |\n|---|---|---|\n");
-    ok &= blocks(24, 0, 6.45, argc < 2);
-    ok &= blocks(24, 4, 6.65, argc < 2);
+    ok &= blocks(false, 24, 0, 6.45, argc < 2);
+    ok &= blocks(false, 24, 4, 6.65, argc < 2);
+    ok &= blocks(true, 24, 0, 0.8, argc < 2);
+    ok &= blocks(true, 24, 4, 0.8, argc < 2);
     printf("| Rasteriser | ms |\n|---|---|\n");
     ok &= raster("Round outline", 0, 48, argc < 2);
     ok &= raster("Error triangle", 1, 44, argc < 2);
