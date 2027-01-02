@@ -66,7 +66,7 @@ static void test_face_from(void)
     o.has_uv = true;
     o.uv = 8;
     wx_temp_from(&o, &t);
-    CHECK(t.have && t.value == 31 && t.has_range && t.lo == 24 && t.hi == 34 && fabsf(t.frac - 0.7f) < 1e-5f, "AT4 range");
+    CHECK(t.have && t.value == 31 && t.has_range && t.lo == 24 && t.hi == 34 && fabsf(wx_temp_frac(&t, &t) - 0.7f) < 1e-5f, "AT4 range");
     CHECK(t.hero == WX_HERO_SUN && t.cloud_band == 0 && !t.stars && !t.night, "AT4 sun");
     CHECK(!strcmp(t.sub, "Sunscreen & shade") && t.sub_rgb == 0xFF5050, "AT4 advice '%s'", t.sub);
     o.uv = 2;
@@ -112,7 +112,7 @@ static void test_face_from(void)
     o = obs("clouds", "2", -0.5f, -1);
     wx_temp_from(&o, &t);
     CHECK(t.have && t.value == -1 && !t.has_range && t.lo == WX_SCALE_LO && t.hi == WX_SCALE_HI, "legacy: fixed scale");
-    CHECK(fabsf(t.frac - 19.0f / 60.0f) < 1e-5f, "legacy frac %.3f", t.frac);
+    CHECK(fabsf(wx_temp_frac(&t, &t) - 19.0f / 60.0f) < 1e-5f, "legacy frac %.3f", wx_temp_frac(&t, &t));
     CHECK(!t.night && t.cloud_band == 2 && t.hero == WX_HERO_NONE && !strcmp(t.sub, "Partly cloudy"), "legacy partly");
     o = obs("clear", "0", 20, 1);
     wx_temp_from(&o, &t);
@@ -134,11 +134,11 @@ static void test_face_from(void)
     o.min_c = 10;
     o.max_c = 20;
     wx_temp_from(&o, &t);
-    CHECK(t.lo == 10 && t.hi == 50 && t.frac == 1, "range widened to the value");
+    CHECK(t.lo == 10 && t.hi == 50 && wx_temp_frac(&t, &t) == 1, "range widened to the value");
     o.temp_c = 12;
     o.min_c = o.max_c = 12;
     wx_temp_from(&o, &t);
-    CHECK(t.lo == 11 && t.hi == 13 && fabsf(t.frac - 0.5f) < 1e-6f, "flat day: 1 degree each side");
+    CHECK(t.lo == 11 && t.hi == 13 && fabsf(wx_temp_frac(&t, &t) - 0.5f) < 1e-6f, "flat day: 1 degree each side");
     o.temp_c = 31;
     o.has_today = false;
     wx_temp_from(&o, &t);
@@ -1034,8 +1034,42 @@ static void strip(const char *dir)
     free(img);
 }
 
+static float cover(float d) { return d >= 0.5f ? 0 : d <= -0.5f ? 1 : 0.5f - d; }
+
+/* The mercury by its definition, every pixel's distance to every shape: what the faster wx_paint_mercury must give. */
+static void test_mercury_exact(void)
+{
+    static const uint32_t RGB[] = {0xF96747, 0x4CCAA3, 0x5A5A5A};
+    static uint16_t px[WX_THERMO_W * WX_THERMO_H], want[WX_THERMO_W * WX_THERMO_H];
+    static uint8_t a[WX_THERMO_W * WX_THERMO_H], want_a[WX_THERMO_W * WX_THERMO_H];
+    int bad = 0;
+    for (int q = 0; q <= 2 * (int)WX_MERC_BOTTOM; q++) {
+        const uint32_t rgb = RGB[q % 3];
+        const float top = (float)q / 2, cy = (top + WX_MERC_BOTTOM) / 2 + WX_THERMO_DY, hh = (WX_MERC_BOTTOM - top) / 2;
+        wx_img_t im = {.px = px, .a = a, .w = WX_THERMO_W, .h = WX_THERMO_H};
+        memset(px, 0x55, sizeof px);
+        memset(a, 0x55, sizeof a);
+        wx_paint_mercury(&im, top, rgb);
+        for (int i = 0; i < WX_THERMO_W * WX_THERMO_H; i++) {
+            const float fx = (float)(WX_THERMO_X + i % WX_THERMO_W) + 0.5f, fy = (float)(WX_THERMO_Y + i / WX_THERMO_W) + 0.5f;
+            const float qx = fabsf(fx - 233), qy = fabsf(fy - cy) - (hh - 4 > 0 ? hh - 4 : 0);
+            float in = cover(fminf((qy > 0 ? hypotf(qx, qy) : qx) - 4, hypotf(fx - 233, fy - (183 + WX_THERMO_DY)) - 10));
+            uint32_t c = rgb;
+            for (int t = 0; t < 3; t++) {
+                const float ty = 160 - 13 * (float)t, k = cover(hypotf(fx - (fx < 253 ? 253 : fx > 261 ? 261 : fx), fy - (ty + WX_THERMO_DY)) - 1.5f);
+                if (k > in) in = k, c = top <= ty ? rgb : 0x8A8A8A;
+            }
+            want[i] = in > 0.002f ? wx_rgb565(c) : 0;
+            want_a[i] = in > 0.002f ? (uint8_t)lroundf(in * 255) : 0;
+        }
+        bad += memcmp(px, want, sizeof px) != 0 || memcmp(a, want_a, sizeof a) != 0;
+    }
+    CHECK(!bad, "the mercury is its definition's at every height (%d heights differ)", bad);
+}
+
 int main(void)
 {
+    test_mercury_exact();
     test_scale();
     test_uv();
     test_face_from();

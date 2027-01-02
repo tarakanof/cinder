@@ -234,7 +234,7 @@ static void test_view_faces(void)
     CHECK(o->has_moon && o->moon_phase == 24 && o->moon_illum == 46 && o->moon_up == 1, "moon");
     wx_temp_t t;
     wx_temp_from(o, &t);
-    CHECK(t.have && t.value == 15 && t.has_range && t.lo == 9 && t.hi == 15 && t.frac == 1, "gauge %d..%d", t.lo, t.hi);
+    CHECK(t.have && t.value == 15 && t.has_range && t.lo == 9 && t.hi == 15 && wx_temp_frac(&t, &t) == 1, "gauge %d..%d", t.lo, t.hi);
     CHECK(!t.night && t.cloud_band == 4 && t.hero == WX_HERO_NONE && !t.stars, "overcast day");
     CHECK(strcmp(t.sub, "Sunglasses on") == 0 && t.sub_rgb == 0xF0E641, "UV 3 by day: '%s'", t.sub);
     CHECK(o->has_now_rain && o->now_rain == 1 && o->has_pop && o->pop == 83 && o->has_utc_offset && o->utc_offset == 3600,
@@ -264,7 +264,7 @@ static void test_view_faces(void)
     CHECK(o->has_cloud && o->cloud == 70 && o->has_uv && o->uv == 3, "MET now");
     CHECK(o->has_today && o->min_c == 14 && o->max_c == 17, "MET today");
     wx_temp_from(o, &t);
-    CHECK(t.value == 14 && t.lo == 14 && t.hi == 17 && t.frac == 0 && t.cloud_band == 3 && t.hero == WX_HERO_NONE,
+    CHECK(t.value == 14 && t.lo == 14 && t.hi == 17 && wx_temp_frac(&t, &t) == 0 && t.cloud_band == 3 && t.hero == WX_HERO_NONE,
           "MET gauge and clouds");
     CHECK(o->has_now_rain && o->now_rain == 0 && !o->has_pop && o->has_rain && o->rain_until == 0 && o->rain_n == 2 && !t.rain.on,
           "MET dry now, rain later: Temperature face");

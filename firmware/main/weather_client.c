@@ -25,7 +25,7 @@ static const char *TAG = "weather";
 
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 static bool s_init;
-static wx_store_t s_store;
+static EXT_RAM_BSS_ATTR wx_feed_t s_feed;
 static legacy_task_t s_lt;
 typedef struct {
     char *buf;
@@ -35,11 +35,11 @@ typedef struct {
 static TaskHandle_t s_task;
 static poll_ctx_t *s_ctx;
 
-static void publish(const wx_obs_t *obs, double server_now)
+static void publish(const wx_obs_t *obs, bool demo_on, const wx_obs_t *demo, double server_now)
 {
     double now_s = esp_timer_get_time() / 1e6;
     taskENTER_CRITICAL(&s_lock);
-    wx_store_put(&s_store, obs, server_now, now_s);
+    wx_feed_put(&s_feed, obs, demo_on, demo, server_now, now_s);
     taskEXIT_CRITICAL(&s_lock);
 }
 
@@ -109,7 +109,7 @@ static void poll_task(void *arg)
             ok = wx_legacy_parse(buf, &obs);
         }
         if (ok) {
-            publish(&obs, 0);
+            publish(&obs, false, NULL, 0);
             wx_look_t l = wx_look_from_obs(&obs);
             ESP_LOGI(TAG, "%s %s/%s %.1f C -> %s int %d%s%s", obs.provider, obs.condition, obs.code, obs.temp_c,
                      wx_face_name(l.face), l.intensity, l.night ? " night" : "", l.still ? " still" : "");
@@ -155,12 +155,13 @@ void weather_client_legacy(bool on)
     if (!ok) ESP_LOGE(TAG, "no memory for the weather poll task; retry in %u s", (unsigned)(retry_ms / 1000));
 }
 
-void weather_client_feed(const wx_obs_t *obs, double server_now)
+void weather_client_feed(const wx_obs_t *obs, bool demo_on, const wx_obs_t *demo, double server_now)
 {
     static wx_look_t last;
     static bool logged, had;
     if (!s_init) return;
-    publish(obs, server_now);
+    publish(obs, demo_on, demo, server_now);
+    if (demo_on) obs = demo;
     if (!obs) {
         if (had || !logged) ESP_LOGI(TAG, "view: no weather (off or not fetched yet)");
         had = false;
@@ -178,9 +179,11 @@ void weather_client_feed(const wx_obs_t *obs, double server_now)
 bool weather_client_get(wx_obs_t *out)
 {
     if (!s_init) return false;
+    ember_demo_status_t ds;
+    ember_client_demo_status(&ds);
     taskENTER_CRITICAL(&s_lock);
     double now_s = esp_timer_get_time() / 1e6;
-    bool have = wx_store_get(&s_store, now_s, out);
+    bool have = wx_feed_get(&s_feed, ds.playing, now_s, out);
     taskEXIT_CRITICAL(&s_lock);
     return have;
 }

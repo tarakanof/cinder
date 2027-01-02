@@ -43,6 +43,7 @@ One rule for every page: **push and turn** (hold the knob down while turning) ch
 | Double push | — | next track |
 | Long push (fires at 1.5 s of holding, with a ring; #287) | Pomodoro stop | previous track |
 | Push and turn | change page | change page |
+| Swipe left / right (touch) | bot: next / previous face (Classic, Sol, Comet), or the account while the usage screens are open; Pomodoro: none | next / previous track |
 | Swipe up / down (touch, `swipe_pages`) | next / previous page | next / previous page |
 | Hold 10 s, then turn right one full turn (still holding) | factory reset | factory reset |
 | Touch (tap, decided on release) | bot: the usage screens with an account, else wake / hop; Pomodoro: as a push | mute toggle |

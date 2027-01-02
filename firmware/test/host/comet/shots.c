@@ -41,7 +41,7 @@ static void shot(const char *dir, const char *name, comet_pose_t p, double at, c
 {
     static comet_t c;
     comet_dirty_t d;
-    comet_init(&c, 0);
+    comet_init(&c, NULL, 0, 0);
     comet_update(&c, &p, 0, &d);
     comet_update(&c, &p, at, &d);
     comet_draw(&c, &(comet_dst_t){s_fb, N, {0, 0, N, N}}, NULL);

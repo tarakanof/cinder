@@ -47,6 +47,7 @@ void lv_obj_delete(lv_obj_t *o);
 #define lv_obj_add_event_cb(o, cb, ev, data) ((void)(ev), (void)(data), (o)->draw = (cb))
 #define lv_obj_invalidate(o) ((o)->invalid++)
 #define lv_obj_invalidate_area(o, a) ((o)->dirty = *(a), (o)->invalid++)
+#define lv_obj_has_flag(o, f) ((o)->hidden && ((f) & LV_OBJ_FLAG_HIDDEN))
 #define lv_obj_get_child_count(o) ((uint32_t)(o)->n)
 #define lv_obj_get_child(o, i) ((o)->kids[i])
 #define lv_obj_set_style_bg_color(o, c, sel) ((void)(sel), (o)->bg = (c))

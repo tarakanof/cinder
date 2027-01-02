@@ -34,9 +34,9 @@ During active wipes after the opening, mid_start covers the work before the page
 mid_poll, mid_input, mid_moments and mid_calc follow the same boundaries as poll,
 dispatch, moments and pose_calc. mid_bind, mid_pose, mid_tick and mid_fx cover bot
 state binding, pose rendering, view tick and overlay effects. host_label times a label
-redraw in any phase. Stage maxima may come from different frames within a wipe.
+redraw in any phase, label_ahead the letters of a label drawn before its mood shows. Stage maxima may come from different frames within a wipe.
 
-Numbered rows track the first 12 intermediate refreshes in display order. frame_NN
+Numbered rows track the first 24 intermediate refreshes (gap_NN 30) in display order. frame_NN
 measures the interval between frame starts, prep_NN the page work, draw_NN the
 refresh duration and gap_NN the interval between intermediate completions. gap_01
 has no predecessor. Reset before and after one switch to correlate these values.
@@ -55,17 +55,35 @@ that prepared the next pixel refresh, including any intervening callbacks.
 next_prep and next_wait cover preparation and the wait for refresh start.
 next_pose and next_plain group draw durations by pose update. next_empty
 records elapsed time to a prepared refresh completing without pixels.
-after_gap measures the interval to the second pixel refresh after the wipe.
+after_gap measures the interval to the second pixel refresh after the wipe. after_idle and
+after_prep split it like next_idle and next_prep, and after_draw is that refresh, a sweep included.
 A quiet page can leave long idle intervals here.
 reveal runs from the page-change frame through that same refresh, including any
 wait for artwork. Use isolated switches, since interruptions can cancel or replace a
 wipe. These timings exclude physical scanout.
 
 The iris reveal uses the same spans, counting refreshes that sent pixels; its gap_NN rows go
-to 30. iris_keep times keeping the old page, inside switch. iris_new covers LVGL drawing the new
-page in memory and iris_mix mixing one stripe. wipe_px, wipe_sends and iris_new_px are not times:
+to 30. iris_keep times keeping the old page, inside switch. keep_paint is the part of it that painted the weather page
+without LVGL; no such row: LVGL drew the page. switch runs from the start of the turn's frame to the first refresh that sends
+pixels. The refresh before that one only prepares the new page and has no row of its own. reveal_lag is how long after the
+turn the motion's clock starts: 0 up to a first frame of 60 ms, longer with a wait for artwork. iris_new covers LVGL drawing the new
+page in memory and iris_mix the first core's share of mixing one draw buffer of stripes, with their byte swap and the painting
+of Classic or Comet, without handing them to the panel. Builds up to fcdb66c swapped the bytes in the flush callback, so there
+the swap counts in wipe_io and last_io, now in wipe_cpu, and Comet was painted in prep_NN, now in draw_NN. Across that change
+compare gap_NN, or prep_NN and draw_NN added up, not iris_mix, wipe_io or wipe_cpu. wipe_px, wipe_sends and iris_new_px are not times:
 pixels sent, transfers and pixels drawn per refresh. reveal_stats.py summarises a log of single
 reveals.
+
+face_step is one step of Sol or Comet with its text, face_draw one area drawn, and face_px the pixels
+a step marked (not a time). Classic and Comet in a reveal: face_late is the time both cores together spent
+painting them during a refresh, inside draw_NN, and face_draw holds only what LVGL draws; face_px counts the pixels.
+wx_late is how long an opening weather page kept its face although the data already asked for another one or
+another ring (count: how often). An ordinary return counts none; with one, a second wx_bake follows the arrival.
+arrive_* cover the weather page's arrival after the reveal: arrive_frame from one frame's start to the next,
+arrive_busy from the start of a frame that shows something to the panel, arrive_prep and arrive_draw its parts,
+arrive_px its pixels (not a time), arrive_gap between two refreshes, rests with nothing to move included.
+sweep times the areas Classic and the weather page send themselves after a refresh, inside its duration. rim_wait runs from a new
+mood's outline being asked for to the frame that shows it, a held blink included.
 
 The port is opened with raw termios and DTR/RTS left alone, so opening it does not reset
 the knob. A CINDER1 message lowers the knob's log level to WARN for 30 s.

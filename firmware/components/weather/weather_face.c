@@ -184,3 +184,15 @@ bool wx_store_get(const wx_store_t *s, double now_s, wx_obs_t *out)
     out->age_s = now_s - s->at_s;
     return true;
 }
+
+void wx_feed_put(wx_feed_t *f, const wx_obs_t *real, bool demo_on, const wx_obs_t *demo, double server_now, double now_s)
+{
+    wx_store_put(&f->real, real, server_now, now_s);
+    wx_store_put(&f->demo, demo_on ? demo : NULL, server_now, now_s);
+    f->demo_on = demo_on;
+}
+
+bool wx_feed_get(const wx_feed_t *f, bool playing, double now_s, wx_obs_t *out)
+{
+    return wx_store_get(f->demo_on && playing ? &f->demo : &f->real, now_s, out);
+}

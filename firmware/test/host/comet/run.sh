@@ -22,10 +22,11 @@ fi
 echo "comet: no allocation, no static state"
 build_shots() {
     local def="-DLV_CONF_SKIP -DLV_FONT_MONTSERRAT_30=1 -DLV_FONT_MONTSERRAT_48=1 -DLV_USE_STDLIB_MALLOC=LV_STDLIB_CLIB"
-    mkdir -p "$OUT/lv" "$OUT/px"
-    find "$LV/src" -name '*.c' -print0 | CC="$CC" DEF="$def" LV="$LV" LVO="$OUT/lv" xargs -0 -P 8 -n 1 \
+    local lvo="${LV_OBJS:-$OUT/lv}"
+    mkdir -p "$lvo" "$OUT/px"
+    [ -n "${LV_OBJS:-}" ] || find "$LV/src" -name '*.c' -print0 | CC="$CC" DEF="$def" LV="$LV" LVO="$lvo" xargs -0 -P 8 -n 1 \
         sh -c '"$CC" -std=c11 -O1 -w $DEF -I"$LV" -c "$1" -o "$LVO/$(printf "%s" "$1" | tr / _).o"' sh
-    "$CC" -std=c11 -O1 -w $def $INC -I"$LV" "$OUT/comet.o" "$OUT/paint.o" "$D/shots.c" "$OUT"/lv/*.o -lm -lpthread -o "$OUT/shots"
+    "$CC" -std=c11 -O1 -w $def $INC -I"$LV" "$OUT/comet.o" "$OUT/paint.o" "$D/shots.c" "$lvo"/*.o -lm -lpthread -o "$OUT/shots"
     "$OUT/shots" "$OUT/px"
 }
 sanitize() {

@@ -659,6 +659,16 @@ static float capsule(float px, float py, float ax, float bx, float y)
     return hypotf(px - cx, py - y);
 }
 
+static void ink(wx_img_t *im, int i, uint16_t c, float a)
+{
+    if (!(a > 0.002f)) return;
+    im->px[i] = c;
+    im->a[i] = (uint8_t)lroundf(a * 255.0f);
+}
+
+#define TUBE_X (233 - WX_THERMO_X)
+#define TICK_X (251 - WX_THERMO_X)
+
 void wx_paint_mercury(wx_img_t *im, float top, uint32_t rgb)
 {
     static const float TICKS[3] = {160, 147, 134};
@@ -667,18 +677,22 @@ void wx_paint_mercury(wx_img_t *im, float top, uint32_t rgb)
     im->x0 = WX_THERMO_X;
     im->y0 = WX_THERMO_Y;
     wx_paint_clear(im);
-    float cy = (top + WX_MERC_BOTTOM) / 2 + dy, hh = (WX_MERC_BOTTOM - top) / 2;
+    float cy = (top + WX_MERC_BOTTOM) / 2 + dy, hh = (WX_MERC_BOTTOM - top) / 2, half = hh - 4 > 0 ? hh - 4 : 0;
     for (int y = 0; y < im->h; y++) {
         row(im);
-        for (int x = 0; x < im->w; x++) {
-            float fx = (float)(im->x0 + x) + 0.5f, fy = (float)(im->y0 + y) + 0.5f;
-            float qx = fabsf(fx - 233) - 0, qy = fabsf(fy - cy) - (hh - 4 > 0 ? hh - 4 : 0);
-            float rr = (qy > 0 ? hypotf(qx, qy) : qx) - 4;
-            float bulb = hypotf(fx - 233, fy - (183 + dy)) - 10;
-            int i = y * im->w + x;
-            put(im, i, c, cov(fminf(rr, bulb)));
-            for (int t = 0; t < 3; t++)
-                put(im, i, top <= TICKS[t] ? c : grey, cov(capsule(fx, fy, 253, 261, TICKS[t] + dy) - 1.5f));
+        float fy = (float)(im->y0 + y) + 0.5f, qy = fabsf(fy - cy) - half, by = fy - (183 + dy);
+        bool tube = qy < 5, bulb = fabsf(by) < 11;
+        int reach = bulb ? 11 : tube ? 5 : 0;
+        for (int x = TUBE_X - reach; x < TUBE_X + reach; x++) {
+            float qx = fabsf((float)(im->x0 + x) + 0.5f - 233), d = 1;
+            if (tube && qx < 5) d = (qy > 0 ? hypotf(qx, qy) : qx) - 4;
+            if (bulb) d = fminf(d, hypotf(qx, by) - 10);
+            ink(im, y * im->w + x, c, cov(d));
+        }
+        for (int t = 0; t < 3; t++) {
+            if (fabsf(fy - (TICKS[t] + dy)) >= 2) continue;
+            for (int x = TICK_X; x < im->w; x++)
+                ink(im, y * im->w + x, top <= TICKS[t] ? c : grey, cov(capsule((float)(im->x0 + x) + 0.5f, fy, 253, 261, TICKS[t] + dy) - 1.5f));
         }
     }
 }
@@ -1349,6 +1363,7 @@ wx_box_t wx_paint_drop(wx_img_t *im, float deg)
         for (int x = 0; x < im->w; x++) {
             float dx = (float)(im->x0 + x) + 0.5f - hx, dy = (float)(im->y0 + y) + 0.5f - hy;
             float lx = dx * ca + dy * sa, ly = -dx * sa + dy * ca;
+            if (fabsf(ly) >= DROP_HEAD + 1.5f || lx >= DROP_HEAD + 1.5f || lx <= -(DROP_TAIL + 1.5f)) continue;
             float d = hypotf(lx, ly) - DROP_HEAD;
             if (lx < -DROP_TAIL) d = fminf(d, hypotf(lx + DROP_TAIL, ly));
             else if (lx <= 0) d = fminf(d, fabsf(ly) - drop_hw_at(lx));

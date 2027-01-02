@@ -1,4 +1,6 @@
 #include <math.h>
+#include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,6 +17,8 @@
 #include "page_canvas.h"
 #include "page_fx.h"
 #include "span_stats.h"
+#include "two_core.h"
+#include "wire.h"
 
 #define W IRIS_W
 #define H IRIS_H
@@ -32,8 +36,14 @@ static lv_obj_t *s_bot_page, *s_canvas_obj;
 static pages_nav_t s_nav = {.order = {BOT, WEATHER, POMO}, .n = PAGES_HERE};
 static const char *s_shots;
 
+bool bot_face_named(void) { return false; }
+
 void esp_log_host(esp_log_level_t level, const char *tag, const char *fmt, ...) { (void)level, (void)tag, (void)fmt; }
-void timing_add(int span, int64_t us) { (void)span, (void)us; }
+static int s_sweeps;
+void timing_add(int span, int64_t us) {
+    (void)us;
+    if (span == SPAN_SWEEP) s_sweeps++;
+}
 
 int64_t esp_timer_get_time(void)
 {
@@ -44,15 +54,89 @@ int64_t esp_timer_get_time(void)
 
 static uint32_t tick_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
 
+static struct {
+    pthread_mutex_t m;
+    pthread_cond_t c;
+    lv_area_t a;
+    const uint16_t *px;
+    uint32_t sum;
+    lv_display_t as;
+} s_wire = {.m = PTHREAD_MUTEX_INITIALIZER, .c = PTHREAD_COND_INITIALIZER};
+
+static int s_wire_us = 60, s_swapped;
+static bool s_hasty;
+static atomic_int s_changed;
+
+static uint32_t sum_of(const uint16_t *px, uint32_t n)
+{
+    uint32_t sum = n;
+    while (n--) sum = sum * 31 + *px++;
+    return sum;
+}
+
 static void flush_cb(lv_display_t *d, const lv_area_t *a, uint8_t *px)
 {
     int w = lv_area_get_width(a), stride = (int)d->buf_act->header.stride / 2;
     CHECK(stride == w, "the draw buffer's stride is the area's: the adapter packs rows by it (%d, %d)", stride, w);
     s_sends++;
     s_px += (int)lv_area_get_size(a);
+    s_swapped += d->color_format == LV_COLOR_FORMAT_RGB565_SWAPPED;
     s_odd += a->x1 & 1 || a->y1 & 1 || !(a->x2 & 1) || !(a->y2 & 1);
-    for (int y = a->y1; y <= a->y2; y++) memcpy(&s_fb[y * W + a->x1], (uint16_t *)px + (y - a->y1) * w, (size_t)w * 2);
-    lv_display_flush_ready(d);
+    pthread_mutex_lock(&s_wire.m);
+    CHECK(!s_wire.px, "a transfer starts while the last one is still on the wire");
+    s_wire.a = *a;
+    s_wire.as.color_format = d->color_format;
+    s_wire.sum = sum_of((const uint16_t *)px, lv_area_get_size(a));
+    s_wire.px = (const uint16_t *)px;
+    pthread_cond_broadcast(&s_wire.c);
+    pthread_mutex_unlock(&s_wire.m);
+}
+
+/* Reads the buffer some time after it was handed over, as the panel's DMA does. */
+static void *wire_run(void *arg)
+{
+    pthread_mutex_lock(&s_wire.m);
+    for (;;) {
+        while (!s_wire.px) pthread_cond_wait(&s_wire.c, &s_wire.m);
+        pthread_mutex_unlock(&s_wire.m);
+        if (s_wire_us) usleep((useconds_t)s_wire_us);
+        s_changed += sum_of(s_wire.px, lv_area_get_size(&s_wire.a)) != s_wire.sum;
+        int w = lv_area_get_width(&s_wire.a);
+        for (int y = s_wire.a.y1; y <= s_wire.a.y2; y++) wire_row(&s_wire.as, &s_fb[y * W + s_wire.a.x1], s_wire.px + (y - s_wire.a.y1) * w, w);
+        pthread_mutex_lock(&s_wire.m);
+        s_wire.px = NULL;
+        lv_display_flush_ready(arg);
+        pthread_cond_broadcast(&s_wire.c);
+    }
+    return NULL;
+}
+
+static void refresh_wait(void)
+{
+    pthread_mutex_lock(&s_wire.m);
+    while (s_wire.px) pthread_cond_wait(&s_wire.c, &s_wire.m);
+    pthread_mutex_unlock(&s_wire.m);
+}
+
+/* Whoever saw the flushing flag clear may write to the buffer. The sanitizer knows locks, not that flag: a transfer that is not over still races. */
+static void waited_cb(lv_event_t *e)
+{
+    (void)e;
+    pthread_mutex_lock(&s_wire.m);
+    pthread_mutex_unlock(&s_wire.m);
+}
+
+/* LVGL draws into buf_act at once in its next refresh, whatever is still on the wire. */
+static void refresh(void)
+{
+    lv_refr_now(s_disp);
+    const uint8_t *next = s_disp->buf_act->data;
+    pthread_mutex_lock(&s_wire.m);
+    const uint8_t *sent = (const uint8_t *)s_wire.px;
+    CHECK(!s_disp->buf_2 || !sent || sent < next || sent >= next + s_disp->buf_act->data_size, "LVGL's next buffer is still on the wire");
+    pthread_mutex_unlock(&s_wire.m);
+    CHECK(s_disp->color_format == LV_COLOR_FORMAT_RGB565, "LVGL has its own byte order back");
+    if (!s_hasty) refresh_wait();
 }
 
 static void round_cb(lv_event_t *e)
@@ -133,7 +217,8 @@ static void bot_frame(double t, double lid)
     if (!page_fx_clip_rows(&y1, &y2)) y1 = 0, y2 = -1;
     int open;
     uint16_t *frame = iris_fx_frame(&open);
-    bot_view_direct(frame, open, iris_fx_painted);
+    bot_view_direct(frame, open, iris_fx_painted, iris_fx_later);
+    bot_view_sweep(page_fx_wipe_start() ? NULL : iris_fx_sweep, &(lv_area_t){0, 0, -1, -1});
     bot_view_rim_feed(p.mood, p.asleep, true);
     bot_view_rim_pose(&p, t);
     if (!s_drawn && page_fx_wipe_start()) s_drawn = bot_view_update_rows(&p, t, y1, y2);
@@ -160,7 +245,7 @@ static void step(double t, bool loading)
     page_fx_frame(t, loading);
     if (s_nav.page == BOT) bot_frame(t, page_fx_lid(t));
     s_sends = s_px = 0;
-    lv_refr_now(s_disp);
+    refresh();
 }
 
 static void keep(double t, double since)
@@ -188,7 +273,7 @@ static int glass_diff(const uint16_t *a, const uint16_t *b)
 static void whole(void)
 {
     lv_obj_invalidate(lv_screen_active());
-    lv_refr_now(s_disp);
+    refresh();
 }
 
 static void compare(const char *what)
@@ -219,12 +304,12 @@ static void settle(double t)
 {
     for (int i = 0; i < 40; i++) {
         if (s_nav.page == BOT) bot_frame(t, 0);
-        lv_refr_now(s_disp);
+        refresh();
         if (s_nav.page != BOT) break;
         usleep(3000);
     }
     page_fx_frame(t, false);
-    lv_refr_now(s_disp);
+    refresh();
     whole();
 }
 
@@ -235,6 +320,7 @@ static void go(int dir, double t)
     s_drawn = false;
     s_frames = s_max_px = s_max_sends = s_sum_px = 0;
     page_go(&s_nav, dir, t);
+    refresh_wait();
     CHECK(s_sends == sends && !memcmp(s_was, s_fb, sizeof s_fb), "keeping the old page sends nothing");
 }
 
@@ -274,6 +360,18 @@ static void run(int from, int dir, int fps, const char *what)
     CHECK(s_max_px < 140000 && s_max_sends <= 24, "%s at %d fps: the work is bounded", what, fps);
     finish(what);
     compare(what);
+}
+
+/* Frames that start while the last stripe of the one before is still on the wire. */
+static void test_hasty(int from, int dir)
+{
+    double t0 = start_on(from);
+    go(dir, t0);
+    s_hasty = true;
+    for (int i = 0; !i || page_fx_wipe_start(); i++) step(t0 + i / 60.0, false);
+    s_hasty = false;
+    refresh_wait();
+    finish("frames without a pause");
 }
 
 static void shots(const char *name)
@@ -337,6 +435,7 @@ static void test_pending(void)
     lv_obj_set_pos(late, 196, 300);
     memcpy(s_inc, s_fb, sizeof s_fb);
     page_go(&s_nav, 1, t0);
+    refresh_wait();
     CHECK(memcmp(s_inc, s_fb, sizeof s_fb), "an update still due shows before the old page is kept");
     memcpy(s_was, s_fb, sizeof s_fb);
     lv_obj_delete(late);
@@ -369,14 +468,33 @@ static void test_cancel(void)
     go(1, t0);
     for (int i = 0; i < 12; i++) step(t0 + i / 60.0, false);
     page_fx_pause();
-    lv_refr_now(s_disp);
+    refresh();
     memcpy(s_inc, s_fb, sizeof s_fb);
     whole();
     CHECK(!memcmp(s_inc, s_fb, sizeof s_fb), "the OTA face's first refresh is whole and unmixed");
     page_fx_frame(t0 + 1, false);
     s_sends = 0;
-    lv_refr_now(s_disp);
+    refresh();
     CHECK(!s_sends && !page_fx_lid(t0 + 0.2), "nothing of the reveal is left");
+}
+
+static void test_sweep(void)
+{
+    double t = start_on(BOT) + 2;
+    for (int k = 0; k < 4; k++) {
+        int before = s_sweeps;
+        s_done = !(k & 1);
+        s_lap_at = t + 100;
+        for (int i = 0; i < 400 && s_sweeps < before + 1; i++, usleep(1000)) step(t += 1 / 60.0, false);
+        CHECK(s_sweeps > before, "a new outline is swept");
+        for (int i = 0; i < 20; i++) {
+            step(t += 1 / 60.0, false);
+            memcpy(s_inc, s_fb, sizeof s_fb);
+            whole();
+            CHECK(!memcmp(s_inc, s_fb, sizeof s_fb), "the panel after a sweep equals a full redraw");
+        }
+    }
+    s_done = false;
 }
 
 int main(int argc, char **argv)
@@ -387,7 +505,10 @@ int main(int argc, char **argv)
     static uint16_t buf[2][W * 60];
     s_disp = lv_display_create(W, H);
     lv_display_set_flush_cb(s_disp, flush_cb);
+    pthread_t wire;
+    CHECK(!pthread_create(&wire, NULL, wire_run, s_disp), "the panel's wire");
     lv_display_add_event_cb(s_disp, round_cb, LV_EVENT_INVALIDATE_AREA, NULL);
+    lv_display_add_event_cb(s_disp, waited_cb, LV_EVENT_FLUSH_WAIT_FINISH, NULL);
     iris_fx_init(s_disp);
     lv_display_add_event_cb(s_disp, clip_cb, LV_EVENT_RENDER_START, NULL);
     page_canvas_init(s_pool, sizeof s_pool);
@@ -407,6 +528,21 @@ int main(int argc, char **argv)
     lv_canvas_set_buffer(s_canvas_obj, s_canvas, W, H, LV_COLOR_FORMAT_RGB565);
     page_fx_create();
     show(BOT);
+    for (int buffers = 1; buffers <= 2; buffers++) {
+        lv_display_set_buffers(s_disp, buf[0], buffers == 2 ? buf[1] : NULL, sizeof buf[0], LV_DISPLAY_RENDER_MODE_PARTIAL);
+        run(BOT, 1, 60, "one core, bot to weather");
+        run(WEATHER, -1, 45, "one core, weather to bot");
+    }
+    CHECK(two_core_init(), "the second core helps");
+    static const int WIRE_US[] = {0, 400, 2500};
+    lv_display_set_buffers(s_disp, buf[0], buf[1], sizeof buf[0], LV_DISPLAY_RENDER_MODE_PARTIAL);
+    for (int k = 0; k < 3; k++) {
+        s_wire_us = WIRE_US[k];
+        run(WEATHER, -1, 45, "weather to bot over another wire");
+        test_hasty(BOT, 1);
+        test_hasty(WEATHER, -1);
+    }
+    s_wire_us = 60;
     for (int buffers = 1; buffers <= 2; buffers++) {
         lv_display_set_buffers(s_disp, buf[0], buffers == 2 ? buf[1] : NULL, sizeof buf[0], LV_DISPLAY_RENDER_MODE_PARTIAL);
         printf("%d draw buffer%s\n", buffers, buffers == 2 ? "s" : "");
@@ -439,10 +575,14 @@ int main(int argc, char **argv)
         }
         s_done = false;
         start_on(BOT);
+        test_sweep();
+        start_on(BOT);
         test_cancel();
         run(WEATHER, -1, 60, "weather to bot");
         CHECK(s_nav.page == BOT, "back on the bot");
     }
+    CHECK(!s_changed, "%d transfers were written to while on the wire", atomic_load(&s_changed));
+    CHECK(s_swapped > 1000, "the iris swaps the bytes itself: %d transfers", s_swapped);
     CHECK(!s_odd, "%d transfers off the panel's 2 px grid", s_odd);
     if (failures) return 1;
     printf("iris view: ok\n");

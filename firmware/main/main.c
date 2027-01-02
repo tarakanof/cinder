@@ -19,6 +19,7 @@
 
 #include "app_mods.h"
 #include "bot_behavior.h"
+#include "bot_face.h"
 #include "bot_view.h"
 #include "chase_ctl.h"
 #include "bot_shape.h"
@@ -54,6 +55,7 @@
 #include "page_fx.h"
 #include "timing.h"
 #include "touch_swipe.h"
+#include "two_core.h"
 #include "page_ops.h"
 #include "pages.h"
 #include "provision_usb.h"
@@ -117,6 +119,7 @@ void page_bot_show(bool on)
     if (!on) {
         usage_view_close();
         s_usage_on = false;
+        bot_face_leave();
     }
     if (on && s_usage_on) return;
     if (on && lv_obj_has_flag(s_bot_page, LV_OBJ_FLAG_HIDDEN)) s_bot_shown = true;
@@ -138,6 +141,7 @@ static bool ota_frame(void)
             pages_hide_all();
             page_fx_pause();
             overlays_pause();
+            bot_face_tick(now_s(), true);
             bot_view_rim_hold(true);
             moment_view_hold(true);
             moment_unact(now_s());
@@ -235,11 +239,16 @@ void page_bot_input(const page_input_t *in, double t)
     usage_in_t u = {.taps = in->touches, .pushes = in->pushes, .longs = in->longs, .detents = in->detents,
                     .hswipes = in->hswipes, .wakes = in->wakes};
     if (usage_view_input(&u, t)) return;
+    if (in->hswipes) {
+        bot_face_swipe(in->hswipes, t);
+        s_drawn = false;
+    }
     if (in->detents) {
         s_ring_deg += in->detents * DEGREES_PER_DETENT;
         double a = s_ring_deg * M_PI / 180;
         bot_look(&s_bot, sin(a) * 0.85, cos(a) * 0.85, t);
     }
+    if (in->pushes + in->touches > 0 && !s_bot.acting) bot_face_push(t);
     for (int n = in->pushes + in->touches; n > 0; n--) bot_push(&s_bot, t);
     for (int n = in->longs; n > 0; n--) {
         s_demo_index = (s_demo_index + 1) % (int)(sizeof DEMO_MOODS / sizeof DEMO_MOODS[0]);
@@ -304,13 +313,41 @@ static void schedule_refresh(lv_display_t *disp, double t, refresh_plan_t plan)
     lv_timer_reset(timer);
 }
 
+static void styled_frame(const page_frame_t *f, const ember_host_info_t *host)
+{
+    double t = f->t;
+    bool offline = join_glyph_shown(f->offline, s_join_shown);
+    char age[24] = "";
+    if (offline && s_join_shown == JOIN_NONE) ember_client_age_text(age, sizeof age);
+    bot_face_in_t in = {.t = t,
+                        .pose = &f->pose,
+                        .lid = s_lids_opening ? page_fx_lid(t) : 0,
+                        .revealing = page_fx_wipe_start() || page_fx_finishing(t),
+                        .iris_at = page_fx_iris_at(),
+                        .gaze = s_bot.acting || s_bot.tracking || s_bot.gaze_hold > t,
+                        .act_eyes = s_bot.acting ? s_bot.act_eyes : -1,
+                        .turn = s_ring_deg * M_PI / 180,
+                        .offline = offline,
+                        .age = age,
+                        .host = host,
+                        .show_host = s_ks_lv->source_label,
+                        .music = music_view_busy()};
+    if (bot_face_frame(&in)) {
+        s_refresh = REFRESH_NOW;
+        atomic_fetch_add(&s_frames, 1);
+        stats_note_frame_kind(1);
+    }
+    s_last_pose = f->pose;
+    s_drawn = false;
+}
+
 void page_bot_frame(const page_frame_t *f)
 {
     double t = f->t;
     int64_t bind = page_fx_wipe_start() ? timing_now() : 0;
     bot_under_usage(usage_view_frame(t));
     if (s_usage_on) return;
-    if (wx_shift_tick(&s_bot_shift, &WX_SHIFT_ORBIT, f->dt)) bot_shift_root();
+    if (wx_shift_tick(&s_bot_shift, &WX_SHIFT_ORBIT, page_fx_drift_dt(f->dt))) bot_shift_root();
     bot_pose_t shown = f->pose;
     const bot_pose_t *p = &shown;
     const gc_out_t *chase = &f->chase;
@@ -320,6 +357,12 @@ void page_bot_frame(const page_frame_t *f)
     else if (s_bot_shown) bot_wait_restart(&s_bot, t, false);
     s_bot_shown = false;
     s_wait_host = host;
+    if (bot_face_styled()) {
+        styled_frame(f, &host);
+        music_view_frame(t);
+        moment_view_frame(t);
+        return;
+    }
     bool revealing = (bind && page_fx_wipe_start() != t) || page_fx_finishing(t);
     bool hold_label = revealing && p->mood == BOT_WORKING &&
                       s_last_pose.mood == BOT_WORKING && !chase->chasing;
@@ -342,7 +385,10 @@ void page_bot_frame(const page_frame_t *f)
         pose = false;
     int open;
     uint16_t *frame = iris_fx_frame(&open);
-    bot_view_direct(s_join_shown == JOIN_NONE ? frame : NULL, open, iris_fx_painted);
+    bot_view_direct(s_join_shown == JOIN_NONE ? frame : NULL, open, page_fx_painted, iris_fx_later);
+    lv_area_t dots;
+    bool bare = !page_fx_wipe_start() && page_fx_clear(&dots);
+    bot_view_sweep(bare ? iris_fx_sweep : NULL, &dots);
     bot_view_chase(chase->chasing || moment_view_busy() || music_view_busy(), chase->chasing && chase->label_opa > 0);
     bool opening = !s_drawn && page_fx_wipe_start() == t;
     int64_t start = bind ? timing_now() : 0;
@@ -404,7 +450,7 @@ static __attribute__((noinline)) int page_tick(double t, double dt)
     usage_view_set_offline(offline);
     wx_obs_t wx;
     bool have_wx = weather_client_get(&wx);
-    temp_face_update(have_wx ? &wx : NULL, offline, dt);
+    if (temp_face_update(have_wx ? &wx : NULL, offline, dt)) s_refresh = REFRESH_NOW;
     if (!page_fx_wipe_start()) ember_client_shown(shown_page(pg->id, usage_view_open()), temp_face_resolved());
 
     if (stage) {
@@ -445,7 +491,7 @@ static __attribute__((noinline)) int page_tick(double t, double dt)
         stage = now;
     }
     float gdeg;
-    bool glint = (pg->flags & PAGE_GLINT) && !usage_view_open() && bot_view_glint_deg(t, &gdeg);
+    bool glint = (pg->flags & PAGE_GLINT) && !usage_view_open() && !bot_face_styled() && bot_view_glint_deg(t, &gdeg);
     chase_ctl_in_t ci = {.t = t, .glint = glint, .calm = calm, .scene = scene_on(), .scene_req = scene_chase_take(), .eyes = s_last_pose.eyes};
     page_frame_t f = {.t = t, .dt = dt, .offline = offline};
     f.chase = chase_ctl_frame(&s_bot, &ci);
@@ -455,7 +501,7 @@ static __attribute__((noinline)) int page_tick(double t, double dt)
         s_lids_at = 0, s_lids_opening = page_fx_lid(t) > 0 && !scene_on() && !chase->chasing && bot_arrive(&s_bot, t, t + IRIS_S);
     else if (s_bot.acting || chase->chasing || !(page_fx_wipe_start() || page_fx_finishing(t)))
         s_lids_opening = false;
-    bot_rim_ready(&s_bot, bot_view_rim_feed(s_bot.mood, s_bot.asleep, bot_page));
+    bot_rim_ready(&s_bot, bot_view_rim_feed(s_bot.mood, s_bot.asleep, bot_page && !bot_face_styled()) || bot_face_styled());
     f.pose = bot_pose(&s_bot, t);
     bot_view_rim_pose(&f.pose, t);
     f.pose.eye_dy -= music_view_eye_px(t) / bot_view_radius_px();
@@ -467,6 +513,7 @@ static __attribute__((noinline)) int page_tick(double t, double dt)
         stage = now;
     }
     pages_frame(&s_nav, &f);
+    bot_face_tick(t, false);
     return glint ? bot_view_glint_delay_ms(t) : 16;
 }
 
@@ -539,7 +586,7 @@ static void frame_cb(lv_timer_t *timer)
         s_refresh = REFRESH_NOW;
     }
     if (s_resume_ticks || page_fx_finishing(t)) {
-        bool bot = pages_current(&s_nav)->frame == page_bot_frame && !usage_view_open();
+        bool bot = pages_current(&s_nav)->frame == page_bot_frame && !usage_view_open() && !bot_face_styled();
         if (!bot || page_fx_wipe_start()) s_resume_ticks = 0;
         else if (page_fx_finishing(t)) {
             s_resume_ticks = s_last_pose.mood == BOT_WORKING ? 3 : 0;
@@ -547,7 +594,7 @@ static void frame_cb(lv_timer_t *timer)
         } else if (--s_resume_ticks) period = 5;
         if (bot) s_refresh = REFRESH_NOW;
     }
-    stats_frame_prepared(t, page_fx_wipe_start() || page_fx_finishing(t));
+    stats_frame_prepared(t, page_fx_wipe_start() || page_fx_finishing(t), page_fx_resting() && temp_face_arriving());
     schedule_refresh(lv_timer_get_user_data(timer), t, s_refresh);
     lv_timer_set_period(timer, period);
 }
@@ -656,7 +703,7 @@ void app_main(void)
         lv_obj_remove_style_all(s_bot_page);
         lv_obj_set_size(s_bot_page, lv_pct(100), lv_pct(100));
         lv_obj_remove_flag(s_bot_page, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
-        bot_view_create(s_bot_page);
+        bot_view_create(bot_face_create(s_bot_page));
         moment_view_create(s_bot_page);
         music_view_create(s_bot_page);
         pomo_view_create(scr);
@@ -677,11 +724,13 @@ void app_main(void)
     }
     overlays_create();
     join_view_create();
+    if (!s_setup) bot_face_start(config_store_bot_style(), now_s());
     chase_ctl_init(esp_random());
     moments_init(&(moments_ctx_t){.bot = &s_bot, .ks = s_ks_lv, .room_air = ROOM_MOD_AIR});
     scene_init(&(scene_ctx_t){.bot = &s_bot, .nav = &s_nav});
     print_jump_ctl_init(&(print_jump_ctx_t){.nav = &s_nav, .nav_gen = &s_settings_gen});
     lv_timer_create(frame_cb, 16, handles.disp);
+    if (!s_setup) two_core_init();
     if (!s_setup) iris_fx_init(handles.disp);
     lv_display_add_event_cb(handles.disp, clip_wipe, LV_EVENT_RENDER_START, NULL);
     lv_display_add_event_cb(handles.disp, restore_refresh_period, LV_EVENT_REFR_START, NULL);

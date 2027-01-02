@@ -143,7 +143,7 @@ int wx_sheet_frames(const wx_rain_t *r, int s)
     return r && r->kind == WX_PRECIP_SNOW ? 2 * f : f;
 }
 
-static int offset(int frames, int a) { return (int)lround((double)WX_SHEET_PERIOD * a / frames) % WX_SHEET_PERIOD; }
+static int offset(int frames, int a) { return (2 * WX_SHEET_PERIOD * a + frames) / (2 * frames) % WX_SHEET_PERIOD; }
 
 int wx_splash_hit(int n)
 {

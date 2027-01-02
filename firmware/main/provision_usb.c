@@ -31,7 +31,8 @@ static const char *TAG = "prov";
 
 #define RX_RING 512
 #define TX_RING 512
-#define OUT_CAP (8 * CL_LINE_MAX)
+#define OUT_CAP (16 * CL_LINE_MAX)
+_Static_assert(SPAN_COUNT * 64 + 128 <= OUT_CAP, "the timing reply holds every span");
 #define OUT_CHUNK 256
 #define OUT_TIMEOUT_MS 50
 #define QUIET_US (30 * 1000000LL)
@@ -541,6 +542,7 @@ static void listener_task(void *arg)
         memset(in, 0, sizeof in);
         report(&last_link);
         session_tick();
+        config_store_flush_bot_style();
     }
 }
 

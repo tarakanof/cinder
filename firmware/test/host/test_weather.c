@@ -395,8 +395,26 @@ static void test_obs_age(void)
     CHECK(strcmp(lb, "stale") == 0, "label: stale without an observation age");
 }
 
+static void test_feed(void)
+{
+    wx_feed_t f = {0};
+    wx_obs_t real = {.valid = true, .aqi = 62}, scene = {.valid = true, .aqi = 5}, o;
+    CHECK(!wx_feed_get(&f, false, 1, &o) && !wx_feed_get(&f, true, 1, &o), "nothing yet");
+    wx_feed_put(&f, &real, false, NULL, 0, 10);
+    CHECK(wx_feed_get(&f, true, 12, &o) && o.aqi == 62 && o.age_s == 2, "a demo offered but not applied, or without a view: the real weather");
+    wx_feed_put(&f, &real, true, &scene, 0, 20);
+    CHECK(wx_feed_get(&f, true, 20, &o) && o.aqi == 5, "the scene's weather while it plays");
+    CHECK(wx_feed_get(&f, false, 21, &o) && o.aqi == 62 && o.age_s == 1, "the real weather as soon as it ends");
+    wx_feed_put(&f, &real, true, NULL, 0, 30);
+    CHECK(!wx_feed_get(&f, true, 30, &o), "a scene without weather hides it");
+    CHECK(wx_feed_get(&f, false, 30, &o) && o.aqi == 62, "but does not lose it");
+    wx_feed_put(&f, NULL, false, NULL, 0, 40);
+    CHECK(!wx_feed_get(&f, false, 40, &o) && !wx_feed_get(&f, true, 40, &o), "a real view without weather clears it");
+}
+
 int main(void)
 {
+    test_feed();
     test_mapping_table();
     test_time_and_night();
     test_look_from_obs();

@@ -87,11 +87,34 @@ void stats_refr_init(void)
 
 static int64_t s_wipe_frame_us, s_wipe_prepared_us;
 
-static int64_t s_last_ready;
+static int64_t s_last_ready, s_next_ready;
 
-void stats_frame_prepared(double frame_s, bool wiping)
+static EXT_RAM_BSS_ATTR int64_t s_arrive_frame_us, s_arrive_prepared_us, s_arrive_ready_us;
+
+static void arrive_prepared(int64_t frame_us)
 {
-    if (!wiping && !s_last_ready) return;
+    if (s_arrive_frame_us) timing_add(SPAN_ARRIVE_FRAME, frame_us - s_arrive_frame_us);
+    s_arrive_frame_us = frame_us;
+    s_arrive_prepared_us = esp_timer_get_time();
+}
+
+static void arrive_ready(int64_t now, int64_t drawing_us, int px)
+{
+    if (!s_arrive_prepared_us || !px) return;
+    if (s_arrive_ready_us) timing_add(SPAN_ARRIVE_GAP, now - s_arrive_ready_us);
+    timing_add(SPAN_ARRIVE_BUSY, now - s_arrive_frame_us);
+    timing_add(SPAN_ARRIVE_PREP, s_arrive_prepared_us - s_arrive_frame_us);
+    timing_add(SPAN_ARRIVE_DRAW, drawing_us);
+    timing_add(SPAN_ARRIVE_PX, px);
+    s_arrive_ready_us = now;
+    s_arrive_prepared_us = 0;
+}
+
+void stats_frame_prepared(double frame_s, bool wiping, bool arriving)
+{
+    if (arriving) arrive_prepared((int64_t)(frame_s * 1e6));
+    else s_arrive_frame_us = s_arrive_prepared_us = s_arrive_ready_us = 0;
+    if (!wiping && !s_last_ready && !s_next_ready) return;
     s_wipe_frame_us = (int64_t)(frame_s * 1e6);
     s_wipe_prepared_us = esp_timer_get_time();
 }
@@ -132,15 +155,16 @@ void stats_refr_cb(lv_event_t *e)
     int64_t d = now - s_refr_start_us;
     static double last_wipe;
     static int strip;
-    static int64_t prev_frame, next_ready;
+    static int64_t prev_frame;
     double wipe = page_fx_wipe_start();
     int px = (int)s_refr.cur_px, sent, sends;
     bool iris = iris_fx_sent(&sent, &sends);
     if (iris) px = sent, flushes = sends;
+    arrive_ready(now, d, px ? px + (iris ? 0 : sent) : 0);
     if (s_refr.cur_px >= 140000) timing_add(SPAN_LARGE, d);
     if (s_refr.cur_px >= 200000) timing_add(SPAN_FULL, d);
     if (wipe && px) {
-        s_last_ready = next_ready = 0;
+        s_last_ready = s_next_ready = 0;
         if (wipe != last_wipe) {
             timing_add(SPAN_SWITCH, now - (int64_t)(wipe * 1e6));
             timing_add(SPAN_FIRST_DRAW, d);
@@ -196,12 +220,17 @@ void stats_refr_cb(lv_event_t *e)
         timing_add(SPAN_NEXT_DRAW, d);
         timing_add(SPAN_NEXT_GAP, now - s_last_ready);
         s_last_ready = 0;
-        next_ready = now;
+        s_next_ready = now;
     } else if (s_last_ready && s_wipe_prepared_us) {
         timing_add(SPAN_NEXT_EMPTY, now - s_last_ready);
-    } else if (next_ready && s_refr.cur_px) {
-        timing_add(SPAN_AFTER_GAP, now - next_ready);
-        next_ready = 0;
+    } else if (s_next_ready && s_refr.cur_px) {
+        if (s_wipe_prepared_us && s_wipe_frame_us >= s_next_ready) {
+            timing_add(SPAN_AFTER_IDLE, s_wipe_frame_us - s_next_ready);
+            timing_add(SPAN_AFTER_PREP, s_wipe_prepared_us - s_wipe_frame_us);
+        }
+        timing_add(SPAN_AFTER_DRAW, d);
+        timing_add(SPAN_AFTER_GAP, now - s_next_ready);
+        s_next_ready = 0;
     }
     s_wipe_prepared_us = 0;
     bool glint = bot_view_take_glint_draw();

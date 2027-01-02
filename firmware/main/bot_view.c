@@ -3,9 +3,14 @@
 #include <assert.h>
 #include <math.h>
 #include <stdatomic.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "arc_text.h"
+#include "bot_face.h"
+#include "bot_paint.h"
+#include "two_core.h"
+#include "draw/sw/lv_draw_sw_mask_private.h"
 #include "label_wipe.h"
 #include "offline_glyph.h"
 #include "bot_raster.h"
@@ -32,9 +37,6 @@
 #define RIM_PX 9.0
 
 #define EYE_BUF_W 220
-#define EYE_LABEL_R 142
-#define EYE_LABEL_Y 80
-#define EYE_RIM_R 186
 #define EYE_BUF_H 260
 
 typedef struct {
@@ -50,6 +52,7 @@ static SemaphoreHandle_t s_eye_go, s_eye_done;
 static void eye_task(void *arg);
 typedef struct {
     int x, y, w, h;
+    bp_ring_t ring;
     uint16_t pixels[SCREEN_W * SCREEN_H];
 } rim_image_t;
 
@@ -60,6 +63,7 @@ static TaskHandle_t s_rim_task;
 static int s_rim_want = -1, s_rim_face = -1;
 static float s_rim_ratio = 1.0f;
 static int s_rim_pose_dy;
+static int64_t s_rim_asked;
 static int s_rim_shape = -1;
 static bot_mood_t s_rim_mood = (bot_mood_t)-1;
 static int s_rim_dy;
@@ -85,14 +89,19 @@ static uint32_t *s_icon_buf;
 static lv_area_t s_icon_box = {0, 0, -1, -1};
 static bool s_icon_off;
 static ember_host_info_t s_host = {.color = -1};
-static bool s_label_dirty = true;
+static bool s_label_dirty = true, s_label_late;
 static int s_label_mood = -1;
+static int s_scratch_mood = -1, s_ahead_mood = -1, s_letters_mood = -1, s_letters_at;
+#define LETTERS_A_FRAME 4
+static lv_area_t s_scratch_icon, s_scratch_box;
+static EXT_RAM_BSS_ATTR bp_ink_t s_scratch_ink[LABEL_H], s_label_ink[LABEL_H];
 static bool s_opt_label = true, s_opt_glint = true;
 #define LABEL_WIPE_R 150.0
 static uint8_t *s_label_alpha0;
 static uint16_t *s_label_bin;
 static lw_angles_t s_angles;
 static int s_label_w, s_label_h;
+static bool s_label_binned, s_label_kept;
 typedef struct {
     int16_t x0, y0, x1, y1;
 } bin_box_t;
@@ -194,7 +203,9 @@ typedef struct {
     bot_raster_scratch_t scratch;
 } rim_work_t;
 
-static void rim_raster(rim_image_t *img, int shape, int tone, float sx, float sy, rim_work_t *wk)
+#define RIM_STRIP_ROWS 16
+
+static bool rim_raster(rim_image_t *img, unsigned gen, int shape, int tone, float sx, float sy, rim_work_t *wk)
 {
     double *bx = wk->bx, *by = wk->by;
     float *rx = wk->rx, *ry = wk->ry;
@@ -221,12 +232,17 @@ static void rim_raster(rim_image_t *img, int shape, int tone, float sx, float sy
     img->y = y0 < 0 ? 0 : y0 & ~1;
     img->w = (x1 >= SCREEN_W ? SCREEN_W : (x1 | 1) + 1) - img->x;
     img->h = (y1 >= SCREEN_H ? SCREEN_H : (y1 | 1) + 1) - img->y;
-    bot_raster_stroke(&wk->scratch, img->pixels, NULL, img->w, img->h, img->x, img->y, rx, ry, BOT_RING_POINTS, segs,
-                      (float)(RIM_PX / 2), mood_rgb(bot_rim_mood(tone)), bot_rim_alpha(tone));
+    for (int y = 0; y < img->h; y += RIM_STRIP_ROWS) {
+        if (!rim_job_live(&s_slots.job, gen)) return false;
+        bot_raster_stroke(&wk->scratch, img->pixels + y * img->w, NULL, img->w, LV_MIN(RIM_STRIP_ROWS, img->h - y), img->x, img->y + y, rx, ry, BOT_RING_POINTS, segs,
+                          (float)(RIM_PX / 2), mood_rgb(bot_rim_mood(tone)), bot_rim_alpha(tone));
+    }
+    bp_ring_scan(&img->ring, img->pixels, img->x, img->y, img->w, img->h);
     timing_add(SPAN_RIM, timing_now() - t0);
+    return true;
 }
 
-static void rim_raster_cb(void *ctx, void *buf, int shape, int tone, float sx, float sy) { rim_raster(buf, shape, tone, sx, sy, ctx); }
+static bool rim_raster_cb(void *ctx, void *buf, unsigned gen, int shape, int tone, float sx, float sy) { return rim_raster(buf, gen, shape, tone, sx, sy, ctx); }
 
 static void rim_yield(void *ctx)
 {
@@ -339,53 +355,24 @@ static void icon_fill(const uint8_t body[8], const uint8_t feat[8], uint32_t bod
     }
 }
 
-static void label_place(void)
-{
-    lv_obj_set_pos(s_label, LABEL_X + s_label_cx + s_label_sx, LABEL_Y + s_label_cy + s_label_sy + s_rim_dy);
-}
-
-static void label_bins(uint8_t *alpha, int w, int h)
-{
-    for (int b = 0; b < LW_BINS; b++) s_bin_box[b] = (bin_box_t){INT16_MAX, INT16_MAX, -1, -1};
-    for (int y = 0; y < h; y++)
-        for (int x = 0; x < w; x++) {
-            int i = y * w + x;
-            s_label_alpha0[i] = alpha[i];
-            if (!alpha[i]) {
-                s_label_bin[i] = UINT16_MAX;
-                continue;
-            }
-            int b = lw_label_bin(&s_angles, LABEL_X + s_label_cx + x - (int)CX, LABEL_Y + s_label_cy + y - (int)CY);
-            s_label_bin[i] = (uint16_t)b;
-            bin_box_t *bb = &s_bin_box[b];
-            if (x < bb->x0) bb->x0 = (int16_t)x;
-            if (x > bb->x1) bb->x1 = (int16_t)x;
-            if (y < bb->y0) bb->y0 = (int16_t)y;
-            if (y > bb->y1) bb->y1 = (int16_t)y;
-        }
-    if (!s_wipe.count) return;
-    for (int i = 0; i < w * h; i++)
-        if (s_label_bin[i] != UINT16_MAX && lw_has(&s_wipe, s_label_bin[i])) alpha[i] = 0;
-}
-
-static void icon_apply(void)
-{
-    if (s_icon_box.x2 < s_icon_box.x1 || s_icon_box.y2 < s_icon_box.y1) return;
-    uint8_t *alpha = (uint8_t *)(s_label_buf + s_label_w * s_label_h);
-    for (int y = s_icon_box.y1; y <= s_icon_box.y2; y++)
-        for (int x = s_icon_box.x1; x <= s_icon_box.x2; x++) {
-            int i = y * s_label_w + x;
-            alpha[i] = s_icon_off ? 0 : s_label_alpha0[i];
-        }
-}
-
-static void label_unwipe(void)
-{
-    if (!s_wipe.count) return;
-    memcpy((uint8_t *)(s_label_buf + s_label_w * s_label_h), s_label_alpha0, (size_t)(s_label_w * s_label_h));
-    lw_clear(&s_wipe);
-    lv_obj_invalidate(s_label);
-}
+static uint16_t *s_frame;
+static int s_open_r;
+static bot_view_painted_t s_painted;
+static bot_view_later_t s_later;
+static bot_view_sweep_t s_sweep;
+static lv_area_t s_sweep_dots;
+static bool s_quiet;
+static EXT_RAM_BSS_ATTR bp_boxes_t s_dirty;
+static EXT_RAM_BSS_ATTR bp_ring_t s_was;
+static bool s_ring_dirty, s_badge_moves, s_live, s_swept;
+typedef struct {
+    int x, y;
+    float in, out;
+    lv_area_t box;
+} arc_t;
+#define ARCS 4
+static EXT_RAM_BSS_ATTR arc_t s_arcs[ARCS];
+static int s_arcs_n;
 
 static lv_point_t origin(void)
 {
@@ -408,33 +395,127 @@ static void area_add(lv_area_t *a, bool *any, int x1, int y1, int x2, int y2)
     if (y2 > a->y2) a->y2 = y2;
 }
 
-static void label_crop(const uint32_t *src)
+static bool recording(void) { return (s_frame || s_ring_dirty || s_live) && lv_obj_is_visible(lv_obj_get_parent(s_label)); }
+
+/* LVGL: a layout pass with invalidation off also swallows the pending moves of other objects, so those go first (docs/features.md, Mood changes in a reveal). */
+static bool quiet_begin(void)
 {
-    int x0 = LABEL_W, y0 = LABEL_H, x1 = -1, y1 = -1;
-    for (int y = 0; y < LABEL_H; y++)
-        for (int x = 0; x < LABEL_W; x++)
-            if (src[y * LABEL_W + x] >> 24) {
-                if (x < x0) x0 = x;
-                if (x > x1) x1 = x;
-                if (y < y0) y0 = y;
-                if (y > y1) y1 = y;
+    if (s_quiet || !recording()) return false;
+    lv_obj_update_layout(s_label);
+    lv_display_enable_invalidation(lv_obj_get_display(s_label), false);
+    return s_quiet = true;
+}
+
+static void quiet_end(bool mine)
+{
+    if (!mine) return;
+    lv_obj_update_layout(s_label);
+    lv_display_enable_invalidation(lv_obj_get_display(s_label), true);
+    s_quiet = false;
+}
+
+static void dirty_add(const lv_area_t *a) { bp_box(&s_dirty, (iris_rect_t){a->x1, a->y1, a->x2, a->y2}); }
+
+static void dirty_arc(int x, int y, float in, float out, const lv_area_t *box)
+{
+    if (s_arcs_n == ARCS) dirty_add(box);
+    else s_arcs[s_arcs_n++] = (arc_t){x, y, in, out, {box->x1 & ~1, box->y1 & ~1, box->x2 | 1, box->y2 | 1}};
+}
+
+static void dirty_obj(lv_obj_t *obj)
+{
+    lv_area_t a;
+    if (!s_quiet || lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN)) return;
+    lv_obj_update_layout(obj);
+    lv_obj_get_coords(obj, &a);
+    dirty_add(&a);
+}
+
+static void label_place(void)
+{
+    lv_obj_set_pos(s_label, LABEL_X + s_label_cx + s_label_sx, LABEL_Y + s_label_cy + s_label_sy + s_rim_dy);
+}
+
+static void label_keep(void)
+{
+    if (s_label_kept) return;
+    memcpy(s_label_alpha0, s_label_buf + s_label_w * s_label_h, (size_t)(s_label_w * s_label_h));
+    s_label_kept = true;
+}
+
+static void label_bins(void)
+{
+    if (s_label_binned) return;
+    label_keep();
+    s_label_binned = true;
+    for (int b = 0; b < LW_BINS; b++) s_bin_box[b] = (bin_box_t){INT16_MAX, INT16_MAX, -1, -1};
+    for (int y = 0; y < s_label_h; y++)
+        for (int x = 0; x < s_label_w; x++) {
+            int i = y * s_label_w + x;
+            if (!s_label_alpha0[i]) {
+                s_label_bin[i] = UINT16_MAX;
+                continue;
             }
+            int b = lw_label_bin(&s_angles, LABEL_X + s_label_cx + x - (int)CX, LABEL_Y + s_label_cy + y - (int)CY);
+            s_label_bin[i] = (uint16_t)b;
+            bin_box_t *bb = &s_bin_box[b];
+            if (x < bb->x0) bb->x0 = (int16_t)x;
+            if (x > bb->x1) bb->x1 = (int16_t)x;
+            if (y < bb->y0) bb->y0 = (int16_t)y;
+            if (y > bb->y1) bb->y1 = (int16_t)y;
+        }
+}
+
+static void label_wiped(uint8_t *alpha)
+{
+    if (!s_wipe.count) return;
+    label_bins();
+    for (int i = 0; i < s_label_w * s_label_h; i++)
+        if (s_label_bin[i] != UINT16_MAX && lw_has(&s_wipe, s_label_bin[i])) alpha[i] = 0;
+}
+
+static void icon_apply(void)
+{
+    if (s_icon_box.x2 < s_icon_box.x1 || s_icon_box.y2 < s_icon_box.y1 || (!s_icon_off && !s_label_kept)) return;
+    label_keep();
+    uint8_t *alpha = (uint8_t *)(s_label_buf + s_label_w * s_label_h);
+    for (int y = s_icon_box.y1; y <= s_icon_box.y2; y++)
+        for (int x = s_icon_box.x1; x <= s_icon_box.x2; x++) {
+            int i = y * s_label_w + x;
+            alpha[i] = s_icon_off ? 0 : s_label_alpha0[i];
+        }
+}
+
+static void label_unwipe(void)
+{
+    if (!s_wipe.count) return;
+    memcpy((uint8_t *)(s_label_buf + s_label_w * s_label_h), s_label_alpha0, (size_t)(s_label_w * s_label_h));
+    lw_clear(&s_wipe);
+    lv_obj_invalidate(s_label);
+}
+
+static void label_bounds(const uint32_t *src)
+{
+    const iris_rect_t ink = bp_ink_scan(s_scratch_ink, src, LABEL_W, LABEL_H);
+    int x0 = ink.x1, y0 = ink.y1, x1 = ink.x2, y1 = ink.y2;
     if (x1 < 0) x0 = y0 = 0, x1 = y1 = 1;
     x0 &= ~1, y0 &= ~1;
     int w = (x1 - x0 + 2) & ~1, h = (y1 - y0 + 2) & ~1;
     if (x0 + w > LABEL_W) w = LABEL_W - x0;
     if (y0 + h > LABEL_H) h = LABEL_H - y0;
+    s_scratch_box = (lv_area_t){x0, y0, x0 + w - 1, y0 + h - 1};
+}
+
+static void label_crop(const uint32_t *src)
+{
+    const int x0 = s_scratch_box.x1, y0 = s_scratch_box.y1, w = lv_area_get_width(&s_scratch_box), h = lv_area_get_height(&s_scratch_box);
     uint8_t *alpha = (uint8_t *)(s_label_buf + w * h);
-    for (int y = 0; y < h; y++)
-        for (int x = 0; x < w; x++) {
-            uint32_t c = src[(y0 + y) * LABEL_W + x0 + x];
-            s_label_buf[y * w + x] = (uint16_t)(((c >> 8) & 0xF800) | ((c >> 5) & 0x07E0) | ((c >> 3) & 0x001F));
-            alpha[y * w + x] = (uint8_t)(c >> 24);
-        }
+    bp_ink_copy(s_label_buf, alpha, s_label_ink, src, LABEL_W, s_scratch_ink, &(iris_rect_t){x0, y0, x0 + w - 1, y0 + h - 1});
     s_label_cx = x0;
     s_label_cy = y0;
     s_label_w = w;
     s_label_h = h;
+    s_icon_box = s_scratch_icon;
     if (s_icon_box.x2 >= s_icon_box.x1) {
         lv_area_t b = {s_icon_box.x1 - x0, s_icon_box.y1 - y0, s_icon_box.x2 - x0, s_icon_box.y2 - y0};
         if (b.x1 < 0) b.x1 = 0;
@@ -443,22 +524,23 @@ static void label_crop(const uint32_t *src)
         if (b.y2 > h - 1) b.y2 = h - 1;
         s_icon_box = b;
     }
-    label_bins(alpha, w, h);
+    s_label_binned = s_label_kept = false;
+    label_wiped(alpha);
     icon_apply();
     lv_canvas_set_buffer(s_label, s_label_buf, w, h, LV_COLOR_FORMAT_RGB565A8);
     label_place();
 }
 
-static void arc_line(lv_layer_t *layer, const lv_font_t *font, const char *text, float r, uint32_t rgb)
+static int arc_line(lv_layer_t *layer, const lv_font_t *font, const char *text, float r, uint32_t rgb, int from, int end)
 {
     float w[EMBER_LABEL_MAX];
     arc_item_t it[EMBER_LABEL_MAX];
     int n = 0;
     for (const char *p = text; *p && n < EMBER_LABEL_MAX; p++)
         w[n++] = (float)lv_font_get_glyph_width(font, (uint8_t)p[0], (uint8_t)p[1]);
-    if (!n) return;
+    if (from >= n || end <= 0) return n;
     arc_text_layout((float)(CX - LABEL_X), (float)(CY - LABEL_Y), r, w, n, it);
-    for (int i = 0; i < n; i++) {
+    for (int i = from < 0 ? 0 : from; i < n && i < end; i++) {
         lv_draw_letter_dsc_t d;
         lv_draw_letter_dsc_init(&d);
         d.font = font;
@@ -469,30 +551,35 @@ static void arc_line(lv_layer_t *layer, const lv_font_t *font, const char *text,
         lv_point_t pt = {(int32_t)lroundf(it[i].x), (int32_t)lroundf(it[i].y)};
         lv_draw_letter(layer, &d, &pt);
     }
+    return n;
 }
 
-static void label_draw(void)
+static bool label_render(bot_mood_t mood, int letters)
 {
-    int64_t started = timing_now();
-    uint32_t mood_c = mood_rgb(s_rim_mood);
+    if (s_scratch_mood == (int)mood) return true;
+    const bool fresh = s_letters_mood != (int)mood;
+    if (fresh) s_letters_at = 0, s_scratch_mood = -1;
+    s_letters_mood = (int)mood;
+    uint32_t mood_c = mood_rgb(mood);
     uint32_t text_c = s_host.color >= 0 ? (uint32_t)s_host.color : mood_c;
     uint8_t body[8], feat[8];
     uint32_t mark_rgb = 0;
     int mark_w = 0, mark_h = 0;
-    bool marked = bot_label_mark(s_rim_mood);
+    bool marked = bot_label_mark(mood);
     const uint8_t *mark = marked ? tool_mark(s_host.tool, &mark_rgb, &mark_w, &mark_h) : NULL;
     bool icon = marked && (mark || arc_tool_icon(s_host.tool, body, feat));
-    const char *sub = s_rim_mood == BOT_WAITING || s_rim_mood == BOT_DONE ? s_host.sub : "";
+    const char *sub = mood == BOT_WAITING || mood == BOT_DONE ? s_host.sub : "";
 
     /* LVGL cannot render into RGB565A8: draw ARGB8888, keep the drawn bounds. */
     uint32_t *scratch = s_label_scratch;
     lv_obj_t *tmp = lv_canvas_create(NULL);
     lv_canvas_set_buffer(tmp, scratch, LABEL_W, LABEL_H, LV_COLOR_FORMAT_ARGB8888);
-    lv_canvas_fill_bg(tmp, lv_color_black(), LV_OPA_TRANSP);
+    if (fresh) lv_canvas_fill_bg(tmp, lv_color_black(), LV_OPA_TRANSP);
     lv_layer_t layer;
     lv_canvas_init_layer(tmp, &layer);
     static lv_image_dsc_t img;
-    if (icon) {
+    if (!fresh) {
+    } else if (icon) {
         if (mark) icon_fill_mark(mark, mark_w, mark_h, mark_rgb);
         else icon_fill(body, feat, text_c, mood_c);
         img = (lv_image_dsc_t){
@@ -508,28 +595,65 @@ static void label_draw(void)
         int x = (int)(CX - LABEL_X), y = (int)(CY - LABEL_Y) + (sub[0] ? LABEL_ICON_SUB_R : LABEL_ICON_R);
         lv_area_t a = {x - s_icon_w / 2, y - s_icon_h, x - s_icon_w / 2 + s_icon_w - 1, y - 1};
         lv_draw_image(&layer, &d, &a);
-        s_icon_box = a;
+        s_scratch_icon = a;
     } else {
-        s_icon_box = (lv_area_t){0, 0, -1, -1};
+        s_scratch_icon = (lv_area_t){0, 0, -1, -1};
     }
-    arc_line(&layer, &lv_font_montserrat_30, s_host.text, LABEL_R, text_c);
-    arc_line(&layer, &lv_font_montserrat_18, sub, LABEL_SUB_R, text_c);
+    int from = s_letters_at, end = from + letters;
+    int n = arc_line(&layer, &lv_font_montserrat_30, s_host.text, LABEL_R, text_c, from, end);
+    n += arc_line(&layer, &lv_font_montserrat_18, sub, LABEL_SUB_R, text_c, from - n, end - n);
     lv_canvas_finish_layer(tmp, &layer);
     lv_obj_delete(tmp);
-    label_crop(scratch);
+    s_letters_at = end;
+    if (end < n) return false;
+    label_bounds(scratch);
+    s_scratch_mood = (int)mood;
+    s_letters_mood = -1;
+    return true;
+}
+
+static void label_draw(void)
+{
+    int64_t started = timing_now();
+    label_render(s_rim_mood, 2 * EMBER_LABEL_MAX);
+    label_crop(s_label_scratch);
     timing_add(SPAN_HOST_LABEL, timing_now() - started);
     s_label_mood = (int)s_rim_mood;
     s_label_dirty = false;
 }
 
+static bool label_wanted(bot_mood_t mood)
+{
+    return s_opt_label && s_host.text[0] && (mood == BOT_WAITING || mood == BOT_ERROR || mood == BOT_WORKING || mood == BOT_DONE);
+}
+
 static void host_sync(void)
 {
-    bool show = s_opt_label && s_host.text[0] &&
-                (s_rim_mood == BOT_WAITING || s_rim_mood == BOT_ERROR || s_rim_mood == BOT_WORKING || s_rim_mood == BOT_DONE);
-    if (show && (s_label_dirty || s_label_mood != (int)s_rim_mood)) label_draw();
-    if (show == lv_obj_has_flag(s_label, LV_OBJ_FLAG_HIDDEN)) {
-        if (show) lv_obj_remove_flag(s_label, LV_OBJ_FLAG_HIDDEN);
-        else lv_obj_add_flag(s_label, LV_OBJ_FLAG_HIDDEN);
+    s_label_late = lv_obj_has_flag(lv_obj_get_parent(s_label), LV_OBJ_FLAG_HIDDEN);
+    if (s_label_late) return;
+    bool show = label_wanted(s_rim_mood), draw = show && (s_label_dirty || s_label_mood != (int)s_rim_mood);
+    if (!draw && show != lv_obj_has_flag(s_label, LV_OBJ_FLAG_HIDDEN)) return;
+    bool quiet = quiet_begin();
+    dirty_obj(s_label);
+    if (draw) label_draw();
+    if (show) lv_obj_remove_flag(s_label, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(s_label, LV_OBJ_FLAG_HIDDEN);
+    dirty_obj(s_label);
+    quiet_end(quiet);
+}
+
+static void label_ahead(void)
+{
+    int next = s_rim_want < 0 ? (int)s_rim_mood : (int)bot_rim_mood(s_rim_want);
+    bool swap = next != (int)s_rim_mood, settled = next == s_ahead_mood;
+    s_ahead_mood = next;
+    if (swap ? !settled : !s_label_dirty) return;
+    if (label_wanted((bot_mood_t)next) && next != s_scratch_mood) {
+        int64_t started = timing_now();
+        label_render((bot_mood_t)next, LETTERS_A_FRAME);
+        timing_add(SPAN_LABEL_AHEAD, timing_now() - started);
+    } else if (!swap) {
+        host_sync();
     }
 }
 
@@ -539,9 +663,10 @@ void bot_view_set_host(const ember_host_info_t *host)
     bool sub_changed = strcmp(host->sub, s_host.sub);
     if (!changed && !sub_changed) return;
     s_host = *host;
+    s_scratch_mood = s_letters_mood = -1;
     if (!changed && s_label_mood != BOT_WAITING && s_label_mood != BOT_DONE) return;
     s_label_dirty = true;
-    host_sync();
+    if (!s_frame) host_sync();
 }
 
 bool bot_view_icon_off(bool off, lv_area_t *a)
@@ -654,59 +779,12 @@ static void glint_draw_cb(lv_event_t *e)
     lv_draw_image(lv_event_get_layer(e), &d, &a);
 }
 
-static uint16_t *s_frame;
-static int s_open_r;
-static bot_view_painted_t s_painted;
-
-void bot_view_direct(uint16_t *frame, int radius, bot_view_painted_t painted)
+void bot_view_sweep(bot_view_sweep_t sweep, const lv_area_t *dots)
 {
-    s_frame = frame;
-    s_open_r = radius;
-    s_painted = painted;
-}
-
-static bool on_frame(const lv_area_t *a) { return a->x1 >= 0 && a->y1 >= 0 && a->x2 < SCREEN_W && a->y2 < SCREEN_H; }
-
-static bool under_badge(const lv_area_t *a)
-{
-    if (lv_obj_has_flag(s_badge_gap, LV_OBJ_FLAG_HIDDEN)) return false;
-    lv_area_t b;
-    lv_obj_get_coords(s_badge_gap, &b);
-    return a->x1 <= b.x2 && a->x2 >= b.x1 && a->y1 <= b.y2 && a->y2 >= b.y1;
-}
-
-static void glint_row(const lv_area_t *a, int y, int py, int px1, int px2, int ox, uint16_t color)
-{
-    const rim_image_t *rim = s_rim_image;
-    const ring_glint_box_t *b = &GLINT_ART[s_glint_idx].box;
-    if (px1 < a->x1 - ox) px1 = a->x1 - ox;
-    if (px2 > a->x2 - ox) px2 = a->x2 - ox;
-    int ry = py - rim->y, gy = py - b->y;
-    const uint16_t *base = ry >= 0 && ry < rim->h ? &rim->pixels[ry * rim->w] - rim->x : NULL;
-    const uint8_t *mask = gy >= 0 && gy < b->h ? &s_glint_mask[gy * b->w] - b->x : NULL;
-    uint16_t *out = &s_frame[y * SCREEN_W + ox];
-    for (int x = px1; x <= px2; x++) {
-        uint16_t c = base && x >= rim->x && x < rim->x + rim->w ? base[x] : 0;
-        uint8_t m = mask && x >= b->x && x < b->x + b->w ? mask[x] : 0;
-        out[x] = m ? lv_color_16_16_mix(color, c, m) : c;
-    }
-}
-
-static bool glint_paint(const lv_area_t *a, lv_point_t o)
-{
-    if (!s_frame || s_glint_idx < 0 || s_hint.on || s_tint.on || s_rim_dy || !s_rim_image || !on_frame(a) || under_badge(a)) return false;
-    const uint16_t color = lv_color_to_u16(lv_color_hex(ring_glint_color(mood_rgb(s_rim_mood), GLINT_MIX)));
-    const float in = (float)s_r - GLINT_REACH, out = (float)s_r + GLINT_REACH;
-    for (int y = a->y1; y <= a->y2; y++) {
-        int py = y - o.y;
-        float dy = (float)py + 0.5f - (float)CY, far = out * out - dy * dy, near = in * in - dy * dy;
-        if (far <= 0) continue;
-        int xo = (int)ceilf(sqrtf(far)), xi = near > 0 ? (int)sqrtf(near) : 0;
-        glint_row(a, y, py, (int)CX - xo, (int)CX - xi - 1, o.x, color);
-        glint_row(a, y, py, (int)CX + xi, (int)CX + xo - 1, o.x, color);
-    }
-    s_painted(a);
-    return true;
+    s_sweep = sweep;
+    s_sweep_dots = *dots;
+    s_live = sweep && s_badge_moves && !s_rim_dy && !s_rim_pose_dy;
+    s_badge_moves = false;
 }
 
 static float glint_head(int idx) { return (float)idx * 360.0f / GLINT_STEPS - 90.0f; }
@@ -722,7 +800,9 @@ static void glint_invalidate(int idx, int previous)
         int x = b->x + o.x, y = b->y + s_glint_dy + o.y;
         area_add(&a, &any, x, y, x + b->w - 1, y + b->h - 1);
     }
-    if (any && !glint_paint(&a, o)) lv_obj_invalidate_area(s_glint, &a);
+    if (!any) return;
+    if (recording()) dirty_arc((int)CX + o.x, (int)CY + s_glint_dy + o.y, (float)s_r - GLINT_REACH, (float)s_r + GLINT_REACH, &a);
+    else lv_obj_invalidate_area(s_glint, &a);
 }
 
 static void glint_hide(void)
@@ -885,9 +965,8 @@ static bool tint_sync(void)
     return true;
 }
 
-bool bot_view_tick(double t, bool wiping)
+static bool glint_tick(double t, bool wiping)
 {
-    rim_sync(t);
     bool hint = hint_sync();
     hint |= tint_sync();
     int lap = glint_enabled() ? -1 : lap_step(t);
@@ -896,7 +975,14 @@ bool bot_view_tick(double t, bool wiping)
         glint_hide();
         return hint;
     }
-    s_glint_dy = s_rim_dy;
+    if (s_glint_dy != s_rim_dy) {
+        if (s_glint_idx >= 0 && recording()) {
+            const ring_glint_box_t *b = &GLINT_ART[s_glint_idx].box;
+            lv_point_t o = origin();
+            dirty_add(&(lv_area_t){b->x + o.x, b->y + s_glint_dy + o.y, b->x + o.x + b->w - 1, b->y + s_glint_dy + o.y + b->h - 1});
+        }
+        s_glint_dy = s_rim_dy;
+    }
     int idx = lap >= 0 ? lap : glint_step(t);
     if (wiping && lap < 0 && s_glint_idx >= 0) {
         int next = (idx + 1) % GLINT_STEPS;
@@ -916,14 +1002,37 @@ bool bot_view_tick(double t, bool wiping)
     return true;
 }
 
+static void ring_place(bp_ring_t *out)
+{
+    const lv_point_t o = origin();
+    *out = s_rim_image->ring;
+    out->y += o.y + s_rim_dy;
+    for (int k = 0; k < out->n; k++)
+        for (int e = 0; e < 2; e++) {
+            if (out->edge[k].x1[e] > out->edge[k].x2[e]) continue;
+            out->edge[k].x1[e] += (int16_t)o.x;
+            out->edge[k].x2[e] += (int16_t)o.x;
+        }
+}
+
+static bool ring_begin(void)
+{
+    if (!s_rim_image || !lv_obj_is_visible(s_rim_canvas) || !(s_frame || (s_sweep && !s_rim_dy && !s_rim_pose_dy))) return false;
+    if (!s_ring_dirty) ring_place(&s_was);
+    s_ring_dirty = true;
+    return quiet_begin();
+}
+
 static void rim_canvas_show(void *ctx, void *buf)
 {
     (void)ctx;
     rim_image_t *img = buf;
+    bool quiet = ring_begin();
     s_rim_image = img;
     lv_canvas_set_buffer(s_rim_canvas, img->pixels, img->w, img->h, LV_COLOR_FORMAT_RGB565);
     lv_obj_set_pos(s_rim_canvas, img->x, img->y + s_rim_dy);
     lv_obj_invalidate(s_rim_canvas);
+    quiet_end(quiet);
 }
 
 static void rim_wake(void *ctx)
@@ -935,14 +1044,27 @@ static void rim_wake(void *ctx)
 static void rim_swapped(void *ctx, int key)
 {
     (void)ctx;
+    timing_add(SPAN_RIM_WAIT, timing_now() - s_rim_asked);
     s_rim_shape = key & BOT_RIM_TRIANGLE ? 1 : 0;
     s_rim_mood = bot_rim_mood(key);
     lv_obj_remove_flag(s_rim_canvas, LV_OBJ_FLAG_HIDDEN);
+    bool quiet = quiet_begin();
     lv_obj_set_style_bg_color(s_badge_dot, lv_color_hex(mood_rgb(s_rim_mood)), 0);
+    dirty_obj(s_badge_dot);
+    quiet_end(quiet);
     host_sync();
 }
 
 static const rim_slots_ops_t RIM_OPS = {.show = rim_canvas_show, .wake = rim_wake, .swapped = rim_swapped};
+
+void bot_view_direct(uint16_t *frame, int radius, bot_view_painted_t painted, bot_view_later_t later)
+{
+    s_later = later;
+    s_frame = frame;
+    s_open_r = radius;
+    s_painted = painted;
+    rim_slots_few(&s_slots, frame != NULL, &RIM_OPS);
+}
 
 static void rim_sync(double t)
 {
@@ -950,11 +1072,15 @@ static void rim_sync(double t)
     int v = rim_slots_sync(&s_slots, s_rim_want, s_rim_face, s_rim_ratio, t, &RIM_OPS);
     if (v == s_slots.shown && s_rim_pose_dy == s_rim_dy) return;
     if (v != s_slots.shown) rim_slots_show(&s_slots, v, &RIM_OPS);
+    bool quiet = s_rim_pose_dy != s_rim_dy ? ring_begin() : quiet_begin();
     if (s_rim_pose_dy != s_rim_dy) {
+        dirty_obj(s_label);
         s_rim_dy = s_rim_pose_dy;
         if (s_rim_image) lv_obj_set_pos(s_rim_canvas, s_rim_image->x, s_rim_image->y + s_rim_dy);
+        label_place();
+        dirty_obj(s_label);
     }
-    label_place();
+    quiet_end(quiet);
 }
 
 bool bot_view_rim_feed(bot_mood_t m, bool asleep, bool shown)
@@ -966,7 +1092,9 @@ bool bot_view_rim_feed(bot_mood_t m, bool asleep, bool shown)
 void bot_view_rim_pose(const bot_pose_t *p, double t)
 {
     if (!s_rim_task) return;
+    int was = s_rim_want;
     s_rim_want = bot_rim_key(p->mood, p->asleep);
+    if (s_rim_want != was) s_rim_asked = timing_now();
     s_rim_face = bot_rim_key(p->face, p->asleep);
     rim_sync(t);
 }
@@ -1022,57 +1150,239 @@ static void eye_raster(bot_raster_scratch_t *scratch, eye_job_t *j)
                             hw, 0xF4F4F2, 1.0f);
 }
 
-static lv_area_t s_eye_at[2];
-
-static bool eye_paint(const eye_job_t *j, const lv_area_t *was, const lv_area_t *now)
+static void eyes_show(const eye_job_t j[2])
 {
-    if (!s_frame || s_merge || s_wipe_on || s_offline_on || !on_frame(was) || !on_frame(now) || under_badge(was) || under_badge(now)) return false;
-    double far_x = fmax(fabs(now->x1 - CX), fabs(now->x2 + 1 - CX)), far_y = fmax(fabs(now->y1 - CY), fabs(now->y2 + 1 - CY));
-    double far = hypot(far_x, far_y);
-    if (far > EYE_RIM_R || (far > EYE_LABEL_R && now->y2 > CY + EYE_LABEL_Y)) return false;
-    const uint16_t color = lv_color_to_u16(lv_color_hex(0xF4F4F2));
-    for (int y = was->y1; y <= was->y2; y++) memset(&s_frame[y * SCREEN_W + was->x1], 0, (size_t)lv_area_get_width(was) * 2);
-    const uint8_t *m = j->eye->buf;
-    for (int y = now->y1; y <= now->y2; y++)
-        for (int x = now->x1; x <= now->x2; x++, m++)
-            if (*m) s_frame[y * SCREEN_W + x] = *m == 255 ? color : lv_color_16_16_mix(color, 0, *m);
-    lv_area_t a = *now;
-    bool any = true;
-    area_add(&a, &any, was->x1, was->y1, was->x2, was->y2);
-    s_painted(&a);
+    bool quiet = quiet_begin();
+    for (int e = 0; e < 2; e++) dirty_obj(s_eye[e].canvas);
+    for (int e = 0; e < 2; e++) {
+        canvas_t *eye = j[e].eye;
+        lv_canvas_set_buffer(eye->canvas, eye->buf, j[e].w, j[e].h, LV_COLOR_FORMAT_A8);
+        lv_obj_set_pos(eye->canvas, j[e].ox, j[e].oy);
+        lv_obj_invalidate(eye->canvas);
+        eye->x = j[e].ox;
+        eye->y = j[e].oy;
+    }
+    for (int e = 0; e < 2; e++) dirty_obj(s_eye[e].canvas);
+    quiet_end(quiet);
+}
+
+typedef struct {
+    bp_layers_t layers;
+    lv_draw_sw_mask_radius_param_t mask[2];
+    bool ringed;
+} paint_t;
+static paint_t s_paint;
+static EXT_RAM_BSS_ATTR bp_ring_t s_is;
+static atomic_int s_paint_px, s_paint_us;
+static EXT_RAM_BSS_ATTR bp_boxes_t s_job_boxes;
+static EXT_RAM_BSS_ATTR arc_t s_job_arcs[ARCS];
+static int s_job_arcs_n;
+
+static void disc_add(bp_disc_t *d, lv_obj_t *obj, uint32_t rgb, lv_draw_sw_mask_radius_param_t *mask)
+{
+    lv_area_t a;
+    lv_obj_get_coords(obj, &a);
+    *d = (bp_disc_t){0};
+    if (lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN) || lv_area_get_width(&a) < 2) return;
+    *d = (bp_disc_t){.x = a.x1, .y = a.y1, .d = lv_area_get_width(&a), .color = lv_color_to_u16(lv_color_hex(rgb)), .mask = mask};
+    lv_draw_sw_mask_radius_init(mask, &a, d->d / 2, false);
+}
+
+static void layers_begin(void)
+{
+    bp_layers_t *l = &s_paint.layers;
+    const lv_point_t o = origin();
+    lv_area_t a;
+    ring_place(&s_is);
+    *l = (bp_layers_t){.page = {o.x, o.y, o.x + SCREEN_W - 1, o.y + SCREEN_H - 1}, .rim = {s_rim_image->x + o.x, s_rim_image->y + s_rim_dy + o.y, s_rim_image->w, s_rim_image->h, s_rim_image->pixels}, .ring = &s_is};
+    if (s_hint.on) {
+        hint_area(&a);
+        l->hint = (bp_mask_t){a.x1, a.y1, s_hint.w, s_hint.h, s_hint.mask, lv_color_to_u16(lv_color_hex(USAGE_RED))};
+    }
+    if (s_glint_idx >= 0) {
+        const ring_glint_box_t *b = &GLINT_ART[s_glint_idx].box;
+        l->glint = (bp_mask_t){b->x + o.x, b->y + s_glint_dy + o.y, b->w, b->h, s_glint_mask, lv_color_to_u16(lv_color_hex(ring_glint_color(mood_rgb(s_rim_mood), GLINT_MIX)))};
+    }
+    disc_add(&l->disc[0], s_badge_gap, 0, &s_paint.mask[0]);
+    disc_add(&l->disc[1], s_badge_dot, mood_rgb(s_rim_mood), &s_paint.mask[1]);
+    for (int e = 0; e < 2; e++)
+        if (s_eye[e].w > 0) l->eye[e] = (bp_mask_t){s_eye[e].x + o.x, s_eye[e].y + o.y, s_eye[e].w, s_eye[e].h, s_eye[e].buf, lv_color_to_u16(lv_color_hex(0xF4F4F2))};
+    if (lv_obj_has_flag(s_label, LV_OBJ_FLAG_HIDDEN)) return;
+    lv_obj_get_coords(s_label, &a);
+    l->label.x = a.x1, l->label.y = a.y1, l->label.w = s_label_w, l->label.h = s_label_h;
+    l->label.px = s_label_buf;
+    l->label.a = (const uint8_t *)(s_label_buf + s_label_w * s_label_h);
+    l->label.ink = s_label_ink;
+}
+
+static void layers_end(void)
+{
+    for (int i = 0; i < 2; i++)
+        if (s_paint.layers.disc[i].d) lv_draw_sw_mask_free_param(&s_paint.mask[i]);
+}
+
+static int arc_row(const arc_t *r, uint16_t *out, int y)
+{
+    const float dy = (float)(y - r->y) + 0.5f, far = r->out * r->out - dy * dy, near = r->in * r->in - dy * dy;
+    int px = 0;
+    if (y < r->box.y1 || y > r->box.y2 || far <= 0) return 0;
+    int xo = (int)ceilf(sqrtf(far)), xi = r->in > 0 && near > 0 ? (int)sqrtf(near) : 0;
+    const int span[2][2] = {{r->x - xo, r->x - xi - 1}, {r->x + xi, r->x + xo - 1}};
+    for (int i = 0; i < 2; i++) {
+        int a = LV_MAX3(span[i][0], r->box.x1, 0), b = LV_MIN3(span[i][1], r->box.x2, SCREEN_W - 1);
+        if (a > b) continue;
+        bp_row(&s_paint.layers, out, y, a, b);
+        px += b - a + 1;
+    }
+    return px;
+}
+
+static void frame_rows(const void *job, int from, int end)
+{
+    (void)job;
+    const bp_boxes_t *b = &s_job_boxes;
+    int px = 0;
+    for (int y = from; y < end; y++) {
+        uint16_t *out = &s_frame[y * SCREEN_W];
+        for (int i = 0; i < b->n; i++) {
+            if (y < b->r[i].y1 || y > b->r[i].y2) continue;
+            bp_row(&s_paint.layers, out, y, b->r[i].x1, b->r[i].x2);
+            px += b->r[i].x2 - b->r[i].x1 + 1;
+        }
+        for (int i = 0; i < s_job_arcs_n; i++) px += arc_row(&s_job_arcs[i], out, y);
+        if (!s_paint.ringed) continue;
+        int x1[4], x2[4], n = bp_ring_spans(&s_was, &s_is, y, x1, x2);
+        for (int i = 0; i < n; i++) {
+            bp_row(&s_paint.layers, out, y, x1[i] < 0 ? 0 : x1[i], x2[i] < SCREEN_W ? x2[i] : SCREEN_W - 1);
+            px += x2[i] - x1[i] + 1;
+        }
+    }
+    atomic_fetch_add(&s_paint_px, px);
+}
+
+static void later_rows(int from, int end)
+{
+    int64_t started = timing_now();
+    frame_rows(NULL, from, end);
+    atomic_fetch_add(&s_paint_us, (int)(timing_now() - started));
+}
+
+static void later_end(bool last)
+{
+    layers_end();
+    if (!last) return;
+    timing_add(SPAN_FACE_LATE, atomic_load(&s_paint_us));
+    timing_add(SPAN_FACE_PX, atomic_load(&s_paint_px));
+}
+
+static void frame_paint(void)
+{
+    static const bot_view_rows_ops_t LATER = {8, layers_begin, later_rows, later_end};
+    int64_t started = timing_now();
+    bool later = s_later && s_later(&LATER);
+    s_paint.ringed = s_ring_dirty;
+    s_job_boxes = s_dirty;
+    memcpy(s_job_arcs, s_arcs, sizeof s_job_arcs);
+    s_job_arcs_n = s_arcs_n;
+    atomic_store(&s_paint_px, 0);
+    atomic_store(&s_paint_us, 0);
+    if (later) return;
+    layers_begin();
+    two_core_start(frame_rows, NULL, SCREEN_H, 8);
+    two_core_finish();
+    layers_end();
+    timing_add(SPAN_FACE_DRAW, timing_now() - started);
+    timing_add(SPAN_FACE_PX, atomic_load(&s_paint_px));
+}
+
+static void sweep_paint(uint16_t *out, const iris_rect_t *r)
+{
+    int w = r->x2 - r->x1 + 1;
+    for (int y = r->y1; y <= r->y2; y++, out += w) bp_row(&s_paint.layers, out - r->x1, y, r->x1, r->x2);
+}
+
+static bool plain(void)
+{
+    return !bot_face_named() && s_rim_image && s_label_opa == 255 && !s_merge && !s_wipe_on && !s_offline_on && !s_tint.on && lv_obj_is_visible(s_rim_canvas);
+}
+
+static bool sweep_begin(void)
+{
+    if (!s_swept || !plain()) return false;
+    layers_begin();
+    if (s_glint_idx >= 0 && s_drawn_glint != s_glint_idx) {
+        s_drawn_glint = s_glint_idx;
+        s_glint_changed = true;
+    }
     return true;
 }
 
-static bool s_eyes_moved;
-
-static void eyes_settle(void)
+static void sweep_end(bool sent)
 {
-    lv_display_t *disp = lv_obj_get_display(s_eye[0].canvas);
-    lv_display_enable_invalidation(disp, false);
-    lv_obj_update_layout(s_eye[0].canvas);
-    lv_display_enable_invalidation(disp, true);
-    s_eyes_moved = false;
+    if (sent) layers_end();
+    else if (s_swept) lv_obj_invalidate(s_glint);
+    s_ring_dirty = s_swept = false;
+    s_dirty.n = 0;
 }
 
-static void eye_show(const eye_job_t *j)
+static bool off_dots(bp_boxes_t *b)
 {
-    canvas_t *eye = j->eye;
-    lv_area_t *at = &s_eye_at[eye - s_eye], was = *at;
-    lv_point_t o = origin();
-    *at = (lv_area_t){j->ox + o.x, j->oy + o.y, j->ox + o.x + j->w - 1, j->oy + o.y + j->h - 1};
-    bool painted = eye_paint(j, &was, at);
-    lv_display_t *disp = lv_obj_get_display(eye->canvas);
-    if (!painted && s_eyes_moved) eyes_settle();
-    if (painted) lv_display_enable_invalidation(disp, false);
-    lv_canvas_set_buffer(eye->canvas, eye->buf, j->w, j->h, LV_COLOR_FORMAT_A8);
-    lv_obj_set_pos(eye->canvas, j->ox, j->oy);
-    lv_obj_invalidate(eye->canvas);
-    if (painted) {
-        s_eyes_moved = true;
-        lv_display_enable_invalidation(disp, true);
+    const lv_area_t d = {s_sweep_dots.x1 & ~1, s_sweep_dots.y1 & ~1, s_sweep_dots.x2 | 1, s_sweep_dots.y2 | 1};
+    bool met = false;
+    for (int i = 0; i < b->n; i++) {
+        const iris_rect_t r = b->r[i];
+        if (r.x2 < d.x1 || r.x1 > d.x2 || r.y2 < d.y1 || r.y1 > d.y2) continue;
+        const iris_rect_t part[] = {{r.x1, r.y1, r.x2, d.y1 - 1}, {r.x1, r.y1 > d.y1 ? r.y1 : d.y1, d.x1 - 1, r.y2 < d.y2 ? r.y2 : d.y2}, {r.x1, d.y2 + 1, r.x2, r.y2}};
+        if (r.x2 > d.x2 || b->n + 2 > BP_BOXES) return false;
+        met = true;
+        memmove(&b->r[i], &b->r[i + 1], (size_t)(--b->n - i) * sizeof r);
+        for (int k = 0; k < 3; k++) {
+            if (part[k].x1 > part[k].x2 || part[k].y1 > part[k].y2) continue;
+            memmove(&b->r[i + 1], &b->r[i], (size_t)(b->n++ - i) * sizeof r);
+            b->r[i++] = part[k];
+        }
+        i--;
     }
-    eye->x = j->ox;
-    eye->y = j->oy;
+    if (met) lv_obj_invalidate_area(s_glint, &d);
+    return true;
+}
+
+static void dirty_paint(void)
+{
+    static EXT_RAM_BSS_ATTR bp_boxes_t ring;
+    if (!s_dirty.n && !s_ring_dirty && !s_arcs_n) return;
+    ring.n = 0;
+    bool frame = s_frame && plain();
+    if (s_ring_dirty) {
+        ring_place(&s_is);
+        bp_ring_boxes(&s_was, &s_is, &ring);
+    }
+    if (frame) {
+        frame_paint();
+        for (int i = 0; i < s_arcs_n; i++) s_painted(&s_arcs[i].box);
+        for (int i = 0; i < s_dirty.n; i++) s_painted(&(lv_area_t){s_dirty.r[i].x1, s_dirty.r[i].y1, s_dirty.r[i].x2, s_dirty.r[i].y2});
+        for (int i = 0; i < ring.n; i++) s_painted(&(lv_area_t){ring.r[i].x1, ring.r[i].y1, ring.r[i].x2, ring.r[i].y2});
+        s_ring_dirty = false;
+    } else {
+        for (int i = 0; i < s_arcs_n; i++) dirty_add(&s_arcs[i].box);
+        s_arcs_n = 0;
+        for (int i = 0; i < s_dirty.n; i++) bp_box(&ring, s_dirty.r[i]);
+        static const bot_view_sweep_ops_t OPS = {sweep_begin, sweep_paint, sweep_end};
+        if (!s_frame && (s_ring_dirty || s_live) && s_sweep && plain() && off_dots(&ring) && s_sweep(ring.r, ring.n, &OPS)) {
+            s_swept = true;
+            return;
+        }
+        for (int i = 0; i < s_dirty.n; i++) lv_obj_invalidate_area(s_glint, &(lv_area_t){s_dirty.r[i].x1, s_dirty.r[i].y1, s_dirty.r[i].x2, s_dirty.r[i].y2});
+        if (s_ring_dirty) {
+            lv_area_t whole;
+            bool any = false;
+            for (int i = 0; i < ring.n; i++) area_add(&whole, &any, ring.r[i].x1, ring.r[i].y1, ring.r[i].x2, ring.r[i].y2);
+            if (any) lv_obj_invalidate_area(s_glint, &whole);
+        }
+        s_ring_dirty = false;
+    }
+    s_arcs_n = 0;
+    s_dirty.n = 0;
 }
 
 static void eye_task(void *arg)
@@ -1150,9 +1460,17 @@ static bool eyes_draw(const double ex[2][BOT_STROKE_MAX], const double ey[2][BOT
         eye_raster(&scratch, &s_eye_job[0]);
         eyes_wait();
     }
-    for (int e = 0; e < 2; e++) eye_show(&s_eye_job[e]);
-    if (s_eyes_moved) eyes_settle();
+    eyes_show(s_eye_job);
     return true;
+}
+
+bool bot_view_tick(double t, bool wiping)
+{
+    rim_sync(t);
+    label_ahead();
+    bool changed = glint_tick(t, wiping);
+    dirty_paint();
+    return changed;
 }
 
 void bot_view_chase(bool merge, bool wipe)
@@ -1168,6 +1486,7 @@ static void label_wipe_eyes(const lw_stroke_t ls[2], lv_area_t *a, bool *any)
     if (!lw_span(ls, 2, CX + s_label_sx, CY + s_rim_dy + s_label_sy, &from, &to, &outer) || outer < LABEL_WIPE_R) return;
     static uint16_t added[LW_BINS];
     int n = lw_add(&s_wipe, from, to, added, LW_BINS);
+    label_bins();
     uint8_t *alpha = (uint8_t *)(s_label_buf + s_label_w * s_label_h);
     int lx = LABEL_X + s_label_cx + s_label_sx, ly = LABEL_Y + s_label_cy + s_label_sy + s_rim_dy;
     for (int k = 0; k < n && k < LW_BINS; k++) {
@@ -1218,6 +1537,58 @@ static void eye_strokes(const bot_pose_t *p, bot_stroke_t st[2], double ex[2][BO
     }
 }
 
+static void circle_place(lv_obj_t *c, double x, double y, int r)
+{
+    lv_area_t was, to = {(int)lround(x) - r, (int)lround(y) - r, 0, 0};
+    bool shown = !lv_obj_has_flag(c, LV_OBJ_FLAG_HIDDEN);
+    if (shown && lv_obj_get_style_width(c, 0) == 2 * r && lv_obj_get_style_x(c, 0) == to.x1 && lv_obj_get_style_y(c, 0) == to.y1) return;
+    bool quiet = quiet_begin();
+    lv_obj_get_coords(c, &was);
+    lv_obj_set_size(c, 2 * r, 2 * r);
+    lv_obj_set_pos(c, to.x1, to.y1);
+    lv_obj_remove_flag(c, LV_OBJ_FLAG_HIDDEN);
+    if (quiet) {
+        lv_obj_update_layout(c);
+        lv_obj_get_coords(c, &to);
+        int r0 = shown ? lv_area_get_width(&was) / 2 : 0, cx = to.x1 + r, cy = to.y1 + r;
+        if (shown && (was.x1 + r0 != cx || was.y1 + r0 != cy)) {
+            dirty_add(&was);
+            dirty_add(&to);
+        } else {
+            int in = (r0 < r ? r0 : r) - 2, out = (r0 < r ? r : r0) + 1;
+            dirty_arc(cx, cy, (float)(in > 0 ? in : 0), (float)out, &(lv_area_t){cx - out, cy - out, cx + out - 1, cy + out - 1});
+        }
+    }
+    quiet_end(quiet);
+}
+
+static void circle_hide(lv_obj_t *c)
+{
+    if (lv_obj_has_flag(c, LV_OBJ_FLAG_HIDDEN)) return;
+    bool quiet = quiet_begin();
+    dirty_obj(c);
+    lv_obj_add_flag(c, LV_OBJ_FLAG_HIDDEN);
+    quiet_end(quiet);
+}
+
+static void badge_show(const bot_pose_t *p)
+{
+    static double was;
+    s_badge_moves |= p->badge != was;
+    was = p->badge;
+    if (p->badge <= 0.01) {
+        circle_hide(s_badge_gap);
+        circle_hide(s_badge_dot);
+        return;
+    }
+    double cx, cy;
+    bot_pose_t neutral = {.scale_x = 1, .scale_y = 1};
+    to_screen(&neutral, cos(M_PI / 4) * 0.98, sin(M_PI / 4) * 0.98, &cx, &cy);
+    cy += s_rim_dy;
+    circle_place(s_badge_gap, cx, cy, (int)lround(0.3 * p->badge * s_r));
+    circle_place(s_badge_dot, cx, cy, (int)lround(0.22 * p->badge * s_r));
+}
+
 void bot_view_prepare(const bot_pose_t *p)
 {
     static EXT_RAM_BSS_ATTR bot_stroke_t st[2];
@@ -1234,12 +1605,12 @@ bool bot_view_update_rows(const bot_pose_t *p, double t, int y1, int y2)
 
     s_rim_ratio = (float)(p->scale_y / p->scale_x);
     /* Even offsets only: the panel driver rounds areas to 2 px. */
-    /* Outline variants swap as one area in a single sweep (docs/features.md, bot face). */
     int dy = bot_rim_dy(p, s_r, HOP_SCALE);
     s_rim_pose_dy = dy;
     s_lap_on = p->lap;
     s_lap_at = p->lap_at;
     rim_sync(t);
+    if (s_label_late) host_sync();
 
     eye_strokes(p, st, ex, ey, width);
     bool visible = y1 <= 0 && y2 >= SCREEN_H - 1;
@@ -1252,25 +1623,10 @@ bool bot_view_update_rows(const bot_pose_t *p, double t, int y1, int y2)
             visible = (y + dy <= y2 && y + dy + h > y1) || (s_eye[e].h > 0 && old <= y2 && old + s_eye[e].h > y1);
         }
     }
-    if (visible && (s_merge || (glint_enabled() && !s_frame))) eyes_merged(ex, ey, st, width);
+    if (visible && (s_merge || (glint_enabled() && !recording()))) eyes_merged(ex, ey, st, width);
     bool drawn = (visible || !s_wipe_on) && eyes_draw(ex, ey, st, width, visible);
 
-    if (p->badge > 0.01) {
-        double cx, cy;
-        bot_pose_t neutral = {.scale_x = 1, .scale_y = 1};
-        to_screen(&neutral, cos(M_PI / 4) * 0.98, sin(M_PI / 4) * 0.98, &cx, &cy);
-        cy += s_rim_dy;
-        int gap = (int)lround(0.3 * p->badge * s_r), dot = (int)lround(0.22 * p->badge * s_r);
-        lv_obj_set_size(s_badge_gap, 2 * gap, 2 * gap);
-        lv_obj_set_pos(s_badge_gap, (int)lround(cx) - gap, (int)lround(cy) - gap);
-        lv_obj_set_size(s_badge_dot, 2 * dot, 2 * dot);
-        lv_obj_set_pos(s_badge_dot, (int)lround(cx) - dot, (int)lround(cy) - dot);
-        lv_obj_remove_flag(s_badge_gap, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_remove_flag(s_badge_dot, LV_OBJ_FLAG_HIDDEN);
-    } else {
-        lv_obj_add_flag(s_badge_gap, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(s_badge_dot, LV_OBJ_FLAG_HIDDEN);
-    }
+    badge_show(p);
     return drawn;
 }
 

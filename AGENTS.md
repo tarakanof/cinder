@@ -13,6 +13,8 @@ ESP-IDF firmware for the VIEWE round AMOLED knob: Ember's desk display (bot face
 - [`docs/firmware-plan.md`](docs/firmware-plan.md): pages, input model, build order. Read before adding a page or input.
 - [`docs/face-design.md`](docs/face-design.md): face design system, device rendering rules, next-session guide. Read before building a weather, music or bot-moment face.
 - [`docs/bot-review.md`](docs/bot-review.md): review of the bot face and the BotNext proposals, with measurements. Read before changing `bot_behavior.c` or `bot_view.c`.
+- [`docs/features.md`, bot face selection](docs/features.md#bot-face-selection-339-2026-12-30): Classic, Sol and Comet on the bot page: switching, text, fallback, limits. Read before changing `bot_face.c` or `components/bot_style`.
+- [`docs/bot-sol/README.md`](docs/bot-sol/README.md) and [`docs/bot-comet/README.md`](docs/bot-comet/README.md): the two renderers' APIs, tests and costs. Read before changing `components/bot_sol` or `components/bot_comet`.
 - [`design/faces/README.md`](design/faces/README.md): the face design sources (canvas export, gallery, generators). Read before editing anything under `design/faces/`.
 - `AGENTS.local.md` (gitignored; template `AGENTS.local.md.example`): toolchain notes, doc sources, notes location. Read before installing tools or editing `docs/enclosure.html`.
 
@@ -26,6 +28,15 @@ These protect the maintainer's paired knob, machine and secrets. Agents working 
 - Never print or commit `sdkconfig.secrets`, Wi-Fi passwords or tokens. Builds are secret-free; never upload a dev-seed build. Release images come only from CI (`tools/release.sh`); never upload a local build to channel `release`.
 - Install software only after the user approves it.
 - `vendor/` and `backup/` are local-only and git-ignored.
+
+## Bot page input
+
+Every gesture on the bot page has an owner. Check this list and `page_bot_input` before adding one.
+
+- Swipe left or right: the next or previous face, stored on the knob only. While a usage screen is open it steps the account instead, and turns do too.
+- Tap: the usage screens when Ember sends accounts, else a push. Push: the bot's hop. Turn: the bot looks. Long push: the mood demo.
+- Swipe up or down, push and turn: the page. The first input on a dark panel only wakes it; during a demo any input ends the demo.
+- Classic is the default and the fallback. No face starts a task or a timer, and only the shown one is drawn.
 
 ## Rules
 

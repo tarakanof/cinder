@@ -21,6 +21,8 @@ extern "C" {
 /* A longer gap between steps than this redraws the panel once. */
 #define BOT_SOL_JUMP_S 0.25
 #define BOT_SOL_PUSH_S 0.74
+/* Nothing of the aura is nearer to the centre than this, px. */
+#define BOT_SOL_AURA_IN 162
 /* Screen rows free for straight labels once bot_sol_label_alpha is above 0. */
 #define BOT_SOL_LABEL_Y1 238
 #define BOT_SOL_LABEL_Y2 350
@@ -43,6 +45,7 @@ typedef struct {
     float turn;           /* radians, clockwise; the aura takes the shorter way round */
     float level;          /* playback amplitude 0..1; 0, negative or NaN without sound */
     int areas;            /* most areas a step may return, 0 for the defaults */
+    bool hold_aura;       /* nobody sees the aura: it stays as drawn, and catches up area by area afterwards */
 } bot_sol_input_t;
 
 typedef struct {
@@ -73,9 +76,10 @@ typedef struct {
     bool started, night;
     float energy, flare, crown, restless;
     float level, angle, compact, sleep, alert;
-    float sine[BOT_SOL_KNOTS];
+    float sine[BOT_SOL_KNOTS + BOT_SOL_KNOTS / 4];
     int16_t want[BOT_SOL_KNOTS][4];
     int16_t held[BOT_SOL_KNOTS + 1][4];
+    uint16_t calm[BOT_SOL_KNOTS]; /* pixels free of a contour per 1/64 px of distance to it, in 1/65536 */
     uint8_t age[BOT_SOL_SECTORS];
     uint32_t core[BOT_SOL_SIZE];
     uint16_t polar_off[BOT_SOL_SIZE / 2 + 1];

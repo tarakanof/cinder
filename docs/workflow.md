@@ -199,15 +199,15 @@ idf.py -B build-release -D SDKCONFIG=build-release/sdkconfig -p <port> flash
 
 ## Dev tools (`firmware/tools/`)
 
-The port tools open it with raw termios and leave DTR/RTS alone; their effects are RAM only.
+The port tools open it with raw termios and leave DTR/RTS alone; their effects are RAM only, except a sideways swipe on the bot page (it stores the face).
 
 | Tool | Use |
 |---|---|
 | `snapshot.py --out x.png` | Screen as PNG (show the user, PR evidence) |
 | `chase.py --style full\|half [--fps N] [--laps N]` | Start a glint chase now (needs working mood); `--fps` sets the chase eye rate until a reboot |
-| `timing.py [--reset]` | Wipe finish and two following refreshes (`last_*`, `next_*`, `after_gap`), wipe preparation stages (`mid_*`, `host_label`), per-strip intervals and work (`frame_NN`, `prep_NN`, `draw_NN`, `gap_NN`), display timings (`switch`, `first_draw`, `wipe`, `wipe_prep`, `wipe_wait`, `wipe_gap`, `wipe_one`, `wipe_multi`, `wipe_io`, `wipe_cpu`, `wipe_last`, `reveal`, `large`, `full`), bot opening (`bot_setup`, `bot_pose`, `bot_tick`), setup stages (`pre_nav`, `nav`, `fx`, `poll`, `dispatch`, `moments`, `pose_calc`, `bot_bind`), weather cleanup (`wx_hide`, `wx_detach`, `wx_free`), weather (`wx_bake`, `wx_ready`), bot rim and music-face spans. Reports counts, average and maximum µs since boot or the last reset. See `features.md`, “Page wipes and bot hops” |
-| `reveal_stats.py LOG...` | Interval mean, p95, worst and late counts, pixels and transfers of page reveals, from saved `timing.py --reset` output (no port) |
-| `input.py push\|long\|turn\|touch\|page\|swipe_up\|swipe_down` | Simulate knob input (needs `CONFIG_CINDER_DEV_INPUT`, default on) |
+| `timing.py [--reset]` | Wipe finish and two following refreshes (`last_*`, `next_*`, `after_gap`), wipe preparation stages (`mid_*`, `host_label`), per-strip intervals and work (`frame_NN`, `prep_NN`, `draw_NN`, `gap_NN`), display timings (`switch`, `first_draw`, `wipe`, `wipe_prep`, `wipe_wait`, `wipe_gap`, `wipe_one`, `wipe_multi`, `wipe_io`, `wipe_cpu`, `wipe_last`, `reveal`, `large`, `full`), bot opening (`bot_setup`, `bot_pose`, `bot_tick`), setup stages (`pre_nav`, `nav`, `fx`, `poll`, `dispatch`, `moments`, `pose_calc`, `bot_bind`), weather cleanup (`wx_hide`, `wx_detach`, `wx_free`), weather (`wx_bake`, `wx_ready`, and its arrival after the reveal: [`arrive_*`](features.md#the-arrival-of-the-weather-page)), Sol and Comet (`face_step`, `face_draw` per drawn area, `face_px` pixels per step), bot rim and music-face spans. Reports counts, average and maximum µs since boot or the last reset. See `features.md`, “Page wipes and bot hops” |
+| `reveal_stats.py [--frames] LOG...` | Interval mean, p95, worst and late counts at 60, 50, 45, 40 and 30 Hz, pixels and transfers of page reveals, and with `--frames` every frame of the reveal, from saved `timing.py --reset` output (no port) |
+| `input.py push\|long\|turn\|touch\|page\|swipe_up\|swipe_down\|swipe_left\|swipe_right` | Simulate knob input (needs `CONFIG_CINDER_DEV_INPUT`, default on). A sideways swipe on the bot page changes the face, which the knob stores 2 s later |
 | `measure_view_latency.py` | Mood latency and idle traffic against Ember |
 | `gen_tool_marks.py` | Regenerate `components/bot/tool_marks.c` (venv; no port) |
 | `gen_title_font.py [TTF]` | Regenerate `main/font_title_bold.c`, the OTA face's bold title glyphs (Pillow; no port) |
@@ -224,6 +224,12 @@ and re-post every 10 s (Ember `docs/WORKFLOW.md` step 7).
 ## Display regression checks
 
 Run `firmware/test/host/run.sh` with LVGL present as described under Build and test. CI runs this suite. The eye test compares incremental frames to full redraws, follows two glint laps, and checks the display area submitted for a fixed 18-row wipe finish and a small gaze shift. The limits are 18,000 pixels for the last strip with glint and 12,000 pixels in one transfer for the resumed gaze. The measured reference is 17,736 and 11,524 pixels. These limits allow small alignment changes. A host test cannot establish panel frame rate or detect physical tearing.
+
+After a change to the iris's sending, `two_core.c` or a renderer's row split, also run `firmware/test/host/tsan.sh` (thread sanitizer, 13 minutes in one run beside other work, most of it in `bot_face poses`; [scope and the one suppression](features.md#transition-stalls-2026-12-30)) and `python3 firmware/tools/stack_walk.py firmware/build/cinder.elf two_core`.
+
+`firmware/test/host/paced.sh [other firmware directory]` estimates the frame times of returns to Sol and Comet on the knob from the pixels each frame draws and sends ([method and limits](features.md#comet-on-the-ring)). With `SCENES=120` it compares returns on all three faces with a constant mood, a new label and mood changes ([what it assumes](features.md#mood-changes-in-a-reveal)). With `REPLAY=70` it replays the knob run of 437680e, a second of every return with the first frames after the reveal, at costs taken from that run ([how it compares with the knob](features.md#the-knob-run-at-437680e)). With `LANDINGS=70` it replays the run of 2b8316d on Classic: the mood changes in the frame that opens the page, so the outline, the badge and the settle meet the end of the reveal and the first two frames after it ([how it compares](features.md#the-knob-run-at-2b8316d)). `EXITS=10` replays the exits from Weather to Comet of build `d3e7785d` ([what it shows](features.md#leaving-weather-for-comet)), and `LATE_S=0.1` with it brings the mood that many seconds later ([why](features.md#a-late-status-at-a-small-radius)). With `WEATHER=20` it replays the arrival of the weather page after the reveal on all seven faces, 20 visits a look, also for an older firmware directory ([what its costs rest on](features.md#the-arrival-of-the-weather-page)). `WEATHER_EXITS=1` with it times keeping the page on a turn instead, in the arrival, at rest and in a fade, on this computer ([what it shows](features.md#exit-timing-of-the-weather-page)). It checks nothing, reads low in Comet's slowest frames and does not replace a knob run.
+
+`python3 firmware/test/host/iris_time.py LOG` reads saved timing logs instead: it gives each frame of a reveal its radius, says where the time of the ring goes, and replays the reveals with the sending of fcdb66c and with today's ([what it shows and its limits](features.md#the-widest-ring)). For an exit over 33 ms it also gives the measured gap minus the modelled saving. Give it logs of fcdb66c or older for that. It takes up to a minute a log; run several side by side. With `--late` it fits nothing and takes any build's logs: it counts the exits whose new pose came late and lists their frames, the slowest frame of each exit over 30 ms and every frame that draws well above others at its radius. It names incomplete replies with their longest known gap and exits whose frames could not be rebuilt, and ends with the result over all logs given. `--swaps` gives the cost of the frame that shows Classic's new outline, apart for exits with and without a new label ([why](features.md#classics-new-outline-in-a-reveal)). `--poses` gives the same counts of complete exits and late poses without any time, to decide on more exits ([how to read both](features.md#the-widest-ring)).
 
 For the paired knob, follow the live-device rules before testing. The following optional measurement switches pages over USB. It uses the current app and resets only timing counters. Start on the working bot with weather one step forward, set `port` to the verified knob port, and run from the repo root. Use the same weather scene, bot mood and dwell sequence when comparing builds. Stop if the visible page order or mood changes. Do not replay an unacknowledged input until a snapshot confirms the current page.
 
@@ -249,3 +255,23 @@ For the paired knob, follow the live-device rules before testing. The following 
 ```
 
 The checker reads saved text offline. It ignores weather-only windows and rejects incomplete or mixed returns. Check for exactly one weather hide, bot setup, switch, final redraw and each of the next two pixel gaps. Each gap has a 1/60 s budget. Default warning thresholds are 75% on time for the first gap and 40% for both together, based on the earlier 45/60 and 27/60 results in [the post-wipe measurements](features.md#first-animation-frame-after-the-wipe-2026-12-29). These are regression thresholds, not the target frame rate. Exit 1 means a threshold was missed. Exit 2 means insufficient data or invalid arguments. Override with `--min-returns`, `--min-first-pct` and `--min-both-pct`. Repeat an unexpected result and inspect `wx_ready`, `next_idle`, `next_prep`, `next_wait`, `next_draw` and `after_gap` before attributing it to a code change.
+
+## Drawing cost
+
+`firmware/test/host/cost/run.sh` estimates what Sol, Comet, the iris and Classic's stroke rasteriser cost on the knob without a knob. It compiles them with the ESP32-S3 compiler, turns the machine code into C (`s3_to_c.py`), runs that on the host and adds up cycles: one per instruction plus load, multiply, float, branch and call delays. It leaves out cache misses, PSRAM time, LVGL and the display link. Each picture is compared with the same code run natively, and a pixel more than three levels off fails the run: then the translation is wrong, and so are the cycles. It also prices the iris: mixing the ring at three radii, on one core, and the weather page (`weather.c`): two steps of its arrival, a whole page, the page kept for the iris, the mercury and the forecast drop. `classic.c` prices the frame in which Classic's outline changes: the search for its areas, its label and the painting, with LVGL's own circle mask, so it needs LVGL in `managed_components`. `twins.c` checks the translator on two same-named functions and a long loop. Source the ESP-IDF script first; without the compiler it skips. The host suite and CI run it, and it fails when a scene goes over its budget in `cost.c`. Raise a budget only with a reason in the PR.
+
+```sh
+firmware/test/host/cost/run.sh                                  # this checkout, against the budgets
+COST_FUNCTIONS=1 firmware/test/host/cost/run.sh                 # also the most expensive functions
+mkdir /tmp/old && git archive a9806b2 firmware/components | tar x -C /tmp/old
+firmware/test/host/cost/run.sh /tmp/old/firmware                # another version, no budgets
+```
+
+## Look against another version
+
+`firmware/test/host/look/run.sh <other firmware directory>` draws 84 poses a face (six moods and the alert, four lid positions, three gazes) with both versions on the host and prints how many pixels differ and by how many RGB565 levels. Sound, pushes and the knob's turn are not in it.
+
+```sh
+mkdir /tmp/old && git archive a9806b2 firmware/components | tar x -C /tmp/old
+firmware/test/host/look/run.sh /tmp/old/firmware
+```

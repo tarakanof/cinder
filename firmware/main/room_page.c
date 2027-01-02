@@ -19,6 +19,7 @@
 #include "lvgl.h"
 #include "page_canvas.h"
 #include "page_frame.h"
+#include "page_fx.h"
 #include "room_face.h"
 #include "room_mod.h"
 #include "wx_paint.h"
@@ -337,7 +338,7 @@ void page_room_frame(const page_frame_t *f)
     room_view(&r, now, face, dim_ctl_panel_level(), &v);
     if (!ready(face, !v.have, mask)) return;
     double dt = isfinite(f->dt) && f->dt > 0 ? f->dt : 0;
-    if (wx_shift_tick(&s_shift, &WX_SHIFT_SQUARE, dt)) shift_root();
+    if (wx_shift_tick(&s_shift, &WX_SHIFT_SQUARE, page_fx_drift_dt(dt))) shift_root();
     paint(&v);
     s_t += dt;
     show_obj(s_root, true);

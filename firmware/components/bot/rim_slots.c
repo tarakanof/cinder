@@ -27,6 +27,7 @@ void rim_slots_init(rim_slots_t *s, void *const buf[RIM_SLOTS])
     atomic_init(&s->base_gen, UINT_MAX);
     atomic_init(&s->own, false);
     atomic_init(&s->vars, true);
+    atomic_init(&s->few, false);
     rim_beat_init(&s->beat);
 }
 
@@ -36,7 +37,7 @@ void rim_slots_run(rim_slots_t *s, rim_slots_raster_t raster, void (*yield)(void
     int shape, tone;
     if (!rim_job_take(&s->job, &gen, &shape, &tone)) return;
     if (!atomic_load(&s->own) && atomic_load(&s->base_gen) != gen) {
-        raster(ctx, s->buf[RIM_SLOT_SPARE], shape, tone, 1.0f, 1.0f);
+        if (!raster(ctx, s->buf[RIM_SLOT_SPARE], gen, shape, tone, 1.0f, 1.0f)) return;
         RS_RACE_POINT(s, 1);
         atomic_store(&s->base_gen, gen);
         RS_RACE_POINT(s, 2);
@@ -44,10 +45,11 @@ void rim_slots_run(rim_slots_t *s, rim_slots_raster_t raster, void (*yield)(void
     }
     for (int k = 0; k < RIM_SLOTS - 1; k++) {
         if (!rim_job_live(&s->job, gen) || !atomic_load(&s->vars)) break;
+        if (k >= 2 && atomic_load(&s->few)) break;
         int v = s->order[k];
         if (atomic_load(&s->var_gen[v]) == gen || (v == RIM_SLOT_SPARE && !atomic_load(&s->own))) continue;
         RS_RACE_POINT(s, 3);
-        raster(ctx, s->buf[v], shape, tone, s->sx[v], s->sy[v]);
+        if (!raster(ctx, s->buf[v], gen, shape, tone, s->sx[v], s->sy[v])) return;
         RS_RACE_POINT(s, 4);
         atomic_store(&s->var_gen[v], gen);
         yield(ctx);
@@ -90,6 +92,11 @@ bool rim_slots_feed(rim_slots_t *s, int key, bool shown, const rim_slots_ops_t *
     if (!shown) atomic_store(&s->vars, false);
     s->beat.off = !shown;
     return rim_beat_ready(&s->beat, (int)bot_rim_mood(key), base_ready(s));
+}
+
+void rim_slots_few(rim_slots_t *s, bool few, const rim_slots_ops_t *ops)
+{
+    if (atomic_exchange(&s->few, few) && !few && s->beat.job >= 0) ops->wake(ops->ctx);
 }
 
 static bool still(float ratio) { return fabsf(ratio - 1.0f) < 0.015f; }

@@ -4194,7 +4194,26 @@ static void test_done_reward(void)
     CHECK(!any && idle_after, "working ring off: no lap, and nothing keeps the frame rate up for it");
 }
 
-static void rs_wake_nop(void *ctx) { (void)ctx; }
+static int s_wakes;
+static void rs_wake_nop(void *ctx) { (void)ctx, s_wakes++; }
+static void rs_show_nop(void *ctx, void *buf) { (void)ctx, (void)buf; }
+static void rs_yield_nop(void *ctx) { (void)ctx; }
+static rim_slots_t *s_replaced;
+static int s_replace;
+static bool rs_count(void *ctx, void *buf, unsigned gen, int shape, int tone, float sx, float sy)
+{
+    (void)buf, (void)shape, (void)tone, (void)sx;
+    int *drawn = ctx, slot = RIM_SLOT_SPARE;
+    for (int v = 0; v < RIM_SLOTS; v++) {
+        double x, y;
+        bot_rim_variant(v - RIM_SLOT_BASE, &x, &y);
+        if ((float)y == sy) slot = v;
+    }
+    if (s_replace && !--s_replace) rim_job_new(&s_replaced->job, 0, BOT_WORKING);
+    if (!rim_job_live(&s_replaced->job, gen)) return false;
+    drawn[slot == RIM_SLOT_BASE ? RIM_SLOT_SPARE : slot]++;
+    return true;
+}
 
 static void test_rim_beat(void)
 {
@@ -4334,6 +4353,40 @@ static void test_rim_beat(void)
     bool off = sl.beat.off;
     rim_slots_feed(&sl, idle, true, &ops);
     CHECK(off && !sl.beat.off, "rim_slots_feed tells the beat whether the bot page shows");
+
+    static int drawn[RIM_SLOTS];
+    s_replaced = &sl;
+    rim_slots_few(&sl, true, &ops);
+    rim_slots_sync(&sl, idle, idle, 1.0f, 0, &ops);
+    ops.show = rs_show_nop;
+    rim_slots_run(&sl, rs_count, rs_yield_nop, drawn);
+    int few = 0, all = 0;
+    for (int v = 0; v < RIM_SLOTS; v++) few += drawn[v];
+    CHECK(few == 3 && drawn[RIM_SLOT_SPARE] == 1 && drawn[RIM_SLOT_BASE - 1] == 1 && drawn[RIM_SLOT_BASE + 1] == 1, "few: the base, -1 and +1 (%d outlines)", few);
+    s_wakes = 0;
+    rim_slots_few(&sl, true, &ops);
+    CHECK(!s_wakes, "few twice wakes nobody");
+    rim_slots_few(&sl, false, &ops);
+    CHECK(s_wakes == 1, "the rest wakes the task");
+    rim_slots_run(&sl, rs_count, rs_yield_nop, drawn);
+    for (int v = 0; v < RIM_SLOTS; v++) all += drawn[v];
+    CHECK(all == RIM_SLOTS - 1, "then the others, none twice (%d outlines)", all);
+
+    rim_job_new(&sl.job, 0, BOT_WAITING);
+    unsigned stale = rim_job_gen(&sl.job);
+    memset(drawn, 0, sizeof drawn);
+    s_replace = 2;
+    rim_slots_run(&sl, rs_count, rs_yield_nop, drawn);
+    all = 0;
+    for (int v = 0; v < RIM_SLOTS; v++) all += drawn[v];
+    CHECK(rim_job_gen(&sl.job) == stale + 1 && all == 1, "a new mood stops the outline of the old one half way (%d finished)", all);
+    int kept = 0;
+    for (int v = 0; v < RIM_SLOTS; v++) kept += atomic_load(&sl.var_gen[v]) == stale + 1;
+    CHECK(!kept && atomic_load(&sl.base_gen) != stale + 1, "a stopped outline is not ready");
+    memset(drawn, 0, sizeof drawn);
+    s_replace = 1;
+    rim_slots_run(&sl, rs_count, rs_yield_nop, drawn);
+    CHECK(atomic_load(&sl.base_gen) != rim_job_gen(&sl.job) && atomic_load(&sl.base_gen) != rim_job_gen(&sl.job) - 1, "nor is a stopped base");
 }
 
 typedef struct {
@@ -4451,22 +4504,28 @@ void rs_race_point(rim_slots_t *s, int at)
     m_race();
 }
 
-static void m_raster(void *ctx, void *buf, int shape, int tone, float sx, float sy)
+static bool m_raster(void *ctx, void *buf, unsigned gen, int shape, int tone, float sx, float sy)
 {
     (void)ctx;
     fake_buf_t *f = buf;
-    unsigned gen = rim_job_gen(&M.s.job);
     if (sx != 1.0f || sy != 1.0f) {
         M.off_vars += M.off_frames >= 3;
         M.on_vars += M.off_frames == 0;
     }
     f->writing = true;
-    for (int i = 0; i < M.raster_frames; i++) m_give(0);
-    M.replaced += rim_job_gen(&M.s.job) != gen;
+    f->key = -2;
+    for (int i = 0; i < M.raster_frames; i++) {
+        m_give(0);
+        if (rim_job_live(&M.s.job, gen)) continue;
+        M.replaced++;
+        f->writing = false;
+        return false;
+    }
     f->key = tone | (shape ? BOT_RIM_TRIANGLE : 0);
     f->sx = sx;
     f->sy = sy;
     f->writing = false;
+    return true;
 }
 
 static void m_yield(void *ctx)

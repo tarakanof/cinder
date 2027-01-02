@@ -43,6 +43,14 @@ esp_err_t config_store_apply_settings(const char *json, uint32_t ver);
 int config_store_wifi_channel(void);
 void config_store_set_wifi_channel(int channel);
 
+/* The bot page's face, a bot_style_t; 0 (Classic) when none is stored. Reads NVS. */
+int config_store_bot_style(void);
+/* Any task: the face config_store_flush_bot_style stores next. Only the last one counts. */
+void config_store_want_bot_style(int style);
+/* Writes a wanted face, if any; one task only, with an internal stack, as every NVS writer here. Call it often: a failed write is
+   tried again after 10 s, then at doubling waits, six times in all, unless a newer face is wanted or the store was erased. */
+void config_store_flush_bot_style(void);
+
 esp_err_t config_store_clear_settings(void);
 
 /* Wi-Fi driver state and the reboot are the caller's. Under the save lock; afterwards the published settings are empty and every update is refused until the reboot. */

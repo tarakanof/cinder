@@ -356,6 +356,13 @@ static void test_sheets(void)
         wx_rain_t snow = mod;
         snow.kind = WX_PRECIP_SNOW;
         CHECK(wx_sheet_frames(&snow, s) == 2 * frames, "snow falls at half speed");
+        int off = 0;
+        for (int k = 0; k < 4 * frames; k++) {
+            wx_rain_frame_t f;
+            wx_rain_frame(&snow, k, &f);
+            off += f.off[s] != (int)lround((double)WX_SHEET_PERIOD * ((k + wx_sheet(s)->delay_frames) % (2 * frames)) / (2 * frames)) % WX_SHEET_PERIOD;
+        }
+        CHECK(!off, "sheet %d: %d offsets are not the rounded ones", s, off);
     }
 }
 

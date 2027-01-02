@@ -45,6 +45,9 @@ static int s_level = 128;
 static _Atomic int64_t s_now_us = 1000000000;
 static lv_display_t *s_disp;
 
+static bool s_revealing;
+double page_fx_drift_dt(double dt) { return s_revealing ? 0 : dt; }
+
 int64_t esp_timer_get_time(void)
 {
     if (!pthread_equal(pthread_self(), s_main)) {

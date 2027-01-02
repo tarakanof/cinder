@@ -9,6 +9,7 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_mac.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "nvs.h"
@@ -23,6 +24,11 @@ static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 static atomic_bool s_has_device, s_has_url;
 static atomic_uint s_token_gen, s_ks_gen;
 static atomic_int s_poll_ms = 2000;
+static atomic_int s_bot_style = -1;
+static struct {
+    int style, fails;
+    int64_t at;
+} s_style_retry = {.style = -1};
 static SemaphoreHandle_t s_save_mu;
 static bool s_erased;
 
@@ -88,6 +94,9 @@ static void load(cfg_t *c)
 }
 
 #define KEY_WIFI_CH "wifi_ch"
+#define KEY_BOT_STYLE "bot_style"
+#define STYLE_RETRY_US (10 * 1000000LL)
+#define STYLE_TRIES 6
 
 static cfg_read_t dev_id_read(void)
 {
@@ -406,6 +415,60 @@ void config_store_set_wifi_channel(int channel)
         nvs_close(h);
     }
     xSemaphoreGive(s_save_mu);
+}
+
+static esp_err_t bot_style_read(int *style)
+{
+    nvs_handle_t h;
+    uint8_t v = 0;
+    *style = 0;
+    esp_err_t err = nvs_open(CFG_NAMESPACE, NVS_READONLY, &h);
+    if (err == ESP_OK) {
+        err = nvs_get_u8(h, KEY_BOT_STYLE, &v);
+        if (err == ESP_OK) *style = v;
+        nvs_close(h);
+    }
+    return err == ESP_ERR_NVS_NOT_FOUND ? ESP_OK : err;
+}
+
+static esp_err_t bot_style_write(int style)
+{
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(CFG_NAMESPACE, NVS_READWRITE, &h);
+    if (err != ESP_OK) return err;
+    err = nvs_set_u8(h, KEY_BOT_STYLE, (uint8_t)style);
+    if (err == ESP_OK) err = nvs_commit(h);
+    nvs_close(h);
+    return err;
+}
+
+int config_store_bot_style(void)
+{
+    int style;
+    bot_style_read(&style);
+    return style;
+}
+
+void config_store_want_bot_style(int style) { atomic_store(&s_bot_style, style); }
+
+void config_store_flush_bot_style(void)
+{
+    int style = atomic_load(&s_bot_style);
+    if (style < 0 || (style == s_style_retry.style && esp_timer_get_time() < s_style_retry.at)) return;
+    xSemaphoreTake(s_save_mu, portMAX_DELAY);
+    int fails = style == s_style_retry.style ? s_style_retry.fails : 0, stored;
+    esp_err_t err = ESP_OK;
+    if (!s_erased && (fails || bot_style_read(&stored) != ESP_OK || stored != style)) err = bot_style_write(style);
+    if (err != ESP_OK && ++fails < STYLE_TRIES) {
+        s_style_retry.style = style;
+        s_style_retry.fails = fails;
+        s_style_retry.at = esp_timer_get_time() + (STYLE_RETRY_US << (fails - 1));
+    } else {
+        s_style_retry.style = -1;
+        atomic_compare_exchange_strong(&s_bot_style, &style, -1);
+    }
+    xSemaphoreGive(s_save_mu);
+    if (err != ESP_OK) ESP_LOGW(TAG, "bot face not saved, try %d of %d: %s", fails, STYLE_TRIES, esp_err_to_name(err));
 }
 
 static esp_err_t clear_settings_blob(void)

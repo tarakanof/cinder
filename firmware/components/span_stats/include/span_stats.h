@@ -3,9 +3,9 @@
 #include <stdint.h>
 
 #define SPAN_GAPS 30
-#define SPAN_STRIPS 12
+#define SPAN_STRIPS 24
 
-/* Microseconds, except SPAN_WIPE_PX and SPAN_IRIS_NEW_PX (pixels) and SPAN_WIPE_SENDS (transfers), per refresh. */
+/* Microseconds, except SPAN_WIPE_PX, SPAN_IRIS_NEW_PX, SPAN_FACE_PX and SPAN_ARRIVE_PX (pixels) and SPAN_WIPE_SENDS (transfers), per refresh. */
 typedef enum {
     SPAN_UPDATE,
     SPAN_FADE,
@@ -57,6 +57,7 @@ typedef enum {
     SPAN_MID_TICK,
     SPAN_MID_FX,
     SPAN_HOST_LABEL,
+    SPAN_LABEL_AHEAD,
     SPAN_LAST_PREP,
     SPAN_LAST_WAIT,
     SPAN_LAST_IO,
@@ -74,12 +75,30 @@ typedef enum {
     SPAN_NEXT_PLAIN,
     SPAN_NEXT_EMPTY,
     SPAN_AFTER_GAP,
+    SPAN_AFTER_IDLE,
+    SPAN_AFTER_PREP,
+    SPAN_AFTER_DRAW,
     SPAN_IRIS_KEEP,
     SPAN_IRIS_MIX,
     SPAN_IRIS_NEW,
     SPAN_IRIS_NEW_PX,
     SPAN_WIPE_PX,
     SPAN_WIPE_SENDS,
+    SPAN_FACE_STEP,
+    SPAN_FACE_DRAW,
+    SPAN_FACE_PX,
+    SPAN_FACE_LATE,
+    SPAN_SWEEP,
+    SPAN_RIM_WAIT,
+    SPAN_WX_LATE,
+    SPAN_ARRIVE_FRAME,
+    SPAN_ARRIVE_GAP,
+    SPAN_ARRIVE_BUSY,
+    SPAN_ARRIVE_PREP,
+    SPAN_ARRIVE_DRAW,
+    SPAN_ARRIVE_PX,
+    SPAN_KEEP_PAINT,
+    SPAN_REVEAL_LAG,
     SPAN_STRIP_GAP,
     SPAN_STRIP_PREP = SPAN_STRIP_GAP + SPAN_GAPS,
     SPAN_STRIP_DRAW = SPAN_STRIP_PREP + SPAN_STRIPS,

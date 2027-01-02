@@ -546,8 +546,9 @@ def walk_task(g, cfg, t):
     g.cut = {x for n in leaves for x in g.addrs(n)}
     path = g.worst(entry, {}, [], {})
     best, recur, head = path[0], 0, None
+    seen = g.reach(entry)
     for r in cfg.get('recursion', []):
-        for h in g.addrs(r['head']):
+        for h in seen.intersection(g.addrs(r['head'])):
             extra = (r['depth'] - 1) * sum(g.funcs[x]['frame'] or 0 for n in r['cycle'] for x in g.addrs(n))
             w = g.through(entry, h, g.worst(h, {}, [], {}), {}, [], {})
             if w[0] is not None and w[0] + extra > best + recur:

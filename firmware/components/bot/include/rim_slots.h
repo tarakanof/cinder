@@ -31,12 +31,13 @@ typedef struct {
     int order[RIM_SLOTS - 1];
     atomic_uint var_gen[RIM_SLOTS];
     atomic_uint base_gen;
-    atomic_bool own, vars;
+    atomic_bool own, vars, few;
     rim_beat_t beat;
     int shown;
 } rim_slots_t;
 
-typedef void (*rim_slots_raster_t)(void *ctx, void *buf, int shape, int tone, float sx, float sy);
+/* False: it stopped half way because rim_job_live(job, gen) no longer holds; the slot stays unready. */
+typedef bool (*rim_slots_raster_t)(void *ctx, void *buf, unsigned gen, int shape, int tone, float sx, float sy);
 
 void rim_slots_init(rim_slots_t *s, void *const buf[RIM_SLOTS]);
 /* rim task, once woken: the job's base into the spare slot while it is not swapped, then its missing variants, until
@@ -45,6 +46,8 @@ void rim_slots_run(rim_slots_t *s, rim_slots_raster_t raster, void (*yield)(void
 /* LVGL task, every frame on any page, before bot_pose: bot_rim_ready's input for key's (bot_rim_key) mood. shown: the bot
    page shows; off it the task renders bases only, and showing it again wakes the task for the variants. */
 bool rim_slots_feed(rim_slots_t *s, int key, bool shown, const rim_slots_ops_t *ops);
+/* LVGL task: true leaves the variants beyond -1 and +1 for later, false wakes the task for them. */
+void rim_slots_few(rim_slots_t *s, bool few, const rim_slots_ops_t *ops);
 /* LVGL task, on the bot page: the pose's outline (want), its face's (face), height/width ratio and time; swaps when the
    face asks and the base is ready. Returns the slot to show (rim_slots_show). */
 int rim_slots_sync(rim_slots_t *s, int want, int face, float ratio, double t, const rim_slots_ops_t *ops);

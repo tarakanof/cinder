@@ -11,8 +11,9 @@ void wj_race_point(wx_job_t *j, int at);
 void wx_job_init(wx_job_t *j, wx_job_io_t *io)
 {
     atomic_store(&j->state, WX_JOB_IDLE);
-    j->visible = j->bufs = j->baked = j->seen = j->held = j->attached = j->out = j->cut = false;
+    j->visible = j->bufs = j->baked = j->seen = j->held = j->attached = j->out = j->cut = j->opening = false;
     j->opa = 255;
+    j->late = 0;
     j->retry = j->fade = 0;
     j->io = io;
 }
@@ -69,6 +70,7 @@ static int fade_in(wx_job_t *j, double dt)
 
 int wx_job_step(wx_job_t *j, const wx_temp_t *t, double dt)
 {
+    j->late = 0;
     if (j->held || !j->visible) return park(j);
     if (!isfinite(dt) || dt < 0) dt = 0;
     if (!j->bufs) {
@@ -78,6 +80,10 @@ int wx_job_step(wx_job_t *j, const wx_temp_t *t, double dt)
         return WX_DO_ACQUIRE;
     }
     int s = atomic_load(&j->state);
+    if (j->opening && j->attached && !j->cut && !j->out) {
+        j->late = wx_temp_bake_kind(t, &j->io->key);
+        if (j->late || s == WX_JOB_DONE) return fade_in(j, dt);
+    }
     if (s == WX_JOB_DONE) {
         j->io->key = j->io->in;
         j->baked = j->seen = j->attached = true;
@@ -116,6 +122,10 @@ int wx_job_step(wx_job_t *j, const wx_temp_t *t, double dt)
 }
 
 void wx_job_cut(wx_job_t *j) { j->cut = true; }
+
+void wx_job_opening(wx_job_t *j, bool on) { j->opening = on; }
+
+int wx_job_late(const wx_job_t *j) { return j->late; }
 
 int wx_job_face(const wx_job_t *j) { return j->baked && j->seen ? j->io->key.face : -1; }
 

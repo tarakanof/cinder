@@ -54,6 +54,7 @@
    "lv_image_event",
    "lv_arc_event",
    "glint_draw_cb",
+   "face_event",
    "wipe_draw_cb",
    "music_draw_cb",
    "input_route_touch_cb",
@@ -69,6 +70,7 @@
    "lv_image_event",
    "lv_arc_event",
    "glint_draw_cb",
+   "face_event",
    "wipe_draw_cb",
    "music_draw_cb",
    "input_route_touch_cb",
@@ -140,6 +142,26 @@
   "call_flush_cb": [
    "display_manager_flush_cb_v9",
    "keep_cb"
+  ],
+  "feed$part$0": [
+   "display_manager_flush_cb_v9"
+  ],
+  "due_block": [
+   "job_rows",
+   "later_rows"
+  ],
+  "mix_rows": [
+   "sweep_paint"
+  ],
+  "page_rows": [
+   "sweep_paint"
+  ],
+  "two_core_step": [
+   "draw_rows",
+   "due_blocks",
+   "frame_rows",
+   "mix_rows",
+   "page_rows"
   ],
   "lv_indev_read$part$0": [
    "tp_read"
@@ -664,9 +686,9 @@
    "entry": "rim_task",
    "stack": 2560
   },
-  "iris": {
-   "entry": "half_task",
-   "stack": 2560
+  "two_core": {
+   "entry": "helper_task",
+   "stack": 4096
   },
   "wxbake": {
    "entry": "bake_task",

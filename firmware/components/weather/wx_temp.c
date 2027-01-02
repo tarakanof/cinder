@@ -91,6 +91,12 @@ static const char *sky_word(const wx_look_t *l, int band, bool has_cloud, bool n
     return BANDS[night][0];
 }
 
+float wx_temp_frac(const wx_temp_t *t, const wx_temp_t *ring)
+{
+    float f = (float)(t->value - ring->lo) / (float)(ring->hi - ring->lo);
+    return f < 0 ? 0 : f > 1 ? 1 : f;
+}
+
 void wx_temp_from(const wx_obs_t *o, wx_temp_t *t) { wx_temp_from_shown(o, NULL, t); }
 
 void wx_temp_from_shown(const wx_obs_t *o, const wx_temp_t *shown, wx_temp_t *t)
@@ -123,8 +129,6 @@ void wx_temp_from_shown(const wx_obs_t *o, const wx_temp_t *shown, wx_temp_t *t)
             t->hi++;
         }
     }
-    float f = (float)(t->value - t->lo) / (float)(t->hi - t->lo);
-    t->frac = f < 0 ? 0 : f > 1 ? 1 : f;
     t->night = l.night;
     int cloud = cloud_of(o, &l);
     t->cloud_band = wx_cloud_band_keep(cloud, shown && shown->have ? shown->cloud_band : -1);

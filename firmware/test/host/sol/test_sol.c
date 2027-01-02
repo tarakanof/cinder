@@ -84,6 +84,25 @@ static void test_cache(void)
     }
 }
 
+static void test_skip(void)
+{
+    static bot_sol_t s, slow;
+    bot_sol_init(&s, s_cache, s_cache_bytes);
+    for (int n = 0; n < 900; n++) {
+        bot_sol_input_t in = sol_scene((bot_mood_t)(n / 60 % 6), n / 90 % 2 ? BOT_SOL_STATUS : BOT_SOL_FACE, 7 + n / 60.0);
+        in.level = n > 400 ? sol_sample(SAMPLE_PEAKS, in.t) : 0;
+        in.push = bot_sol_push(fmod(n / 60.0, 2.3) - 0.9);
+        in.turn = n > 200 && n < 500 ? (float)(3 * sin(in.t * 2)) : 0;
+        bot_sol_step(&s, &in);
+        if (n % 4) continue;
+        slow = s;
+        memset(slow.calm, 0, sizeof slow.calm);
+        bot_sol_draw(&s, &FULL, NULL);
+        bot_sol_draw(&slow, &OTHER, NULL);
+        CHECK(!memcmp(s_full, s_other, sizeof s_full), "step %d: a skipped pixel has another colour", n);
+    }
+}
+
 static void test_clip(void)
 {
     static bot_sol_t s;
@@ -390,6 +409,7 @@ int main(void)
     s_cache = malloc(s_cache_bytes);
     CHECK(s_cache, "no memory");
     test_cache();
+    test_skip();
     test_clip();
     for (int i = 0; i < 4; i++) test_moods(FPS[i]);
     test_noise();
@@ -398,7 +418,7 @@ int main(void)
     test_silence();
     test_labels();
     test_lids();
-    printf("sol: cache, clipping, sequences, jumps, level, labels and lids pass\n");
+    printf("sol: cache, skipped pixels, clipping, sequences, jumps, level, labels and lids pass\n");
     printf("state %zu bytes, polar cache %zu bytes\n", sizeof(bot_sol_t), s_cache_bytes);
     printf("| Scene | fps | areas mean / max | px mean | px p95 | px max | latest contour px | host us step + draw |\n");
     printf("|---|---|---|---|---|---|---|---|\n");

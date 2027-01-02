@@ -6,6 +6,7 @@
 
 #define TAU 6.283185307179586
 #define SECTOR_KNOTS (BOT_SOL_KNOTS / BOT_SOL_SECTORS)
+#define QUARTER (BOT_SOL_KNOTS / 4)
 #define POSE_S 0.3f
 #define FACE_PART 0.6f
 #define STALE_Q (SOL_Q / 4)
@@ -89,7 +90,7 @@ size_t bot_sol_cache_bytes(void)
 void bot_sol_init(bot_sol_t *s, void *cache, size_t cache_bytes)
 {
     memset(s, 0, sizeof *s);
-    for (int k = 0; k < BOT_SOL_KNOTS; k++) s->sine[k] = sinf((float)(k * TAU / BOT_SOL_KNOTS));
+    for (int k = 0; k < BOT_SOL_KNOTS + QUARTER; k++) s->sine[k] = sinf((float)(k % BOT_SOL_KNOTS * TAU / BOT_SOL_KNOTS));
     for (int iy = 0; iy < SOL_C; iy++) {
         float dy = iy + 0.5f;
         int x1 = 0, x2;
@@ -113,40 +114,49 @@ static float phase(double t, double speed, float shift)
     return (float)fmod(t * speed, TAU) + shift;
 }
 
-static float wave_at(const bot_sol_t *s, int m, int k, float c, float d)
+/* c * sin(m * knot) + d * cos(m * knot), knot by knot. */
+typedef struct {
+    float c, d;
+    int m, i;
+} wave_t;
+
+static inline float next(const float *sine, wave_t *w)
 {
-    int i = m * k % BOT_SOL_KNOTS, j = i + BOT_SOL_KNOTS / 4;
-    return s->sine[i] * c + s->sine[j < BOT_SOL_KNOTS ? j : j - BOT_SOL_KNOTS] * d;
+    float v = sine[w->i] * w->c + sine[w->i + QUARTER] * w->d;
+    w->i += w->m;
+    if (w->i >= BOT_SOL_KNOTS) w->i -= BOT_SOL_KNOTS;
+    return v;
+}
+
+static inline int16_t radius_q(float r)
+{
+    return (int16_t)(r * SOL_Q + 0.5f);
 }
 
 static void want_contours(bot_sol_t *s, float push)
 {
-    typedef struct {
-        int m;
-        float c, d;
-    } term_t;
     double t = s->t;
     float e = s->energy, v = s->level, a = s->angle;
-    float f_c = cosf(1.3f - a), f_d = sinf(1.3f - a);
     float throb = 11 * s->flare * (1 + sinf(phase(t, 3, 0)));
     float bloom = phase(t, -2, -12 * a), spike = phase(t, 3, -13 * a), lobe = phase(t, 2, -3 * a);
-    float b_c = cosf(bloom), b_d = sinf(bloom), s_c = cosf(spike), s_d = sinf(spike);
-    float l_c = 5 * cosf(lobe), l_d = 5 * sinf(lobe);
+    wave_t lobes = { .m = 3, .c = 5 * cosf(lobe), .d = 5 * sinf(lobe) }, flares = { .m = 1, .c = -sinf(1.3f - a), .d = cosf(1.3f - a) },
+           blooms = { .m = 12, .c = -sinf(bloom), .d = cosf(bloom) }, spikes = { .m = 13, .c = cosf(spike), .d = sinf(spike) };
     float shared[BOT_SOL_KNOTS];
-    const float quarter = (float)(TAU / 4);
+    const float quarter = (float)(TAU / 4), *sine = s->sine;
+    const int16_t core = radius_q(SOL_R_CORE - (SOL_R_CORE - SOL_R_CORE_MIN) * v);
     for (int k = 0; k < BOT_SOL_KNOTS; k++) {
-        float r = 10 * push - 6 * v + wave_at(s, 3, k, l_c, l_d);
+        float r = 10 * push - 6 * v + next(sine, &lobes);
         if (s->flare > 0) {
-            float x = wave_at(s, 1, k, -f_d, f_c);
+            float x = next(sine, &flares);
             if (x > 0) {
                 float x2 = x * x, x4 = x2 * x2;
                 r += throb * x4 * x4 * x4 * x2;
             }
         }
-        if (s->crown > 0) r += s->crown * (6 + 6 * wave_at(s, 12, k, -b_d, b_c));
-        if (s->restless > 0) r += s->restless * 12 * fabsf(wave_at(s, 13, k, s_c, s_d));
+        if (s->crown > 0) r += s->crown * (6 + 6 * next(sine, &blooms));
+        if (s->restless > 0) r += s->restless * 12 * fabsf(next(sine, &spikes));
         shared[k] = r;
-        s->want[k][3] = (int16_t)lroundf((SOL_R_CORE - (SOL_R_CORE - SOL_R_CORE_MIN) * v) * SOL_Q);
+        s->want[k][3] = core;
     }
     for (int j = 0; j < 3; j++) {
         const float amp[6] = { 9 * e, 6 * e, 4 * e, 10 * v, 8 * v, 6 * v };
@@ -154,16 +164,14 @@ static void want_contours(bot_sol_t *s, float push)
             phase(t, 1.6, j - 11 * a),       phase(t, -1.4, quarter - 7 * a), phase(t, 1.2, j - 19 * a),
             phase(t, -7, j * 0.9f - 13 * a), phase(t, 5, quarter - 22 * a),   phase(t, 14, -9 * a),
         };
-        const int m[6] = { 11, 7, 19, 13, 22, 9 };
-        term_t term[6];
+        static const int M[6] = { 11, 7, 19, 13, 22, 9 };
+        wave_t term[6];
         int n = v > 0 ? 6 : 3;
-        for (int i = 0; i < n; i++) {
-            term[i] = (term_t){ m[i], amp[i] * cosf(ph[i]), amp[i] * sinf(ph[i]) };
-        }
+        for (int i = 0; i < n; i++) term[i] = (wave_t){ .m = M[i], .c = amp[i] * cosf(ph[i]), .d = amp[i] * sinf(ph[i]) };
         for (int k = 0; k < BOT_SOL_KNOTS; k++) {
-            float r = 219 - 14 * j + shared[k];
-            for (int i = 0; i < n; i++) r += wave_at(s, term[i].m, k, term[i].c, term[i].d);
-            s->want[k][j] = (int16_t)lroundf(fminf(234, r) * SOL_Q);
+            float r = 219 - 14 * j + shared[k] + next(sine, &term[0]) + next(sine, &term[1]) + next(sine, &term[2]);
+            for (int i = 3; i < n; i++) r += next(sine, &term[i]);
+            s->want[k][j] = radius_q(r < 234 ? r : 234);
         }
     }
 }
@@ -299,6 +307,30 @@ static int sector_first(int sector)
     return sector * SECTOR_KNOTS - SECTOR_KNOTS / 2;
 }
 
+/* A step of 1 px changes the distance to a contour by at most hypot(1, its slope), the steepest within the knots SOL_SKIP can reach. */
+static void calm_down(bot_sol_t *s, int first, int n)
+{
+    int16_t steep[BOT_SOL_KNOTS + 2 * SOL_REACH];
+    for (int i = 0; i < n + 2 * SOL_REACH; i++) {
+        const int16_t *a = s->held[wrap(first - SOL_REACH + i)];
+        int most = 0;
+        for (int j = 0; j < 4; j++) {
+            int d = a[j + 4] - a[j];
+            if (d < 0) d = -d;
+            if (d > most) most = d;
+        }
+        steep[i] = (int16_t)most;
+    }
+    const float knot = (float)(SOL_R_INNER * TAU / BOT_SOL_KNOTS);
+    for (int i = 0; i < n; i++) {
+        int most = 0;
+        for (int j = 0; j <= 2 * SOL_REACH; j++)
+            if (steep[i + j] > most) most = steep[i + j];
+        float slope = most * (1 / knot);
+        s->calm[wrap(first + i)] = (uint16_t)(65535 * sol_rsqrt(SOL_Q * SOL_Q + slope * slope));
+    }
+}
+
 static int sector_error(const bot_sol_t *s, int sector)
 {
     int worst = 0;
@@ -339,6 +371,7 @@ static void swap_sector(bot_sol_t *s, int sector, span_t *b)
         }
     }
     memcpy(s->held[BOT_SOL_KNOTS], s->held[0], sizeof s->held[0]);
+    calm_down(s, sector_first(sector) - 1 - SOL_REACH, SECTOR_KNOTS + 1 + 2 * SOL_REACH);
     reach(s, sector, lo, hi);
     for (int j = 0; j < 4; j++) {
         if (!moved[j]) continue;
@@ -410,7 +443,6 @@ bot_sol_dirty_t bot_sol_step(bot_sol_t *s, const bot_sol_input_t *in)
     s->angle = remainderf(s->angle + turned, (float)TAU);
 
     bot_sol_shape_t face[BOT_SOL_SHAPES];
-    want_contours(s, push);
     want_face(s, in, push, face);
     bool recolour = first || night != s->night;
     if (recolour) {
@@ -419,8 +451,10 @@ bot_sol_dirty_t bot_sol_step(bot_sol_t *s, const bot_sol_input_t *in)
     }
     s->started = true;
     if (recolour || gap > BOT_SOL_JUMP_S) {
+        want_contours(s, push);
         memcpy(s->held, s->want, sizeof s->want);
         memcpy(s->held[BOT_SOL_KNOTS], s->held[0], sizeof s->held[0]);
+        calm_down(s, 0, BOT_SOL_KNOTS);
         memcpy(s->shape, face, sizeof face);
         memset(s->age, 0, sizeof s->age);
         out.box[out.n++] = (bot_sol_box_t){ 0, 0, BOT_SOL_SIZE, BOT_SOL_SIZE };
@@ -434,6 +468,8 @@ bot_sol_dirty_t bot_sol_step(bot_sol_t *s, const bot_sol_input_t *in)
         add_box(&out, &b);
         areas--;
     }
+    if (areas <= 0 || in->hold_aura) return out;
+    want_contours(s, push);
     swap_aura(s, areas, &out);
     return out;
 }
